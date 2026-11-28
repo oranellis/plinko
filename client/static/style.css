@@ -570,8 +570,8 @@ textarea.description { min-height: 90px; }
 .block > header { display: flex; justify-content: space-between; align-items: center; }
 
 /* the bar under the selected item of the chart */
-/* under an item the bar is half see-through, coming to #181818 over the chart; docked it is solid */
-.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: rgba(18, 18, 18, 0.5); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+/* under an item the bar is a quarter see-through, coming to #181818 over the chart; docked it is solid */
+.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: rgba(22, 22, 22, 0.75); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
 /* what the bar has more of while its item is edited, which the card of a new item has too: the
    name, typed over where it stands, and buttons that fade in beside the others */
 .contextbar { align-items: center; }

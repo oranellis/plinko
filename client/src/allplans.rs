@@ -106,8 +106,11 @@ pub fn AllPlans() -> impl IntoView {
         });
         said.into_inner()
     });
-    // the item being edited, in its plan
+    // the item being edited, and the one selected with its bar under it, each in its plan
     let target = RwSignal::new(None::<(ShortId, PlanNode)>);
+    let selected = RwSignal::new(None::<(ShortId, PlanNode)>);
+    // a pick to start once the next item opens, asked for by a key on a selected item
+    let grabbing = StoredValue::new(None::<Pick>);
     let draft = RwSignal::new(None::<Draft>);
     let pristine = StoredValue::new(None::<Draft>);
     let guard = Guard::new();
@@ -119,7 +122,7 @@ pub fn AllPlans() -> impl IntoView {
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
     let data_of = RwSignal::new(None::<PlanNode>);
-    let deleting = RwSignal::new(None::<PlanNode>);
+    let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
         let next = target
             .get()
@@ -132,8 +135,25 @@ pub fn AllPlans() -> impl IntoView {
         statuses.set(false);
         workers.set(None);
         data_of.set(None);
+        if let Some(open) = target.get_untracked() {
+            selected.set(Some(open));
+        }
+        let grab = grabbing.get_value().filter(|_| next.is_some());
+        grabbing.set_value(None);
         pristine.set_value(next.clone());
         draft.set(next);
+        // opened to pick at once; the held day is held first if it is not held
+        if let (Some(pick), Some((plan, _))) = (grab, target.get_untracked()) {
+            let unheld = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none()));
+            if pick == Pick::Day && unheld {
+                crate::context::hold_next(sync, plan, draft);
+            }
+            draft.update(|d| {
+                if let Some(d) = d {
+                    d.pick(pick)
+                }
+            });
+        }
     });
     // a lit handle alone is not an unsaved change
     Effect::new(move |_| {
@@ -198,8 +218,12 @@ pub fn AllPlans() -> impl IntoView {
         }
         used
     };
-    // a plan's name opens the plan; an item is edited here
-    let open = Callback::new(move |node: PlanNode| {
+    let edit = Callback::new(move |item: (ShortId, PlanNode)| {
+        guard.then(Callback::new(move |()| target.set(Some(item))));
+    });
+    // a plan's name opens the plan; a tap selects an item, or while editing switches the
+    // editor to it
+    let tap = Callback::new(move |node: PlanNode| {
         let Some(plan) = owner(node) else {
             return;
         };
@@ -210,16 +234,35 @@ pub fn AllPlans() -> impl IntoView {
         if card_click(Some(node)) {
             return;
         }
-        guard.then(Callback::new(move |()| target.set(Some((plan, node)))));
+        if target.get_untracked().is_some() {
+            edit.run((plan, node));
+        } else {
+            selected.set(Some((plan, node)));
+        }
+    });
+    let open = Callback::new(move |node: PlanNode| {
+        if card_click(Some(node)) {
+            return;
+        }
+        if let Some(plan) = owner(node).filter(|p| node.id() != scene::plan_mark(*p)) {
+            edit.run((plan, node));
+        }
     });
     let on_blank = Callback::new(move |()| {
         if card_click(None) {
             return;
         }
+        selected.set(None);
         if target.get_untracked().is_some() {
             guard.then(close);
         }
     });
+    let selected_only =
+        Memo::new(move |_| target.with(Option::is_none) && selected.with(Option::is_some));
+    crate::escape::on_escape(
+        move || selected_only.get(),
+        Callback::new(move |()| selected.set(None)),
+    );
     let editing_one = Memo::new(move |_| target.with(Option::is_some));
     crate::escape::on_escape(
         move || editing_one.get(),
@@ -242,9 +285,9 @@ pub fn AllPlans() -> impl IntoView {
     let searching = RwSignal::new(false);
     let keys = EditKeys {
         sync,
-        plan: Signal::derive(move || target.get().map(|(p, _)| p)),
+        plan: Signal::derive(move || target.get().or(selected.get()).map(|(p, _)| p)),
         draft,
-        item: Signal::derive(move || target.get().map(|(_, n)| n)),
+        item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
         workers,
         open_row,
         statuses,
@@ -256,7 +299,32 @@ pub fn AllPlans() -> impl IntoView {
         }),
     };
     keys.listen();
-    on_letter(move |key| !window_open() && keys.letter(key));
+    on_letter(move |key| {
+        if window_open() {
+            return false;
+        }
+        if keys.letter(key) {
+            return true;
+        }
+        // on an item only selected, e edits it and a pick opens it to edit and starts the pick
+        let Some(item) = selected
+            .get_untracked()
+            .filter(|_| target.get_untracked().is_none())
+        else {
+            return false;
+        };
+        let pick = match key {
+            'e' => None,
+            'c' if crate::edit_keys::can_hold(item.1) => Some(Pick::Day),
+            'd' => Some(Pick::Before),
+            'f' => Some(Pick::After),
+            'g' => Some(Pick::Group),
+            _ => return false,
+        };
+        grabbing.set_value(pick);
+        edit.run(item);
+        true
+    });
     on_key(
         "Enter",
         move || {
@@ -267,16 +335,18 @@ pub fn AllPlans() -> impl IntoView {
         on_save,
     );
     let on_delete = Callback::new(move |()| {
-        deleting.set(draft.with_untracked(|d| d.as_ref().map(|d| d.node)));
+        deleting.set(target.get_untracked().or(selected.get_untracked()));
     });
     let delete = Callback::new(move |()| {
-        let (Some(node), Some((plan, _))) = (deleting.get_untracked(), target.get_untracked())
-        else {
+        let Some((plan, node)) = deleting.get_untracked() else {
             return;
         };
         deleting.set(None);
         editor::remove_item(sync, plan, node);
-        close.run(());
+        selected.set(None);
+        if target.get_untracked().is_some_and(|(_, n)| n == node) {
+            close.run(());
+        }
     });
     on_key(
         "Enter",
@@ -287,7 +357,8 @@ pub fn AllPlans() -> impl IntoView {
         on_key(
             key,
             move || {
-                editing_one.try_get_untracked().unwrap_or(false)
+                (editing_one.try_get_untracked().unwrap_or(false)
+                    || selected_only.try_get_untracked().unwrap_or(false))
                     && !window_open()
                     && !keys.on_workers()
             },
@@ -301,10 +372,11 @@ pub fn AllPlans() -> impl IntoView {
                 .filter(|n| matches!(n, PlanNode::Task(_)))
         })
     });
-    // the bar is made once the draft is there, as parts of it are chosen from the draft
+    // the bar is the edited item's, docked once its draft is there as parts of it are chosen
+    // from the draft, or the selected item's under it on the chart
     let drafted = Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node)));
-    let docked = Memo::new(|_| true);
-    let nowhere = Memo::new(|_| None::<(f64, f64)>);
+    let bar_of = Memo::new(move |_| target.get().or(selected.get()));
+    let docked = Memo::new(move |_| target.get().is_some_and(|(_, n)| drafted.get() == Some(n)));
     let on_toggle = Callback::new(move |node: PlanNode| {
         collapsed.update(|c| {
             if !c.remove(&node.id()) {
@@ -313,6 +385,23 @@ pub fn AllPlans() -> impl IntoView {
         })
     });
     let viewport = RwSignal::new(None::<Viewport>);
+    // where the bar goes under the selected item
+    let bar_at = Memo::new(move |_| {
+        let (_, node) = bar_of.get()?;
+        let vp = viewport.get().unwrap_or_default();
+        scene.with(|s| {
+            let placed = s.placed(node)?;
+            let day = (placed.span.0 - s.origin).num_days() as f64;
+            let left = vp.x(day).max(4.0);
+            let top = vp.lane_top(placed.lane) + gantt::layout::ROW_HEIGHT;
+            Some((left, top))
+        })
+    });
+    let bar_item = Memo::new(move |_| {
+        bar_of
+            .get()
+            .filter(|_| target.with(Option::is_some) || bar_at.with(Option::is_some))
+    });
     let focus = RwSignal::new(None::<Mark>);
     let plan_ids = Memo::new(move |_| {
         sync.tenant.with(|t| {
@@ -342,7 +431,10 @@ pub fn AllPlans() -> impl IntoView {
                 inside = model::parent_of_in(sync, plan, PlanNode::TaskGroup(group));
             }
         });
-        guard.then(Callback::new(move |()| target.set(Some((plan, node)))));
+        selected.set(Some((plan, node)));
+        if target.get_untracked().is_some() {
+            edit.run((plan, node));
+        }
         set_timeout(
             move || focus.set(Some(node)),
             std::time::Duration::from_millis(50),
@@ -372,7 +464,7 @@ pub fn AllPlans() -> impl IntoView {
             Some((plan, node)) => {
                 Some((plan, hovered.filter(|h| h.0 == plan).map_or(node, |h| h.1)))
             }
-            None => hovered,
+            None => hovered.or(selected.get()),
         }
     });
     let plan_of_look = Memo::new(move |_| looked_plan.get().map(|(p, _)| p));
@@ -407,10 +499,10 @@ pub fn AllPlans() -> impl IntoView {
                         viewport=viewport
                         links=links
                         violation=violation
-                        on_open=open
+                        on_open=tap
                         on_edit=open
                         editing=Editing::none()
-                        selected=Signal::derive(move || target.get().map(|(_, n)| n))
+                        selected=Signal::derive(move || bar_of.get().map(|(_, n)| n))
                         on_toggle=on_toggle
                         on_blank=on_blank
                         staged=Signal::derive(move || draft.with(|d| d.as_ref().map(staged_of)))
@@ -421,12 +513,13 @@ pub fn AllPlans() -> impl IntoView {
                         hovered=hovered
                         readonly=true
                     />
-                    // made again for each item, as these are for one plan
-                    {move || target.get().filter(|(_, n)| drafted.get() == Some(*n)).map(|(plan, node)| view! {
+                    // made again for each item, as these are for one plan; the same one docks so
+                    // it slides
+                    {move || bar_item.get().map(|(plan, node)| view! {
                         <ContextBar
                             plan=plan
                             node=Some(node)
-                            at=nowhere
+                            at=bar_at
                             docked=docked
                             draft=draft
                             probe=probe
@@ -434,7 +527,7 @@ pub fn AllPlans() -> impl IntoView {
                             typing=typing
                             statuses=statuses
                             on_change=Callback::new(move |()| guard.dirtied())
-                            on_edit=Callback::new(|()| {})
+                            on_edit=Callback::new(move |()| edit.run((plan, node)))
                             on_data=Callback::new(move |()| data_of.set(Some(node)))
                             on_save=on_save
                             on_cancel=close
@@ -480,7 +573,7 @@ pub fn AllPlans() -> impl IntoView {
             {move || searching.get().then(|| view! {
                 <SearchWindow plans=search_plans() on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
             })}
-            {move || target.get().zip(deleting.get()).map(|((plan, _), node)| {
+            {move || deleting.get().map(|(plan, node)| {
                 let name = sync.tenant.with_untracked(|t| {
                     let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
                     plan.map(|p| model::node_name(p, node)).unwrap_or_default()
