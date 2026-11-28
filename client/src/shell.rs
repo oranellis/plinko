@@ -100,6 +100,7 @@ pub fn Shell() -> impl IntoView {
     view! {
         <div class="shell">
             <header class="top">
+                <div class="topleft">
                 <a class="brand" href=Route::Home.path() title="Home">
                     <img src="plinko_logo.svg" alt="" />
                     <span class="word">{name}</span>
@@ -108,10 +109,13 @@ pub fn Shell() -> impl IntoView {
                 {link("Plans", IconKind::Gantt, plans, on_plans)}
                     {link("People", IconKind::Users, people, on_people)}
                 </nav>
+                </div>
                 <span class="pagetitle">{move || page_title.get()}</span>
-                <Status />
-                <HelpButton />
-                <UserMenu on_logout=Callback::new(logout) />
+                <div class="topright">
+                    <Status />
+                    <HelpButton />
+                    <UserMenu on_logout=Callback::new(logout) />
+                </div>
             </header>
             <Toast />
             <Finder />
