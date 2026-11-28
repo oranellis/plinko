@@ -15,9 +15,11 @@ pub const REACH: f64 = 22.0;
 /// Dependency colours from the left edge (what comes before) and the right
 const BEFORE: &str = "#fc1ef1";
 const AFTER: &str = "#07fcd7";
-const LIGHT: &str = "#c4c4c9";
 const LIT: &str = "#ececf0";
 const DARK: &str = "#3a3a3e";
+/// Handles at rest: dim, but over a dark edge so they show on any bar
+const DIM: &str = "#9a9aa0";
+const HALO: &str = "rgba(18,18,20,0.85)";
 const PIN: &str = "#c8e63c";
 const PIN_BAND: &str = "rgba(200,230,60,0.13)";
 const PIN_GONE: &str = "rgba(200,230,60,0)";
@@ -360,7 +362,7 @@ pub fn paint(ctx: &Pen, overlay: &Overlay) {
                 ctx.set_stroke_style_str(if lit || picked {
                     direction(*right)
                 } else {
-                    LIGHT
+                    DIM
                 });
                 ctx.set_line_width(3.0);
                 let _ = ctx.arc(*x, *y, 5.5, 0.0, std::f64::consts::TAU);
@@ -653,26 +655,32 @@ fn ghost(ctx: &Pen, r: Rect, name: &str) {
 
 /// The move handle
 fn grip(ctx: &Pen, x: f64, y: f64, lit: bool) {
-    ctx.set_stroke_style_str(if lit { LIT } else { DARK });
-    ctx.set_line_width(2.5);
     ctx.set_line_cap("round");
     ctx.begin_path();
     for dy in [-4.0, 0.0, 4.0] {
         ctx.move_to(x - 4.0, y + dy);
         ctx.line_to(x + 4.0, y + dy);
     }
+    haloed(ctx, lit, 2.5);
+}
+
+/// Strokes the path over a dark edge, lit or dim
+fn haloed(ctx: &Pen, lit: bool, width: f64) {
+    ctx.set_stroke_style_str(HALO);
+    ctx.set_line_width(width + 2.5);
+    ctx.stroke();
+    ctx.set_stroke_style_str(if lit { LIT } else { DIM });
+    ctx.set_line_width(width);
     ctx.stroke();
 }
 
 /// The duration handle
 fn slot(ctx: &Pen, x: f64, y: f64, lit: bool) {
-    ctx.set_stroke_style_str(if lit { LIT } else { DARK });
-    ctx.set_line_width(3.0);
     ctx.set_line_cap("round");
     ctx.begin_path();
     ctx.move_to(x, y - 7.0);
     ctx.line_to(x, y + 7.0);
-    ctx.stroke();
+    haloed(ctx, lit, 3.0);
 }
 
 /// Marks the ends the keys are moving
