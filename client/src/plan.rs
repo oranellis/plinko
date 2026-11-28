@@ -1041,36 +1041,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 reveal=reveal
                                 jump=jump
                                 focus=focus
-                                staged=Signal::derive(move || draft.with(|d| {
-                                    d.as_ref().map(|d| {
-                                        let group = match d.parent {
-                                            Parent::Node(id) => Some(PlanNode::TaskGroup(id)),
-                                            Parent::Plan => None,
-                                        };
-                                        // how far the actual dates are from the scheduled ones
-                                        let offsets: Vec<String> = [("start", d.moved.0), ("end", d.moved.1)]
-                                            .into_iter()
-                                            .filter(|(_, by)| *by != 0)
-                                            .map(|(which, by)| format!("{which} {by:+}"))
-                                            .collect();
-                                        let days = Some(offsets.join("  ")).filter(|s| !s.is_empty());
-                                        Staged {
-                                            before: d.dependencies.clone(),
-                                            after: d.dependents.clone(),
-                                            group,
-                                            item: Some(d.node),
-                                            days,
-                                            pin: d.pin(),
-                                            daying: d.pick == Some(Pick::Day),
-                                            aim: d.aim,
-                                            pick: match d.pick {
-                                                Some(Pick::Before) => Some(false),
-                                                Some(Pick::After) => Some(true),
-                                                _ => None,
-                                            },
-                                        }
-                                    })
-                                }))
+                                staged=Signal::derive(move || draft.with(|d| d.as_ref().map(staged_of)))
                                 spot=spot
                                 probe=probe
                                 hovered=hovered
@@ -1323,7 +1294,37 @@ fn name_box_end() {
     }
 }
 
-fn window_open() -> bool {
+/// What the chart outlines for the item being edited
+pub fn staged_of(d: &Draft) -> Staged {
+    let group = match d.parent {
+        Parent::Node(id) => Some(PlanNode::TaskGroup(id)),
+        Parent::Plan => None,
+    };
+    // how far the actual dates are from the scheduled ones
+    let offsets: Vec<String> = [("start", d.moved.0), ("end", d.moved.1)]
+        .into_iter()
+        .filter(|(_, by)| *by != 0)
+        .map(|(which, by)| format!("{which} {by:+}"))
+        .collect();
+    let days = Some(offsets.join("  ")).filter(|s| !s.is_empty());
+    Staged {
+        before: d.dependencies.clone(),
+        after: d.dependents.clone(),
+        group,
+        item: Some(d.node),
+        days,
+        pin: d.pin(),
+        daying: d.pick == Some(Pick::Day),
+        aim: d.aim,
+        pick: match d.pick {
+            Some(Pick::Before) => Some(false),
+            Some(Pick::After) => Some(true),
+            _ => None,
+        },
+    }
+}
+
+pub fn window_open() -> bool {
     web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.query_selector(".modal").ok().flatten())
@@ -1331,7 +1332,7 @@ fn window_open() -> bool {
 }
 
 /// Ignored while typing in a field or focused on a button outside the context bar
-fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callback<()>) {
+pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callback<()>) {
     use wasm_bindgen::JsCast;
     crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         if ev.key() != key || ev.default_prevented() || !active() {
