@@ -570,7 +570,8 @@ textarea.description { min-height: 90px; }
 .block > header { display: flex; justify-content: space-between; align-items: center; }
 
 /* the bar under the selected item of the chart */
-.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+/* under an item the bar is see-through, a near black that over the chart comes to #181818; docked it is solid */
+.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: rgba(6, 6, 6, 0.25); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
 /* what the bar has more of while its item is edited, which the card of a new item has too: the
    name, typed over where it stands, and buttons that fade in beside the others */
 .contextbar { align-items: center; }
@@ -616,7 +617,7 @@ button.ctx.swap:hover .over { display: grid; }
    to the right of the panel that says what the item is, the two of them in the middle: 270 and
    330 wide. The two are one shape: the bar has no
    left edge, and the panel, which is as high as its name needs, stands over it. */
-.contextbar.docked { left: calc(50% - 30px); top: calc(100% - 300px); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; transition: left 0.3s ease, top 0.3s ease; }
+.contextbar.docked { left: calc(50% - 30px); top: calc(100% - 300px); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
 /* the shadow goes round the two as one: neither casts one on the other */
 .infopanel.docked { clip-path: inset(-400px 0 -400px -400px); }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
