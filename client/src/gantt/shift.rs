@@ -372,13 +372,7 @@ pub fn paint(ctx: &Pen, overlay: &Overlay) {
         Some(DragView::Link { from, over, right }) => {
             let colour = direction(*right);
             highlight(ctx, *over, colour);
-            ctx.set_stroke_style_str(colour);
-            ctx.set_line_width(2.0);
-            ctx.begin_path();
-            ctx.move_to(from.0, from.1);
-            ctx.line_to(overlay.pointer.0, overlay.pointer.1);
-            ctx.stroke();
-            dot(ctx, overlay.pointer, colour);
+            link_line(ctx, *from, overlay.pointer, colour);
         }
         Some(DragView::Move {
             over,
@@ -462,6 +456,19 @@ fn held_sign(ctx: &Pen, x: f64, y: f64, held: Held, scale: f64) {
 
 /// The pinned mark: the top left corner of the border when the first day is held, the top right
 /// when the last is
+/// The line dragged from a link handle; the editor card draws its own the same, see
+/// `.draftcard-line`
+pub const LINK_LINE: f64 = 1.5;
+
+fn link_line(ctx: &Pen, from: (f64, f64), to: (f64, f64), colour: &str) {
+    ctx.set_stroke_style_str(colour);
+    ctx.set_line_width(LINK_LINE);
+    ctx.begin_path();
+    ctx.move_to(from.0, from.1);
+    ctx.line_to(to.0, to.1);
+    ctx.stroke();
+}
+
 pub fn paint_tag(ctx: &Pen, rect: Rect, end: bool) {
     let (x, into) = match end {
         true => (rect.x + rect.w, -1.0),
@@ -644,13 +651,6 @@ pub fn paint_moving(ctx: &Pen, rect: Rect, start: bool, end: bool) {
         }
     }
     ctx.restore();
-}
-
-fn dot(ctx: &Pen, (x, y): (f64, f64), colour: &str) {
-    ctx.set_fill_style_str(colour);
-    ctx.begin_path();
-    let _ = ctx.arc(x, y, 6.0, 0.0, std::f64::consts::TAU);
-    ctx.fill();
 }
 
 fn highlight(ctx: &Pen, over: Option<Rect>, colour: &str) {

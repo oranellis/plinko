@@ -468,11 +468,19 @@ pub fn AllPlans() -> impl IntoView {
         }
     });
     let plan_of_look = Memo::new(move |_| looked_plan.get().map(|(p, _)| p));
+    crate::shell::use_page_title(|| "All plans".to_string());
+    let toolbar_left = NodeRef::<leptos::html::Div>::new();
+    let header_left = RwSignal::new(0.0);
+    Effect::new(move |_| {
+        if let Some(el) = toolbar_left.get() {
+            header_left.set(f64::from(el.offset_left() + el.offset_width()));
+        }
+    });
     view! {
-        <div class="plan">
+        <div class="plan charted">
             <div class="toolbar">
                 <div class="toolbar-buttons">
-                    <div class="toolbar-left">
+                    <div class="toolbar-left" node_ref=toolbar_left>
                         <button type="button" class="toolbar-btn" title="Back to plans" aria-label="Back to plans" on:click=move |_| navigate(Route::Plans)>
                             <Icon kind=IconKind::Back />
                         </button>
@@ -483,9 +491,6 @@ pub fn AllPlans() -> impl IntoView {
                             <Icon kind=IconKind::Search />
                         </button>
                     </div>
-                    <span class="toolbar-title">
-                        <span class="toolbar-title-text">"All plans"</span>
-                    </span>
                     <div class="toolbar-right">
                         <ViewButton options=view on_change=set_view />
                     </div>
@@ -495,6 +500,7 @@ pub fn AllPlans() -> impl IntoView {
                 <div class="main">
                     <Gantt
                         scene=scene.into()
+                        header_left=header_left
                         today=today
                         viewport=viewport
                         links=links

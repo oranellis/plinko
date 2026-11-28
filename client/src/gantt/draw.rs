@@ -87,6 +87,8 @@ pub struct Frame<'a> {
     pub flash: Option<(Mark, f64, &'static str)>,
     /// The violation note's lines and the pointer
     pub tip: Option<(&'a [String], (f64, f64))>,
+    /// How much of the header's left is under the page's buttons, kept clear by month names
+    pub label_left: f64,
 }
 
 // Frame supporting types {{{
@@ -832,7 +834,9 @@ fn paint_month(ctx: &Pen, frame: &Frame, start: NaiveDate, month: NaiveDate) {
     let label = format!("{} {}", format::month(month), month.year());
     ctx.set_font("13px sans-serif");
     let width = ctx.measure_text(&label).map_or(0.0, |m| m.width());
-    let x = (from + 4.0).max(4.0).min(to - width - 4.0);
+    let x = (from + 4.0)
+        .max(frame.label_left + 4.0)
+        .min(to - width - 4.0);
     if x + width > 0.0 && x < frame.width && x >= from {
         text(ctx, "#888", "13px sans-serif", &label, x, 15.0);
     }

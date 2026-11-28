@@ -690,6 +690,18 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             </button>
         }
     };
+    crate::shell::use_page_title(move || name.get());
+    // the buttons stand over the left of the chart's header, which keeps the month names clear
+    let toolbar_left = NodeRef::<leptos::html::Div>::new();
+    let header_left = RwSignal::new(0.0);
+    Effect::new(move |_| {
+        tab.track();
+        request_animation_frame(move || {
+            if let Some(el) = toolbar_left.get_untracked() {
+                header_left.try_set(f64::from(el.offset_left() + el.offset_width()));
+            }
+        });
+    });
     let icon_button = move |label: &'static str, kind: IconKind, on: Callback<()>| {
         view! {
             <button type="button" class="toolbar-btn" title=label aria-label=label on:click=move |_| on.run(())>
@@ -701,10 +713,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         <Show when=move || exists.get() fallback=move || view! {
             <p class="empty">"This plan is not here, it may have been deleted. "<a href=Route::Plans.path()>"Back to plans"</a></p>
         }>
-            <div class="plan">
+            <div class="plan" class:charted=move || tab.get() == PlanTab::Gantt>
                 <div class="toolbar">
                     <div class="toolbar-buttons">
-                    <div class="toolbar-left">
+                    <div class="toolbar-left" node_ref=toolbar_left>
                         <Show
                             when=move || tab.get() != PlanTab::Settings
                             fallback=move || icon_button("Back", IconKind::Back, Callback::new(move |_| go(PlanTab::Gantt, None)))
@@ -717,9 +729,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             {keeping_button("Search", IconKind::Search, Callback::new(move |_| searching.set(true)))}
                         </Show>
                     </div>
-                    <span class="toolbar-title">
-                        <span class="toolbar-title-text">{move || name.get()}</span>
-                    </span>
                     <div class="toolbar-right">
                         <Show when=move || { unplaced.get() > 0 }>
                             <button
@@ -762,6 +771,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         PlanTab::Gantt => view! {
                             <Gantt
                                 scene=scene.into()
+                                header_left=header_left
                                 today=today
                                 viewport=viewport
                                 links=links

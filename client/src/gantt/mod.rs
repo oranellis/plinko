@@ -117,6 +117,9 @@ pub fn Gantt(
     #[prop(optional)]
     probe: Option<crate::card::Probe>,
     #[prop(optional)] readonly: bool,
+    /// How much of the header's left the page covers with its buttons
+    #[prop(optional, into)]
+    header_left: Option<Signal<f64>>,
 ) -> impl IntoView {
     let open_person = crate::person::use_open_person();
     let canvas = NodeRef::<html::Canvas>::new();
@@ -312,8 +315,11 @@ pub fn Gantt(
     let handles_of = move |node: PlanNode, gripped: bool| {
         let kind = scene.with_untracked(|s| s.placed(node).map(|p| p.kind));
         let mut grips = match (kind, rect_of(node)) {
-            (Some(kind), Some(rect)) if gripped => Grips::of(kind, rect, editing.dated.run(node)),
-            // the item being edited keeps its date grips without shift
+            // the item being edited shows them all, as shift does for others
+            (Some(kind), Some(rect)) if gripped || !readonly && staged_of(node).is_some() => {
+                Grips::of(kind, rect, editing.dated.run(node))
+            }
+            // without editing, only its date grips
             (Some(_), Some(rect)) => {
                 let (started, ended) = (editing.dated.run(node), editing.ended.run(node));
                 Grips::dates(rect, started, ended)
@@ -519,6 +525,7 @@ pub fn Gantt(
                     links: &linked,
                     flash: flashed,
                     tip: tip.as_deref().map(|lines| (lines, pointer_at)),
+                    label_left: header_left.map_or(0.0, |l| l.get_untracked()),
                 };
                 // the links go between the background and the items
                 layers.blit(ctx, at, true);
@@ -773,6 +780,7 @@ pub fn Gantt(
             spot.map(|s| s.track()),
             gripped_by_page.map(|h| h.track()),
             moving.map(|m| m.track()),
+            header_left.map(|l| l.track()),
         );
         // the pointer only matters while something follows it
         let warns = hovered

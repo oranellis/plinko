@@ -198,6 +198,7 @@ pub fn render(
         links: &[],
         flash: None,
         tip: None,
+        label_left: 0.0,
     };
     let mut found = Found::default();
     paint_back(&back.pen, &frame, &mut found);

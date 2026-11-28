@@ -29,6 +29,19 @@ enum Page {
     Preferences,
 }
 
+/// The name a page gives itself, shown in the middle of the top bar
+#[derive(Clone, Copy)]
+pub struct PageTitle(pub RwSignal<Option<String>>);
+
+/// Shows `title` in the top bar while the page calling it is open
+pub fn use_page_title(title: impl Fn() -> String + Send + Sync + 'static) {
+    let shown = expect_context::<PageTitle>().0;
+    Effect::new(move |_| shown.set(Some(title())));
+    on_cleanup(move || {
+        shown.try_set(None);
+    });
+}
+
 // Shell {{{
 #[component]
 pub fn Shell() -> impl IntoView {
@@ -37,6 +50,8 @@ pub fn Shell() -> impl IntoView {
     provide_context(route);
     let person = provide_person_window();
     let popup = crate::popup::provide_popup();
+    let page_title = RwSignal::new(None::<String>);
+    provide_context(PageTitle(page_title));
     Effect::new(move |_| {
         route.track();
         person.set(None);
@@ -92,6 +107,7 @@ pub fn Shell() -> impl IntoView {
                 {link("Plans", IconKind::Gantt, plans, on_plans)}
                     {link("People", IconKind::Users, people, on_people)}
                 </nav>
+                <span class="pagetitle">{move || page_title.get()}</span>
                 <Status />
                 <HelpButton />
                 <UserMenu on_logout=Callback::new(logout) />

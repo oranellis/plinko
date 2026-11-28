@@ -64,7 +64,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* shell */
 .shell { display: flex; flex-direction: column; height: 100dvh; background: var(--bg); }
-.top { display: flex; align-items: center; gap: 12px; padding: 0 12px; height: var(--top); flex: none; background: var(--bg); border-bottom: 1px solid var(--soft); min-width: 0; }
+.top { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 12px; height: var(--top); flex: none; background: var(--bg); border-bottom: 1px solid var(--soft); min-width: 0; }
 .top a { color: inherit; text-decoration: none; }
 .top .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--title); }
 .top .brand img { width: 26px; height: 26px; }
@@ -75,6 +75,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .top .tabs a.active { background: var(--raised); color: #fff; }
 .top button { background: none; color: var(--muted); padding: 4px 10px; font-size: 13px; }
 .top button:hover { color: var(--text); background: var(--raised); }
+.top .pagetitle { position: absolute; left: 50%; transform: translateX(-50%); max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--title); pointer-events: none; }
 .top .status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .top .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #4caf50; }
 .top .status.warn::before { background: #ff9800; }
@@ -109,7 +110,13 @@ h2.section { margin: 16px 0 8px; color: var(--muted); font-size: 13px; text-tran
 /* the plan page: a toolbar of icons over the chart, as in Plinko 1 */
 .plan { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }
 .workspace { display: flex; flex: 1; min-height: 0; }
-.toolbar { position: relative; display: flex; align-items: center; height: 44px; padding: 0 12px; flex: none; background: var(--bg); }
+/* a page's buttons stand over the ends of the chart's header, leaving the chart all the height */
+.toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 22; display: flex; align-items: center; height: 56px; padding: 0; pointer-events: none; }
+.toolbar-left, .toolbar-right { height: 100%; padding: 0 8px; background: #252526; pointer-events: auto; }
+.toolbar-left { box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.6); }
+.toolbar-right { box-shadow: -6px 0 8px -6px rgba(0, 0, 0, 0.6); }
+/* without the chart under them the buttons need a header's room of their own */
+.plan:not(.charted) .main { padding-top: 56px; }
 .toolbar-buttons { display: flex; align-items: center; flex: 1; min-width: 0; }
 .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 4px; z-index: 1; }
 .toolbar-right { margin-left: auto; gap: 8px; }
@@ -118,11 +125,6 @@ h2.section { margin: 16px 0 8px; color: var(--muted); font-size: 13px; text-tran
 .toolbar-btn.active { color: #a78bfa; }
 .toolbar-btn.problem { color: var(--warn); }
 .toolbar-btn .badge { position: absolute; top: -2px; right: -4px; background: var(--warn); color: #fff; font-size: 10px; border-radius: 8px; padding: 0 5px; line-height: 15px; }
-.toolbar-title {
-  position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
-  font-size: 16px; font-weight: 500; max-width: 40%; background: none; padding: 4px 6px; white-space: nowrap; overflow: hidden; z-index: 0;
-}
-.toolbar-title-text { overflow: hidden; text-overflow: ellipsis; }
 .main { flex: 1; min-width: 0; min-height: 0; overflow: auto; position: relative; }
 /* what the page is in the middle of, at the top left of the chart: a box for each, each laid
    over the one it was gone into from, down and to the right */
@@ -283,6 +285,7 @@ button.bbar:hover { opacity: 1; box-shadow: 0 0 0 2px var(--text); }
 @media (max-width: 719px) {
   :root { --top: 40px; }
   .top .tabs, .top .tenant { display: none; }
+  .top .status { font-size: 0; gap: 0; }
   .bottom { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--bottom); background: var(--bg); border-top: 1px solid var(--soft); position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; padding-bottom: env(safe-area-inset-bottom); }
   .bottom a { color: var(--muted); text-decoration: none; justify-content: center; border-radius: 0; flex-direction: column; gap: 2px; font-size: 11px; }
   .bottom a.active { color: #fff; background: var(--raised); }
@@ -291,11 +294,6 @@ button.bbar:hover { opacity: 1; box-shadow: 0 0 0 2px var(--text); }
   .pane { position: absolute; inset: 0; width: auto; z-index: 20; border-left: none; }
   .modal { align-self: end; width: 100%; max-height: 92dvh; border-radius: 12px 12px 0 0; }
   .backdrop { padding: 0; align-items: end; }
-}
-@media (max-width: 640px) {
-  .toolbar { flex-direction: column; height: auto; padding: 6px 10px 4px; align-items: stretch; gap: 2px; }
-  .toolbar-title { position: static; transform: none; max-width: 100%; width: 100%; justify-content: center; font-size: 14px; }
-  .toolbar-buttons { width: 100%; }
 }
 
 /* pickers and hours */
@@ -597,7 +595,8 @@ button.ctx.swap:hover .over { display: grid; }
 /* who works on the task being created or edited: a card at the right of the chart, standing on
    the middle of it so that it is clear of the bar at the bottom. It is put there without a
    transform, which the lists that drop from its pickers would be placed against. */
-.workerwin { position: absolute; right: 12px; bottom: calc(50% + 12px); z-index: 19; width: 480px; max-width: calc(100% - 24px); max-height: 45%; overflow: auto; display: grid; gap: 12px; padding: 12px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); user-select: text; }
+/* above the docked editor, shrinking as the chart does, and over it when there is no room */
+.workerwin { position: absolute; right: 12px; bottom: 312px; z-index: 21; width: 480px; max-width: calc(100% - 24px); max-height: max(110px, calc(100% - 376px)); overflow: auto; display: grid; gap: 12px; padding: 12px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); user-select: text; }
 /* the workers card while the keys are on it: lit, with the row they are on marked */
 .workerwin.keys { border-color: var(--accent); }
 .workerwin .row { position: relative; }
@@ -617,7 +616,8 @@ button.ctx.swap:hover .over { display: grid; }
    to the right of the panel that says what the item is, the two of them in the middle: 270 and
    330 wide. The two are one shape: the bar has no
    left edge, and the panel, which is as high as its name needs, stands over it. */
-.contextbar.docked { left: calc(50% - 30px); top: calc(100% - 300px); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
+/* kept below the chart's header however short the chart is */
+.contextbar.docked { left: calc(50% - 30px); top: max(64px, calc(100% - 300px)); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
 /* the shadow goes round the two as one: neither casts one on the other */
 .infopanel.docked { clip-path: inset(-400px 0 -400px -400px); }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
@@ -626,11 +626,19 @@ button.ctx.swap:hover .over { display: grid; }
 .stripstage { position: relative; flex: 1; display: grid; place-items: center; --card: #181818; user-select: none; }
 .infopanel { position: absolute; left: 8px; bottom: 8px; z-index: 19; width: 270px; display: grid; align-content: start; gap: 2px; padding: 4px 10px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); transition: left 0.3s ease, bottom 0.3s ease; }
 .infopanel.gone { display: none; }
-.infopanel.docked { left: calc(50% - 300px); bottom: 170px; min-height: 130px; border-radius: 8px 0 0 8px; }
-/* on a narrow screen the panel stands on the bar and not beside it */
+.infopanel.docked { left: calc(50% - 300px); bottom: min(170px, calc(100% - 194px)); min-height: 130px; border-radius: 8px 0 0 8px; }
+/* when the chart is short the editor moves left and the workers stand beside it, under the header */
+@media (max-height: 640px) and (min-width: 641px) {
+  .infopanel.docked { left: 130px; }
+  .contextbar.docked { left: 400px; }
+  .workerwin { top: 64px; bottom: auto; left: 742px; right: 12px; width: auto; max-width: none; max-height: calc(100% - 72px); }
+}
+/* on a narrow screen the panel stands on the bar and not beside it, and the workers go at the top */
 @media (max-width: 640px) {
-  .infopanel.docked { left: calc(50% - 165px); bottom: 300px; width: 330px; min-height: 0; border-radius: 8px 8px 0 0; clip-path: inset(-400px -400px 0 -400px); }
-  .contextbar.docked { left: calc(50% - 165px); border-left: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; clip-path: inset(-1px -400px -400px -400px); }
+  .workerwin { top: 64px; bottom: auto; max-height: calc(100% - 320px); }
+  .main:has(.workerwin) .infopanel.docked, .main:has(.workerwin) .modestack { display: none; }
+  .infopanel.docked { left: calc(50% - 165px); bottom: min(300px, calc(100% - 194px)); width: 330px; min-height: 0; border-radius: 8px 8px 0 0; clip-path: inset(-400px -400px 0 -400px); }
+  .contextbar.docked { top: max(194px, calc(100% - 300px)); left: calc(50% - 165px); border-left: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; clip-path: inset(-1px -400px -400px -400px); }
   .contextbar.docked::before { left: 0; right: 0; top: -1px; bottom: auto; width: auto; height: 1px; }
 }
 .infoname { margin: 0; padding: 9px 8px; font-size: 20px; line-height: 26px; color: var(--title); overflow-wrap: anywhere; }
@@ -693,7 +701,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 /* what a click will do while something is being picked, at the bottom of the chart */
 .hint { position: absolute; left: 50%; bottom: 8px; translate: -50% 0; z-index: 21; margin: 0; padding: 10px 20px; background: #181818; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); color: var(--title); font-size: 15px; white-space: nowrap; pointer-events: none; }
 .draftcard-line { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2000; }
-.draftcard-line line { stroke: #1e88e5; stroke-width: 2.5; stroke-dasharray: 6 4; stroke-linecap: round; }
+/* the same line the chart draws from its link handles */
+.draftcard-line line { stroke: #1e88e5; stroke-width: 1.5; }
 .draftcard-line line.before { stroke: #fc1ef1; }
 .draftcard-line line.after { stroke: #07fcd7; }
 /* a window takes the keyboard when it opens, which needs no ring around it */
