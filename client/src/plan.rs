@@ -287,9 +287,17 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             .then_some(node)
     });
     // where the context bar goes under it
+    let main_box = NodeRef::<leptos::html::Div>::new();
     let bar_at = Memo::new(move |_| {
         let node = chosen.get()?;
         let vp = viewport.get().unwrap_or_default();
+        let others = also.get();
+        if !others.is_empty() {
+            let size = main_box
+                .get_untracked()
+                .map(|m| (f64::from(m.client_width()), f64::from(m.client_height())));
+            return scene.with(|s| clear_spot(s, vp, &others, node, size));
+        }
         scene.with(|s| {
             let placed = s.arrangement.placed.iter().find(|p| p.mark == node)?;
             let day = (placed.span.0 - s.origin).num_days() as f64;
@@ -851,7 +859,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     </div>
                 </div>
                 <div class="workspace">
-                <div class="main" on:click=move |ev| if blank_click(&ev) { on_blank.run(()) }>
+                <div class="main" node_ref=main_box on:click=move |ev| if blank_click(&ev) { on_blank.run(()) }>
                     {move || match tab.get() {
                         PlanTab::Gantt => view! {
                             <Gantt
@@ -1110,6 +1118,52 @@ fn AddMenu(
 // }}}
 
 // helpers {{{
+
+/// Where the bar goes for a selection of several: under the lowest of them, at the start of the
+/// first, moved down until it covers no item; failing that, at the bottom middle of the chart
+fn clear_spot(
+    s: &scene::Scene,
+    vp: Viewport,
+    others: &[PlanNode],
+    node: PlanNode,
+    size: Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
+    use gantt::layout::ROW_HEIGHT;
+    const WIDE: f64 = 110.0;
+    const HIGH: f64 = 52.0;
+    let offset = |d: chrono::NaiveDate| (d - s.origin).num_days() as f64;
+    let chosen: Vec<_> = others
+        .iter()
+        .chain([&node])
+        .filter_map(|m| s.placed(*m))
+        .collect();
+    let lowest = chosen.iter().map(|p| p.lane + p.lanes).max()?;
+    let left = chosen
+        .iter()
+        .map(|p| vp.x(offset(p.span.0)))
+        .fold(f64::MAX, f64::min)
+        .max(4.0);
+    let (width, height) = size.unwrap_or((f64::MAX, f64::MAX));
+    let covers = |top: f64| {
+        s.arrangement.placed.iter().any(|p| {
+            p.kind != gantt::arrange::Kind::Group && {
+                let r = vp.bar(
+                    offset(p.span.0),
+                    offset(p.span.1).max(offset(p.span.0) + 1.0),
+                    p.lane,
+                );
+                r.x < left + WIDE && r.x + r.w > left && r.y < top + HIGH && r.y + r.h > top
+            }
+        })
+    };
+    (lowest..lowest + 40)
+        .map(|lane| vp.lane_top(lane) + 4.0)
+        .take_while(|top| top + HIGH < height)
+        .find(|top| *top > gantt::layout::HEADER_HEIGHT && !covers(*top))
+        .map(|top| (left, top))
+        .or_else(|| (width < f64::MAX).then(|| ((width - WIDE) / 2.0, height - HIGH - 8.0)))
+        .map(|(x, y)| (x, y.max(ROW_HEIGHT)))
+}
 
 /// What the chart outlines for the item being edited
 pub fn staged_of(d: &Draft) -> Staged {

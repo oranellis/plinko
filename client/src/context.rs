@@ -150,18 +150,19 @@ pub fn ContextBar(
                     <Icon kind=IconKind::Bin size=20 />
                 </button>
             })}
-            {node.is_some_and(has_data).then(|| view! {
+            // data and editing are for one item, so they go while several are selected
+            {move || (node.is_some_and(has_data) && others.with(Vec::is_empty)).then(|| view! {
                 <button type="button" class="ctx" title="Data" aria-label="Data" on:click=move |_| on_data.run(())>
                     <Icon kind=IconKind::Data size=20 />
                 </button>
             })}
             <Show
                 when=move || docked.get()
-                fallback=move || view! {
+                fallback=move || others.with(Vec::is_empty).then(|| view! {
                     <button type="button" class="ctx" title="Edit" aria-label="Edit" on:click=move |_| on_edit.run(())>
                         <Icon kind=IconKind::Pencil size=20 />
                     </button>
-                }
+                })
             >
                 <Extras plan=plan draft=draft />
                 {match node {
