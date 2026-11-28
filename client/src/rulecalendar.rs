@@ -584,7 +584,9 @@ pub fn RuleCalendar<V: Value>(
                                 }>"✕"</button>
                             </div>
                         } />
-                        <div class="rule default" class:picked=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule == Some(DEFAULT_RULE)))>
+                    </div>
+                    <div class="rule-default">
+                        <div class="rule" class:picked=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule == Some(DEFAULT_RULE)))>
                             <span><strong>"Default week"</strong><br /><span class="small">"Every week no rule changes"</span></span>
                             <button type="button" class="plain" on:click=move |_| edit(DEFAULT_RULE)>"Edit"</button>
                         </div>
