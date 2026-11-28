@@ -68,21 +68,17 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .top { position: relative; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 0 12px; height: var(--top); flex: none; background: var(--bg); border-bottom: 1px solid var(--soft); min-width: 0; }
 .top a { color: inherit; text-decoration: none; }
 .top .brand { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--title); }
-.top .brand .word { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top .brand .word { white-space: nowrap; }
 .top .brand img { width: 26px; height: 26px; }
 .top .tenant { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .top .tabs { display: flex; gap: 2px; margin-left: 8px; }
 .top .tabs a { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: var(--radius); font-size: 14px; color: var(--text); }
 .top .tabs a:hover { background: var(--raised); }
-/* the tabs keep their place, down to their icons where the words do not fit */
-@media (max-width: 900px) {
-  .top .tabs .label { display: none; }
-  .top .tabs a { padding: 6px 8px; }
-}
-@media (max-width: 480px) {
-  .top .brand .word { display: none; }
-  .top .tabs { margin-left: 0; }
-}
+/* what gives way, in turn, when the title would be cut short: set by the page from what fits */
+.top[data-fit="1"] .tabs .label, .top[data-fit="2"] .tabs .label { display: none; }
+.top[data-fit="1"] .tabs a, .top[data-fit="2"] .tabs a { padding: 6px 8px; }
+.top[data-fit="2"] .brand .word { display: none; }
+.top[data-fit="2"] .tabs { margin-left: 0; }
 .top .tabs a.active { background: var(--raised); color: #fff; }
 .top button { background: none; color: var(--muted); padding: 4px 10px; font-size: 13px; }
 .top button:hover { color: var(--text); background: var(--raised); }

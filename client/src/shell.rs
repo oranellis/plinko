@@ -42,6 +42,15 @@ pub fn use_page_title(title: impl Fn() -> String + Send + Sync + 'static) {
     });
 }
 
+/// A tenant's name past 80 characters, cut to 77 and an ellipsis
+fn shortened(name: &str) -> String {
+    if name.chars().count() <= 80 {
+        return name.to_string();
+    }
+    let cut: String = name.chars().take(77).collect();
+    format!("{cut}...")
+}
+
 // Shell {{{
 #[component]
 pub fn Shell() -> impl IntoView {
@@ -67,10 +76,37 @@ pub fn Shell() -> impl IntoView {
         Route::People => Page::People,
         Route::Preferences => Page::Preferences,
     });
-    let name = move || {
-        sync.tenant
-            .with(|t| t.as_ref().map(|t| t.name().to_string()).unwrap_or_default())
+    let name = Memo::new(move |_| {
+        let name = sync
+            .tenant
+            .with(|t| t.as_ref().map(|t| t.name().to_string()).unwrap_or_default());
+        shortened(&name)
+    });
+    // what gives way when the title would be cut short: first the tabs' words, then the tenant's
+    // name. Tried in turn on the page itself, since only it knows how wide each is.
+    let header = NodeRef::<leptos::html::Header>::new();
+    let title_box = NodeRef::<leptos::html::Span>::new();
+    let fit = move || {
+        let (Some(header), Some(title)) = (header.get_untracked(), title_box.get_untracked())
+        else {
+            return;
+        };
+        for level in 0..=2 {
+            let _ = header.set_attribute("data-fit", &level.to_string());
+            let fits = title.scroll_width() <= title.client_width()
+                && header.scroll_width() <= header.client_width();
+            if fits {
+                break;
+            }
+        }
     };
+    crate::ui::window_listener("resize", move |_: web_sys::Event| fit());
+    Effect::new(move |_| {
+        page_title.track();
+        name.track();
+        header.track();
+        request_animation_frame(fit);
+    });
     let logout = move |()| {
         spawn_local(async move {
             api::logout().await;
@@ -99,7 +135,7 @@ pub fn Shell() -> impl IntoView {
     let on_people = Signal::derive(move || matches!(route.get(), Route::People));
     view! {
         <div class="shell">
-            <header class="top">
+            <header class="top" node_ref=header data-fit="0">
                 <div class="topleft">
                 <a class="brand" href=Route::Home.path() title="Home">
                     <img src="plinko_logo.svg" alt="" />
@@ -110,7 +146,7 @@ pub fn Shell() -> impl IntoView {
                     {link("People", IconKind::Users, people, on_people)}
                 </nav>
                 </div>
-                <span class="pagetitle">{move || page_title.get()}</span>
+                <span class="pagetitle" node_ref=title_box>{move || page_title.get()}</span>
                 <div class="topright">
                     <Status />
                     <HelpButton />
@@ -235,6 +271,22 @@ fn Toast() -> impl IntoView {
                 </div>
             }
         })
+    }
+}
+// }}}
+
+// tests {{{
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_tenant_names_are_cut_to_77_characters_and_an_ellipsis() {
+        assert_eq!(shortened("Acme"), "Acme");
+        let eighty = "a".repeat(80);
+        assert_eq!(shortened(&eighty), eighty);
+        let long = "é".repeat(81);
+        assert_eq!(shortened(&long), format!("{}...", "é".repeat(77)));
     }
 }
 // }}}
