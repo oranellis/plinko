@@ -619,8 +619,8 @@ button.ctx.swap:hover .over { display: grid; }
    to the right of the panel that says what the item is, the two of them in the middle: 270 and
    330 wide. The two are one shape: the bar has no
    left edge, and the panel, which is as high as its name needs, stands over it. */
-/* kept below the chart's header however short the chart is */
-.contextbar.docked { left: calc(50% - 30px); top: max(64px, calc(100% - 250px)); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
+/* 120px off the bottom for the status list, lower as the chart gets short but under the header */
+.contextbar.docked { left: calc(50% - 30px); top: calc(100% - 130px - clamp(8px, calc(100% - 194px), 120px)); width: 330px; height: 130px; flex-direction: column; align-items: stretch; justify-content: space-between; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
 /* the shadow goes round the two as one: neither casts one on the other */
 .infopanel.docked { clip-path: inset(-400px 0 -400px -400px); }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
@@ -629,7 +629,7 @@ button.ctx.swap:hover .over { display: grid; }
 .stripstage { position: relative; flex: 1; display: grid; place-items: center; --card: #181818; user-select: none; }
 .infopanel { position: absolute; left: 8px; bottom: 8px; z-index: 19; width: 270px; display: grid; align-content: start; gap: 2px; padding: 4px 10px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); transition: left 0.3s ease, bottom 0.3s ease; }
 .infopanel.gone { display: none; }
-.infopanel.docked { left: calc(50% - 300px); bottom: min(120px, calc(100% - 194px)); min-height: 130px; border-radius: 8px 0 0 8px; }
+.infopanel.docked { left: calc(50% - 300px); bottom: clamp(8px, calc(100% - 194px), 120px); min-height: 130px; border-radius: 8px 0 0 8px; }
 /* when the chart is short the editor moves left and the workers stand beside it, under the header */
 @media (max-height: 640px) and (min-width: 641px) {
   .infopanel.docked { left: 130px; }
@@ -640,8 +640,8 @@ button.ctx.swap:hover .over { display: grid; }
 @media (max-width: 640px) {
   .workerwin { top: 64px; bottom: auto; max-height: calc(100% - 270px); }
   .main:has(.workerwin) .infopanel.docked, .main:has(.workerwin) .modestack { display: none; }
-  .infopanel.docked { left: calc(50% - 165px); bottom: min(250px, calc(100% - 194px)); width: 330px; min-height: 0; border-radius: 8px 8px 0 0; clip-path: inset(-400px -400px 0 -400px); }
-  .contextbar.docked { top: max(194px, calc(100% - 250px)); left: calc(50% - 165px); border-left: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; clip-path: inset(-1px -400px -400px -400px); }
+  .infopanel.docked { left: calc(50% - 165px); bottom: calc(clamp(8px, calc(100% - 334px), 120px) + 130px); width: 330px; min-height: 0; border-radius: 8px 8px 0 0; clip-path: inset(-400px -400px 0 -400px); }
+  .contextbar.docked { top: calc(100% - 130px - clamp(8px, calc(100% - 334px), 120px)); left: calc(50% - 165px); border-left: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; clip-path: inset(-1px -400px -400px -400px); }
   .contextbar.docked::before { left: 0; right: 0; top: -1px; bottom: auto; width: auto; height: 1px; }
 }
 .infoname { margin: 0; padding: 9px 8px; font-size: 20px; line-height: 26px; color: var(--title); overflow-wrap: anywhere; }

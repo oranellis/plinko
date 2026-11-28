@@ -452,11 +452,38 @@ fn StatusSwitch(plan: ShortId, task: Uuid, open: RwSignal<bool>) -> impl IntoVie
             })
             .unwrap_or_default()
     });
+    // how far the column rises past where it would sit, so it ends above the chart's bottom
+    let switch = NodeRef::<leptos::html::Div>::new();
+    let lift = RwSignal::new(0i32);
+    let measure = move || {
+        let Some(el) = switch.get_untracked() else {
+            return;
+        };
+        let bottom = el
+            .closest(".main")
+            .ok()
+            .flatten()
+            .map_or(f64::MAX, |m| m.get_bounding_client_rect().bottom());
+        let room = bottom - el.get_bounding_client_rect().bottom() - 4.0;
+        let below = (STATUSES.len() - 1 - position(next(status.get_untracked()))) as f64 * 40.0;
+        let short = (below - room).max(0.0);
+        lift.set(
+            ((short / 40.0).ceil() as i32 * 40)
+                .min(position(next(status.get_untracked())) as i32 * 40 + below as i32),
+        );
+    };
+    Effect::new(move |_| {
+        if open.get() {
+            measure();
+        }
+    });
     view! {
         <div
             class="statusswitch"
             class:open=move || open.get()
-            style=move || format!("--shift:{}px", -(position(next(status.get())) as i32) * 40)
+            node_ref=switch
+            on:pointerenter=move |_| measure()
+            style=move || format!("--shift:{}px", -(position(next(status.get())) as i32) * 40 - lift.get())
         >
             <div class="statuscol">
                 {STATUSES
