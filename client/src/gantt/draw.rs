@@ -28,6 +28,7 @@ const TODAY_BAND: &str = "rgba(64,91,200,0.18)";
 const TODAY_TEXT: &str = "#4a90d9";
 const TARGET: &str = "#ffd600";
 const HOVERED: &str = "#1e88e5";
+const LOOKED: &str = "#8a8a8e";
 const BEFORE: &str = "#fc1ef1";
 const AFTER: &str = "#07fcd7";
 const BEFORE_LINE: &str = "rgba(252,30,241,0.66)";
@@ -284,6 +285,9 @@ fn border(frame: &Frame, mark: Mark, target: bool, marked: &Marked) -> Option<(S
     }
     let (colour, width) = if marked.chain.contains(&mark) {
         (CHAIN, 3.5)
+    } else if frame.hover == Some(mark) && frame.selected.is_some_and(|s| s != mark) {
+        // with something else selected, an item not chained to it is only looked at
+        (LOOKED, 3.0)
     } else if frame.hover == Some(mark) || frame.selected == Some(mark) {
         (HOVERED, 3.5)
     } else if marked.inside.contains(&mark) || marked.holds == Some(mark) {

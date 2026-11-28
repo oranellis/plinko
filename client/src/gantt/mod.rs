@@ -377,7 +377,8 @@ pub fn Gantt(
             (Some(a), Some(b)) if a != b => editing.chain.run((a, b)),
             _ => Vec::new(),
         };
-        let looked = hovered.or(picked);
+        // the selected item keeps its lines; hovering another only shows the chain to it
+        let looked = picked.or(hovered);
         // the edited item shows its links as they would be once saved, plus its group links
         let staged = staged
             .and_then(|s| s.get())
