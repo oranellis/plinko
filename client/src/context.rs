@@ -190,8 +190,13 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl In
     let input = NodeRef::<html::Textarea>::new();
     let fit = move || {
         if let Some(input) = input.try_get_untracked().flatten() {
+            // scroll height leaves out the border, which the box's height includes
             let _ = input.set_attribute("style", "height:auto");
-            let _ = input.set_attribute("style", &format!("height:{}px", input.scroll_height()));
+            let border = input.offset_height() - input.client_height();
+            let _ = input.set_attribute(
+                "style",
+                &format!("height:{}px", input.scroll_height() + border),
+            );
         }
     };
     // a new item's name is selected at once; any later would select what was typed since
