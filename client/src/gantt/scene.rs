@@ -136,6 +136,31 @@ impl Scene {
         }
     }
 
+    /// Every place an item is, which is more than one when it is split between people
+    pub fn copies(&self, mark: Mark) -> impl Iterator<Item = &Placed> {
+        self.arrangement
+            .placed
+            .iter()
+            .filter(move |p| p.mark == mark)
+    }
+
+    /// The person's band a lane is in
+    pub fn section_at(&self, lane: usize) -> Option<usize> {
+        self.sections
+            .iter()
+            .position(|s| (s.lane..s.lane + s.lanes).contains(&lane))
+    }
+
+    /// The item's copy in a person's band, or its first anywhere when there are none
+    pub fn placed_in(&self, mark: Mark, section: Option<usize>) -> Option<&Placed> {
+        match section {
+            Some(section) => self
+                .copies(mark)
+                .find(|p| self.section_at(p.lane) == Some(section)),
+            None => self.placed(mark),
+        }
+    }
+
     pub fn placed(&self, mark: Mark) -> Option<&Placed> {
         self.arrangement.placed.get(*self.index.get(&mark)?)
     }

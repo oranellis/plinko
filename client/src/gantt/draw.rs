@@ -90,6 +90,8 @@ pub struct Frame<'a> {
     pub tip: Option<(&'a [String], (f64, f64))>,
     /// How much of the header's left is under the page's buttons, kept clear by month names
     pub label_left: f64,
+    /// When split by person, the band whose links are drawn: the pointer's, or the selection's
+    pub focus: Option<usize>,
 }
 
 // Frame supporting types {{{
@@ -713,28 +715,27 @@ pub fn paint_marks(ctx: &Pen, frame: &Frame, labels: &[Label], by: (f64, f64)) {
             continue;
         }
         seen.push(mark);
-        let Some(p) = frame.scene.placed(mark) else {
-            continue;
-        };
-        let shape = Shape::of(frame, p);
-        if !shape.shows(frame.width, frame.height) {
-            continue;
-        }
-        // redraw the bar over the cached one to hide its name
-        if frame.nameless == Some(mark) && p.kind == Kind::Task {
-            let ghost = frame.ghosted == Some(mark);
-            shape.trace(ctx);
-            if ghost {
-                ctx.set_fill_style_str(BACKGROUND);
-                ctx.fill();
-                ctx.set_global_alpha(0.4);
+        for p in frame.scene.copies(mark) {
+            let shape = Shape::of(frame, p);
+            if !shape.shows(frame.width, frame.height) {
+                continue;
             }
-            ctx.set_fill_style_str(look_colour(p.look));
-            ctx.fill();
-            ctx.set_global_alpha(1.0);
+            // redraw the bar over the cached one to hide its name
+            if frame.nameless == Some(mark) && p.kind == Kind::Task {
+                let ghost = frame.ghosted == Some(mark);
+                shape.trace(ctx);
+                if ghost {
+                    ctx.set_fill_style_str(BACKGROUND);
+                    ctx.fill();
+                    ctx.set_global_alpha(0.4);
+                }
+                ctx.set_fill_style_str(look_colour(p.look));
+                ctx.fill();
+                ctx.set_global_alpha(1.0);
+            }
+            shape.trace(ctx);
+            stroke_border(ctx, border(frame, mark, p.target, &marked));
         }
-        shape.trace(ctx);
-        stroke_border(ctx, border(frame, mark, p.target, &marked));
     }
     ctx.save();
     ctx.translate(by.0, by.1).ok();
@@ -920,8 +921,9 @@ fn group_box(frame: &Frame, p: &Placed) -> Rect {
 
 // locate {{{
 /// Where lines meet an item, and a group's box
+/// Split by person, only within the focused band: links to other people are not drawn
 fn locate(frame: &Frame, mark: Mark) -> Option<(Geometry, Option<Rect>)> {
-    let p = frame.scene.placed(mark)?;
+    let p = frame.scene.placed_in(mark, frame.focus)?;
     if p.kind == Kind::Group {
         let rect = group_box(frame, p);
         let middle = rect.y + rect.h / 2.0;

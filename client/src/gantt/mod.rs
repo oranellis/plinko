@@ -511,6 +511,22 @@ pub fn Gantt(
                     })
                 });
                 let tip = over_violation.map(|m| violation.run(m));
+                // the selection's band, as its lines are the ones drawn, else the pointer's
+                let focus = (!scene.sections.is_empty())
+                    .then(|| {
+                        let chosen = picked
+                            .and_then(|m| scene.placed(m))
+                            .and_then(|p| scene.section_at(p.lane));
+                        chosen.or_else(|| {
+                            hovered?;
+                            let lane = (pointer_at.1 - layout::LANES_TOP + vp.scroll_y)
+                                / layout::ROW_HEIGHT;
+                            (lane >= 0.0)
+                                .then(|| scene.section_at(lane as usize))
+                                .flatten()
+                        })
+                    })
+                    .flatten();
                 let frame = Frame {
                     width,
                     height,
@@ -527,6 +543,7 @@ pub fn Gantt(
                     flash: flashed,
                     tip: tip.as_deref().map(|lines| (lines, pointer_at)),
                     label_left: header_left.map_or(0.0, |l| l.get_untracked()),
+                    focus,
                 };
                 // the links go between the background and the items
                 layers.blit(ctx, at, true);
