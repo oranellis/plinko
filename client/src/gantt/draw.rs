@@ -433,50 +433,48 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         std::cmp::Ordering::Less => "#c98a3c",
     };
     let over = booked.saturating_sub(8).min(8);
-    let inner = radius;
     let angle = |hours: u32| TAU * f64::from(hours.min(8)) / 8.0 - FRAC_PI_2;
-    let gap = 2.0;
-    let outline = inner + gap;
+    let full = radius + 2.0;
     let sector = |from: u32, to: u32, radius: f64| {
         ctx.begin_path();
+        // a whole circle has no edges in to the centre
+        if to.min(8) - from >= 8 {
+            let _ = ctx.arc(cx, cy, radius, 0.0, TAU);
+            return;
+        }
         ctx.move_to(cx, cy);
         let _ = ctx.arc(cx, cy, radius, angle(from), angle(to));
         ctx.close_path();
     };
-    // sectors over a backing rather than a slice an hour, so no seams show between hours. Hours
-    // the person does not have are left clear.
+    // round from the top: this chart's hours, those on other plans dotted inside a border, the
+    // hours still free in grey, and the hours the person does not have left clear
     let fillable = u32::from(capacity).min(8);
-    if fillable == 8 {
-        ctx.begin_path();
-        let _ = ctx.arc(cx, cy, inner, 0.0, TAU);
-    } else {
-        sector(0, fillable, inner);
+    if booked < fillable {
+        sector(booked, fillable, full);
+        ctx.set_fill_style_str("#2f2f31");
+        ctx.fill();
     }
-    ctx.set_fill_style_str("#2f2f31");
-    ctx.fill();
-    // this chart's hours first in colour, then those on other plans dotted grey, which reach out
-    // to the border
     if shown > 0 {
-        sector(0, shown, inner);
+        sector(0, shown, full);
         ctx.set_fill_style_str(colour);
         ctx.fill();
     }
     if booked > shown && shown < 8 {
         ctx.save();
-        sector(shown, booked, outline - 0.5);
+        sector(shown, booked, full - 0.5);
         ctx.set_fill_style_str("#3e3e42");
         ctx.fill();
         ctx.clip();
         ctx.set_fill_style_str("#a8a8ae");
         ctx.begin_path();
-        // dots on a staggered grid, every other row shifted by half a step
+        // a staggered grid, every other row shifted by half a step
         let step = 3.6;
         let mut row = 0;
-        let mut y = cy - outline;
-        while y <= cy + outline {
+        let mut y = cy - full;
+        while y <= cy + full {
             let shift = if row % 2 == 0 { 0.0 } else { step / 2.0 };
-            let mut x = cx - outline + shift;
-            while x <= cx + outline {
+            let mut x = cx - full + shift;
+            while x <= cx + full {
                 ctx.move_to(x + 0.9, y);
                 let _ = ctx.arc(x, y, 0.9, 0.0, TAU);
                 x += step;
@@ -486,30 +484,16 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         }
         ctx.fill();
         ctx.restore();
+        sector(shown, booked, full - 0.5);
+        ctx.set_line_width(1.0);
+        ctx.set_stroke_style_str("#9a9a9e");
+        ctx.stroke();
     }
-    // a border round every pie; a day of fewer than eight hours has it round the hours there are,
-    // cutting in to the centre, each edge `gap` out from the sector's
-    ctx.set_line_width(1.0);
-    ctx.set_stroke_style_str("#9a9a9e");
-    ctx.begin_path();
-    if fillable == 8 {
-        let _ = ctx.arc(cx, cy, outline, 0.0, TAU);
-    } else if fillable > 0 {
-        let (from, to) = (angle(0), angle(fillable));
-        let half = (to - from) / 2.0;
-        let bisector = from + half;
-        let back = gap / half.sin();
-        let reach = (gap / outline).asin();
-        ctx.move_to(cx - back * bisector.cos(), cy - back * bisector.sin());
-        let _ = ctx.arc(cx, cy, outline, from - reach, to + reach);
-        ctx.close_path();
-    }
-    ctx.stroke();
     if over > 0 {
         ctx.set_line_width(1.5);
         ctx.set_stroke_style_str(colour);
         ctx.begin_path();
-        let _ = ctx.arc(cx, cy, outline + 2.5, -FRAC_PI_2, angle(over));
+        let _ = ctx.arc(cx, cy, full + 2.5, -FRAC_PI_2, angle(over));
         ctx.stroke();
     }
     ctx.set_line_width(1.0);
@@ -517,8 +501,8 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
 // }}}
 
 // paint_names {{{
-/// Sticky at the left edge, and at the top while the band is in sight
-/// Gives each plan row's mark, its name (which opens the plan) and the whole row (which folds it)
+/// People's names stick to the left edge, and to the top while their band is in sight. Gives each
+/// plan row's mark, its name (which opens the plan) and the whole row (which folds it)
 pub fn paint_names(ctx: &Pen, frame: &Frame) -> Vec<(Mark, Rect, Rect)> {
     let vp = frame.viewport;
     ctx.set_text_baseline("middle");
