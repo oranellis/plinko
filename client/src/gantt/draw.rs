@@ -40,6 +40,8 @@ const GROUP_FILL: &str = "rgba(255,255,255,0.035)";
 const GROUP_LINE: &str = "#4a4a4c";
 const RADIUS: f64 = 6.0;
 const BAND: &str = "rgba(255,255,255,0.045)";
+/// Less than a lane, leaving a gap over the person's items
+const BAND_HEIGHT: f64 = 32.0;
 const BAND_LINE: &str = "#48484c";
 const PLAN_LINE: &str = "rgba(255,255,255,0.09)";
 const FOLDED: &str = "rgba(255,255,255,0.045)";
@@ -401,9 +403,9 @@ fn paint_bands(ctx: &Pen, frame: &Frame) {
             continue;
         }
         ctx.set_fill_style_str(BAND);
-        ctx.fill_rect(0.0, top, frame.width, ROW_HEIGHT);
+        ctx.fill_rect(0.0, top, frame.width, BAND_HEIGHT);
         let skip = (section.from - start).num_days();
-        let radius = (vp.day_width.min(ROW_HEIGHT) / 2.0 - 4.0).min(11.0);
+        let radius = (vp.day_width.min(BAND_HEIGHT) / 2.0 - 3.0).min(11.0);
         let booked_days = section
             .days
             .iter()
@@ -415,39 +417,22 @@ fn paint_bands(ctx: &Pen, frame: &Frame) {
                 let Some(load) = section.days.get(at) else {
                     continue;
                 };
-                let Some(fade) = fade_of(&section.days, booked_days, at) else {
+                if !has_pie(&section.days, booked_days, at) {
                     continue;
-                };
+                }
                 let cx = vp.x(offset as f64) + vp.day_width / 2.0;
-                ctx.set_global_alpha(fade);
-                paint_pie(ctx, (cx, top + ROW_HEIGHT / 2.0), radius, *load);
-                ctx.set_global_alpha(1.0);
+                paint_pie(ctx, (cx, top + BAND_HEIGHT / 2.0), radius, *load);
             }
         }
     }
 }
 
-/// Pies fade out over this many working days either side of a person's booked days
-const FADE_PIES: usize = 5;
-
-/// How strongly a day's pie shows: fully from the first booked day to the last, then fading over
-/// the working days outside them, and not at all past that or on a day with no hours
-fn fade_of(days: &[Load], booked: Option<(usize, usize)>, at: usize) -> Option<f64> {
-    let (first, last) = booked?;
-    let day = days.get(at)?;
-    if day.booked == 0 && day.capacity == 0 {
-        return None;
-    }
-    if (first..=last).contains(&at) {
-        return Some(1.0);
-    }
-    let between = if at < first {
-        at..first
-    } else {
-        last + 1..at + 1
+/// Whether a day has a pie: every working day from a person's first booked day to their last
+fn has_pie(days: &[Load], booked: Option<(usize, usize)>, at: usize) -> bool {
+    let (Some((first, last)), Some(day)) = (booked, days.get(at)) else {
+        return false;
     };
-    let pies = days[between].iter().filter(|d| d.capacity > 0).count();
-    (pies <= FADE_PIES).then(|| 1.0 - pies as f64 / (FADE_PIES + 1) as f64)
+    (first..=last).contains(&at) && (day.booked > 0 || day.capacity > 0)
 }
 
 /// Green when booked for exactly their hours, orange under, red over; hours past eight go round a ring
@@ -477,14 +462,14 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         let _ = ctx.arc(cx, cy, radius, angle(from), angle(to));
         ctx.close_path();
     };
-    // round from the top: this chart's hours, those on other plans as an outline, the
+    // round from the top: this chart's hours, those on other plans hatched in an outline, the
     // hours still free in grey, and the hours the person does not have left clear
     let fillable = u32::from(capacity).min(8);
     if booked < fillable {
         sector(booked, fillable, full);
         if let Ok(shade) = ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, full) {
-            let _ = shade.add_color_stop(0.0, "#3c3c40");
-            let _ = shade.add_color_stop(1.0, "#303033");
+            let _ = shade.add_color_stop(0.0, "#48484c");
+            let _ = shade.add_color_stop(1.0, "#3b3b3e");
             ctx.set_fill_style_canvas_gradient(&shade);
         }
         ctx.fill();
@@ -495,6 +480,20 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         ctx.fill();
     }
     if booked > shown && shown < 8 {
+        ctx.save();
+        sector(shown, booked, full - 1.0);
+        ctx.clip();
+        ctx.set_stroke_style_str("#66666c");
+        ctx.set_line_width(1.4);
+        ctx.begin_path();
+        let mut x = cx - 2.0 * full;
+        while x < cx + full {
+            ctx.move_to(x, cy + full);
+            ctx.line_to(x + 2.0 * full, cy - full);
+            x += 4.5;
+        }
+        ctx.stroke();
+        ctx.restore();
         // inset by half the line so the outline stays within the pie
         sector(shown, booked, full - 1.0);
         ctx.set_line_width(2.0);
@@ -565,9 +564,9 @@ pub fn paint_names(ctx: &Pen, frame: &Frame) -> Names {
         let width = ctx.text_width(&section.name);
         let pill = Rect {
             x: 6.0,
-            y: y + 6.0,
+            y: y + 3.0,
             w: width + if section.face { 44.0 } else { 24.0 },
-            h: ROW_HEIGHT - 12.0,
+            h: BAND_HEIGHT - 6.0,
         };
         let (cx, cy) = (pill.x + pill.h / 2.0, pill.y + pill.h / 2.0);
         if section.face {
