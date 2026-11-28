@@ -143,7 +143,7 @@ pub struct Editing {
     pub unlink: Callback<(PlanNode, PlanNode)>,
     /// Into the group of the item it lands on, or out to the top for `None`
     pub moved: Callback<(PlanNode, Option<PlanNode>)>,
-    /// Whether it has started, so dragging it sideways changes the days it actually ran
+    /// Whether it has started, so its edges drag the days it actually ran
     pub dated: Callback<PlanNode, bool>,
     /// Whether it has an end draggable while edited: the day a task actually ended, or the last
     /// day of a buffer whose start is set

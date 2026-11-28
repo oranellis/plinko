@@ -680,17 +680,7 @@ pub fn Gantt(
                                 .map(|p| p.name.clone())
                                 .unwrap_or_default()
                         });
-                        let sideways = editing.dated.run(node) && target(node).is_none();
-                        let by = if sideways {
-                            let days = day_shift(viewport, pointer_at.0, grabbed_day.get_value());
-                            (
-                                f64::from(days)
-                                    * viewport.get_untracked().unwrap_or_default().day_width,
-                                0.0,
-                            )
-                        } else {
-                            (pointer_at.0 - from_x, pointer_at.1 - from_y)
-                        };
+                        let by = (pointer_at.0 - from_x, pointer_at.1 - from_y);
                         DragView::Move {
                             over: target(node),
                             origin: rect_of(node).unwrap_or(Rect {
@@ -1078,14 +1068,10 @@ pub fn Gantt(
                         editing.link.run((node, other, right));
                     }
                 }
+                // the middle grip only moves it into a group or out of one; a started item's
+                // days are dragged by its edges
                 Drag::Move(node) => {
-                    // a started item shifts its dates, unless dropped on another item
-                    let by = day_shift(viewport, x, grabbed_day.get_value());
-                    if editing.dated.run(node) && over.is_none() {
-                        if by != 0 {
-                            editing.shift_dates.run((node, by));
-                        }
-                    } else if over != Some(node) {
+                    if over != Some(node) {
                         editing.moved.run((node, over));
                     }
                 }
