@@ -118,6 +118,7 @@ pub fn Gantt(
     probe: Option<crate::card::Probe>,
     #[prop(optional)] readonly: bool,
 ) -> impl IntoView {
+    let open_person = crate::person::use_open_person();
     let canvas = NodeRef::<html::Canvas>::new();
     let gripped_by_page = gripped;
     let size = RwSignal::new((800.0, 600.0));
@@ -402,7 +403,7 @@ pub fn Gantt(
     }
 
     let layers = StoredValue::new_local(None::<layers::Layers>);
-    let plan_rows = StoredValue::new_local(Vec::<(Mark, Rect, Rect)>::new());
+    let names = StoredValue::new_local(draw::Names::default());
     let scene_gen = StoredValue::new_local(0u64);
     // bumps the generation only when the scene's drawing actually changes
     let drawn = StoredValue::new_local(None::<(NaiveDate, Arrangement, Vec<Section>)>);
@@ -524,7 +525,7 @@ pub fn Gantt(
                 paint_links(ctx, &frame);
                 layers.blit(ctx, at, false);
                 paint_marks(ctx, &frame, &layers.labels, at);
-                plan_rows.set_value(paint_names(ctx, &frame));
+                names.set_value(paint_names(ctx, &frame));
                 paint_header(ctx, &frame);
                 paint_notes(ctx, &frame);
             });
@@ -985,12 +986,21 @@ pub fn Gantt(
                 .run((node, pin.end, flagged(node, pin.end, x).day));
             return;
         }
-        let plan_row = plan_rows.with_value(|rows| {
-            rows.iter()
+        let person = names.with_value(|n| {
+            n.people
+                .iter()
+                .find(|(_, pill)| pill.contains(x, y))
+                .map(|(who, _)| *who)
+        });
+        let plan_row = names.with_value(|n| {
+            n.plans
+                .iter()
                 .find(|(_, _, row)| row.contains(x, y))
                 .map(|(mark, name, _)| (*mark, name.contains(x, y)))
         });
-        if let Some((mark, on_name)) = plan_row {
+        if let Some(who) = person {
+            open_person.run(who);
+        } else if let Some((mark, on_name)) = plan_row {
             if on_name {
                 on_open.run(mark);
             } else {

@@ -477,14 +477,14 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         let _ = ctx.arc(cx, cy, radius, angle(from), angle(to));
         ctx.close_path();
     };
-    // round from the top: this chart's hours, those on other plans dotted inside a border, the
+    // round from the top: this chart's hours, those on other plans as an outline, the
     // hours still free in grey, and the hours the person does not have left clear
     let fillable = u32::from(capacity).min(8);
     if booked < fillable {
         sector(booked, fillable, full);
         if let Ok(shade) = ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, full) {
-            let _ = shade.add_color_stop(0.0, "#2a2a2d");
-            let _ = shade.add_color_stop(1.0, "#5a5a60");
+            let _ = shade.add_color_stop(0.0, "#3c3c40");
+            let _ = shade.add_color_stop(1.0, "#303033");
             ctx.set_fill_style_canvas_gradient(&shade);
         }
         ctx.fill();
@@ -495,33 +495,10 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         ctx.fill();
     }
     if booked > shown && shown < 8 {
-        ctx.save();
-        sector(shown, booked, full - 0.5);
-        ctx.set_fill_style_str("#3e3e42");
-        ctx.fill();
-        ctx.clip();
-        ctx.set_fill_style_str("#a8a8ae");
-        ctx.begin_path();
-        // a staggered grid, every other row shifted by half a step
-        let step = 3.6;
-        let mut row = 0;
-        let mut y = cy - full;
-        while y <= cy + full {
-            let shift = if row % 2 == 0 { 0.0 } else { step / 2.0 };
-            let mut x = cx - full + shift;
-            while x <= cx + full {
-                ctx.move_to(x + 0.9, y);
-                let _ = ctx.arc(x, y, 0.9, 0.0, TAU);
-                x += step;
-            }
-            y += step * 0.87;
-            row += 1;
-        }
-        ctx.fill();
-        ctx.restore();
-        sector(shown, booked, full - 0.5);
-        ctx.set_line_width(1.0);
-        ctx.set_stroke_style_str("#9a9a9e");
+        // inset by half the line so the outline stays within the pie
+        sector(shown, booked, full - 1.0);
+        ctx.set_line_width(2.0);
+        ctx.set_stroke_style_str("#7a7a80");
         ctx.stroke();
     }
     if over > 0 {
@@ -536,12 +513,12 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
 // }}}
 
 // paint_names {{{
-/// People's names stick to the left edge, and to the top while their band is in sight. Gives each
-/// plan row's mark, its name (which opens the plan) and the whole row (which folds it)
-pub fn paint_names(ctx: &Pen, frame: &Frame) -> Vec<(Mark, Rect, Rect)> {
+/// People's names stick to the left edge, and to the top while their band is in sight
+pub fn paint_names(ctx: &Pen, frame: &Frame) -> Names {
     let vp = frame.viewport;
     ctx.set_text_baseline("middle");
     let mut rows = Vec::new();
+    let mut people = Vec::new();
     for band in &frame.scene.plan_bands {
         let top = vp.lane_top(band.lane);
         if top + ROW_HEIGHT <= frame.top || top >= frame.height {
@@ -612,6 +589,7 @@ pub fn paint_names(ctx: &Pen, frame: &Frame) -> Vec<(Mark, Rect, Rect)> {
             );
             continue;
         }
+        people.push((section.who, pill));
         ctx.begin_path();
         let _ = ctx.arc(cx, cy, pill.h / 2.0 - 3.0, 0.0, std::f64::consts::TAU);
         ctx.set_fill_style_str(crate::person::face_of(section.who));
@@ -636,7 +614,19 @@ pub fn paint_names(ctx: &Pen, frame: &Frame) -> Vec<(Mark, Rect, Rect)> {
         );
     }
     ctx.set_text_baseline("alphabetic");
-    rows
+    Names {
+        plans: rows,
+        people,
+    }
+}
+
+/// Where the names drawn over the chart are, to click
+#[derive(Default)]
+pub struct Names {
+    /// A plan row's mark, its name (which opens the plan) and the whole row (which folds it)
+    pub plans: Vec<(Mark, Rect, Rect)>,
+    /// A person's pill, which opens their window
+    pub people: Vec<(uuid::Uuid, Rect)>,
 }
 // }}}
 
