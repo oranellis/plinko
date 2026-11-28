@@ -16,6 +16,7 @@ use crate::{
     context::{ContextBar, InfoPanel},
     data::DataWindow,
     draft::{Draft, Pick},
+    edit_keys::EditKeys,
     editor::{self, WorkersWindow},
     gantt::{
         self, Gantt,
@@ -28,7 +29,7 @@ use crate::{
     icons::{Icon, IconKind},
     model,
     nav::{PlanTab, Route, navigate},
-    plan::{on_key, staged_of, window_open},
+    plan::{Mode, ModeStack, SearchWindow, on_key, on_letter, staged_of, window_open},
     ui::{Modal, use_sync},
     views::{ViewButton, bands, load_of, use_view},
 };
@@ -237,28 +238,33 @@ pub fn AllPlans() -> impl IntoView {
             })
         }),
     );
-    let picking_day = move || {
-        draft
-            .try_with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Day)))
-            .unwrap_or(false)
+    let jump = RwSignal::new(0u32);
+    let searching = RwSignal::new(false);
+    let keys = EditKeys {
+        sync,
+        plan: Signal::derive(move || target.get().map(|(p, _)| p)),
+        draft,
+        item: Signal::derive(move || target.get().map(|(_, n)| n)),
+        workers,
+        open_row,
+        statuses,
+        typing,
+        searching,
+        jump,
+        on_nothing: Callback::new(move |()| {
+            card_click(None);
+        }),
     };
+    keys.listen();
+    on_letter(move |key| !window_open() && keys.letter(key));
     on_key(
         "Enter",
         move || {
-            editing_one.try_get_untracked().unwrap_or(false) && !window_open() && !picking_day()
+            editing_one.try_get_untracked().unwrap_or(false)
+                && !window_open()
+                && !keys.picking_day()
         },
         on_save,
-    );
-    on_key(
-        "Enter",
-        move || picking_day() && !window_open(),
-        Callback::new(move |()| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.aimed()
-                }
-            })
-        }),
     );
     let on_delete = Callback::new(move |()| {
         deleting.set(draft.with_untracked(|d| d.as_ref().map(|d| d.node)));
@@ -277,6 +283,17 @@ pub fn AllPlans() -> impl IntoView {
         move || deleting.try_get_untracked().flatten().is_some(),
         delete,
     );
+    for key in ["Delete", "Backspace"] {
+        on_key(
+            key,
+            move || {
+                editing_one.try_get_untracked().unwrap_or(false)
+                    && !window_open()
+                    && !keys.on_workers()
+            },
+            on_delete,
+        );
+    }
     let staffed = Memo::new(move |_| {
         draft.with(|d| {
             d.as_ref()
@@ -296,8 +313,53 @@ pub fn AllPlans() -> impl IntoView {
         })
     });
     let viewport = RwSignal::new(None::<Viewport>);
-    let jump = RwSignal::new(0u32);
     let focus = RwSignal::new(None::<Mark>);
+    let plan_ids = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            let mut ids: Vec<ShortId> = t
+                .as_ref()
+                .map(|t| t.plans().keys().copied().collect())
+                .unwrap_or_default();
+            ids.sort();
+            ids
+        })
+    });
+    // what a search finds is picked while picking, otherwise edited and put in the middle,
+    // opening anything folded round it
+    let on_found = Callback::new(move |node: PlanNode| {
+        searching.set(false);
+        if card_click(Some(node)) {
+            return;
+        }
+        let Some(plan) = owner(node) else {
+            return;
+        };
+        collapsed.update(|c| {
+            c.remove(&scene::plan_mark(plan));
+            let mut inside = model::parent_of_in(sync, plan, node);
+            while let Some(group) = inside {
+                c.remove(&group);
+                inside = model::parent_of_in(sync, plan, PlanNode::TaskGroup(group));
+            }
+        });
+        guard.then(Callback::new(move |()| target.set(Some((plan, node)))));
+        set_timeout(
+            move || focus.set(Some(node)),
+            std::time::Duration::from_millis(50),
+        );
+    });
+    // while picking links, only the edited item's plan is searched
+    let search_plans = move || match (target.get_untracked(), card_picking.get_untracked()) {
+        (Some((plan, _)), true) => vec![plan],
+        _ => plan_ids.get_untracked(),
+    };
+    let picked = Signal::derive(move || {
+        draft.with(|d| match d.as_ref().and_then(|d| d.pick.map(|p| (p, d))) {
+            Some((Pick::Before, d)) => d.dependencies.clone(),
+            Some((Pick::After, d)) => d.dependents.clone(),
+            _ => Vec::new(),
+        })
+    });
     let hovered = RwSignal::new(None::<PlanNode>);
     // the panel is for what is hovered, or while editing for the edited item and what is hovered
     // in its plan
@@ -324,6 +386,9 @@ pub fn AllPlans() -> impl IntoView {
                         </button>
                         <button type="button" class="toolbar-btn" title="Jump to today" aria-label="Jump to today" on:click=move |_| jump.update(|n| *n += 1)>
                             <Icon kind=IconKind::Today />
+                        </button>
+                        <button type="button" class="toolbar-btn keeps" title="Search" aria-label="Search" on:click=move |_| searching.set(true)>
+                            <Icon kind=IconKind::Search />
                         </button>
                     </div>
                     <span class="toolbar-title">
@@ -376,6 +441,21 @@ pub fn AllPlans() -> impl IntoView {
                             on_delete=on_delete
                         />
                     })}
+                    <ModeStack modes=Signal::derive(move || {
+                        let mut modes = Vec::new();
+                        if target.with(Option::is_some) {
+                            modes.push(Mode::Editing);
+                        }
+                        if statuses.get() {
+                            modes.push(Mode::Statuses);
+                        }
+                        if workers.with(Option::is_some) {
+                            modes.push(Mode::Workers);
+                        }
+                        modes.extend(draft.with(|d| d.as_ref().and_then(|d| d.pick)).map(Mode::Picking));
+                        modes
+                    }) />
+                    <card::Hint draft=draft note=Signal::derive(|| None) />
                     {move || target.get().filter(|_| staffed.get().is_some()).map(|(plan, _)| view! {
                         <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row />
                     })}
@@ -397,6 +477,9 @@ pub fn AllPlans() -> impl IntoView {
                 })}
             </div>
             <ConfirmLeave guard=guard on_save=on_save />
+            {move || searching.get().then(|| view! {
+                <SearchWindow plans=search_plans() on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
+            })}
             {move || target.get().zip(deleting.get()).map(|((plan, _), node)| {
                 let name = sync.tenant.with_untracked(|t| {
                     let plan = t.as_ref().and_then(|t| t.plans().get(&plan));

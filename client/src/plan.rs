@@ -6,11 +6,7 @@ use std::collections::HashSet;
 use leptos::prelude::*;
 use plinko::{
     common::short_id::ShortId,
-    planner::items::{
-        dependency::PlanNode,
-        parent::Parent,
-        task::{Status, Worker},
-    },
+    planner::items::{dependency::PlanNode, parent::Parent},
     scheduler::state::PlanVolatileState,
 };
 use uuid::Uuid;
@@ -20,9 +16,10 @@ use crate::{
     context::{ContextBar, InfoPanel},
     data::DataWindow,
     draft::{Draft, Pick},
+    edit_keys::EditKeys,
     editor::{self, WorkersWindow},
     format,
-    gantt::{self, Gantt, Staged, arrange::Mark, layout::Viewport, scene, shift::Held},
+    gantt::{self, Gantt, Staged, arrange::Mark, layout::Viewport, scene},
     guard::{ConfirmLeave, Guard},
     icons::{Icon, IconKind},
     model::{self, Look, Row},
@@ -34,7 +31,7 @@ use crate::{
 
 // types {{{
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Mode {
+pub enum Mode {
     Creating,
     Editing,
     Adding,
@@ -80,9 +77,6 @@ impl Moving {
         }
     }
 }
-
-/// A key's change to a task's workers and to the cursor row
-type Staffing<'a> = dyn Fn(&mut Vec<(Worker, u8)>, &mut usize) + 'a;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -307,51 +301,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }
         used
     };
-    // a keyboard pick for an item that is only selected; clicks then change the plan at once
-    let live = RwSignal::new(None::<(PlanNode, Pick)>);
     let at_once = chart_edit::editing(plan);
     // chart edits are staged for the edited item and applied at once to others
     let edits = chart_edit::staging(at_once, plan, draft, guard);
-    Effect::new(move |_| {
-        let still_selected = selected
-            .get()
-            .is_some_and(|s| live.with_untracked(|l| l.is_some_and(|l| l.0 == s)));
-        if !still_selected || draft.with(Option::is_some) {
-            live.set(None);
-        }
-    });
-    crate::escape::on_escape(
-        move || live.with(Option::is_some),
-        Callback::new(move |()| live.set(None)),
-    );
-    // during a live pick a click picks and a click on nothing ends it. Returns whether the
-    // click was used.
-    let live_click = move |clicked: Option<PlanNode>| {
-        let Some((own, pick)) = live.get_untracked() else {
-            return false;
-        };
-        match (pick, clicked) {
-            (Pick::Group, over) => {
-                at_once.moved.run((own, over));
-                live.set(None);
-            }
-            (_, None) => live.set(None),
-            (_, Some(other)) if other == own => {}
-            (_, Some(other)) => {
-                let is_after = pick == Pick::After;
-                let (waiting, before) = if is_after { (other, own) } else { (own, other) };
-                let linked = sync.tenant.with_untracked(|t| {
-                    let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
-                    plan.is_some_and(|p| model::dependencies(p, waiting).contains(&before))
-                });
-                match linked {
-                    true => at_once.unlink.run((own, other)),
-                    false => at_once.link.run((own, other, is_after)),
-                }
-            }
-        }
-        true
-    };
     // asks about unsaved changes before switching item
     let on_open = Callback::new(move |node: PlanNode| {
         if card_click(Some(node)) {
@@ -361,7 +313,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     });
     // a tap selects, and while editing switches the editor to the tapped item
     let on_tap = Callback::new(move |node: PlanNode| {
-        if live_click(Some(node)) || card_click(Some(node)) {
+        if card_click(Some(node)) {
             return;
         }
         selected.set(Some(node));
@@ -370,8 +322,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }
     });
     let on_close = Callback::new(move |_| go(tab.get_untracked(), None));
-    // whether the next item opened starts picking the day it is held to
-    let grabbing = StoredValue::new(false);
+    // a pick the next item opened starts in, asked for by a key on a selected item
+    let grabbing = StoredValue::new(None::<Pick>);
     let typing = RwSignal::new(false);
     Effect::new(move |_| {
         added.track();
@@ -395,18 +347,21 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             None => guard.closed(),
         }
         typing.set(false);
-        let grab = grabbing.get_value() && next.as_ref().is_some_and(|d| !d.new);
-        grabbing.set_value(false);
+        let grab = grabbing
+            .get_value()
+            .filter(|_| next.as_ref().is_some_and(|d| !d.new));
+        grabbing.set_value(None);
         pristine.set_value(next.clone());
         draft.set(next);
-        // opened to grab its held day, holding it first if it is not held
-        if grab {
-            if draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none())) {
+        // opened to pick at once; the held day is held first if it is not held
+        if let Some(pick) = grab {
+            let unheld = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none()));
+            if pick == Pick::Day && unheld {
                 crate::context::hold_next(sync, plan, draft);
             }
             draft.update(|d| {
                 if let Some(d) = d {
-                    d.pick(Pick::Day)
+                    d.pick(pick)
                 }
             });
         }
@@ -494,37 +449,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         },
         on_save,
     );
-    // while picking the held day, arrows move the aim and Enter places it, as a click would
-    let aim = move |days: i64| {
-        Callback::new(move |()| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.aim_by(days)
-                }
-            })
-        })
-    };
-    on_key(
-        "ArrowLeft",
-        move || picking_day() && !window_open(),
-        aim(-1),
-    );
-    on_key(
-        "ArrowRight",
-        move || picking_day() && !window_open(),
-        aim(1),
-    );
-    on_key(
-        "Enter",
-        move || picking_day() && !window_open(),
-        Callback::new(move |()| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.aimed()
-                }
-            })
-        }),
-    );
     // Delete asks first, and Enter then confirms
     let deleting = RwSignal::new(None::<PlanNode>);
     let delete = Callback::new(move |()| {
@@ -546,61 +470,27 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             None => {}
         }
     });
-    // the workers card row the keys are on, and a row whose worker list should open
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
-    Effect::new(move |_| {
-        if !draft.with(|d| {
-            d.as_ref()
-                .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
-        }) {
-            workers.set(None);
-        }
-    });
-    crate::escape::on_escape(
-        move || workers.with(Option::is_some),
-        Callback::new(move |()| workers.set(None)),
-    );
-    let staff = move |f: &Staffing<'_>| {
-        let Some(mut at) = workers.get_untracked() else {
-            return;
-        };
-        draft.update(|d| {
-            if let Some(d) = d {
-                f(&mut d.allocations, &mut at);
-                at = at.min(d.allocations.len().saturating_sub(1));
-            }
-        });
-        workers.set(Some(at));
+    let statuses = RwSignal::new(false);
+    let keys = EditKeys {
+        sync,
+        plan: Signal::stored(Some(plan)),
+        draft,
+        item: bar_of.into(),
+        workers,
+        open_row,
+        statuses,
+        typing,
+        searching,
+        jump,
+        on_nothing: Callback::new(move |()| {
+            card_click(None);
+        }),
     };
-    let on_workers = move || workers.try_get_untracked().flatten().is_some() && !window_open();
-    let worker_key = |f: fn(&mut Vec<(Worker, u8)>, &mut usize)| Callback::new(move |()| staff(&f));
-    on_key("ArrowDown", on_workers, worker_key(|_, at| *at += 1));
-    on_key(
-        "ArrowUp",
-        on_workers,
-        worker_key(|_, at| *at = at.saturating_sub(1)),
-    );
-    on_key(
-        "ArrowLeft",
-        on_workers,
-        worker_key(|a, at| hours_by(a, *at, -1)),
-    );
-    on_key(
-        "ArrowRight",
-        on_workers,
-        worker_key(|a, at| hours_by(a, *at, 1)),
-    );
+    keys.listen();
+    let on_workers = move || keys.on_workers() && !window_open();
     for key in ["Delete", "Backspace"] {
-        on_key(
-            key,
-            on_workers,
-            worker_key(|a, at| {
-                if *at < a.len() {
-                    a.remove(*at);
-                }
-            }),
-        );
         on_key(
             key,
             move || {
@@ -646,7 +536,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }),
     );
     let on_blank = Callback::new(move |()| {
-        if live_click(None) || card_click(None) {
+        if card_click(None) {
             return;
         }
         selected.set(None);
@@ -655,7 +545,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }
     });
     let on_toggle = Callback::new(move |node: PlanNode| {
-        if live_click(Some(node)) || card_click(Some(node)) {
+        if card_click(Some(node)) {
             return;
         }
         collapsed.update(|c| {
@@ -673,27 +563,13 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 _ => Vec::new(),
             };
         }
-        let Some((own, pick)) = live.get() else {
-            return Vec::new();
-        };
-        sync.tenant.with(|t| {
-            let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
-                return Vec::new();
-            };
-            match pick {
-                Pick::Before => model::dependencies(p, own),
-                Pick::After => model::dependents(p, own),
-                _ => Vec::new(),
-            }
-        })
+        Vec::new()
     });
     let on_found = Callback::new(move |node: PlanNode| {
         // during a pick a search result is picked as a click would pick it
-        let picking = draft
-            .with_untracked(|d| d.as_ref().and_then(|d| d.pick))
-            .or(live.with_untracked(|l| l.map(|l| l.1)));
+        let picking = draft.with_untracked(|d| d.as_ref().and_then(|d| d.pick));
         if let Some(Pick::Before | Pick::After | Pick::Group) = picking
-            && (live_click(Some(node)) || card_click(Some(node)))
+            && card_click(Some(node))
         {
             searching.set(false);
             return;
@@ -752,16 +628,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
 
     // letter shortcuts, whose meaning depends on the current mode
     let menu = RwSignal::new(false);
-    // the status list opened by a key; closed by another item, escape or a pick
-    let statuses = RwSignal::new(false);
-    Effect::new(move |_| {
-        bar_of.track();
-        statuses.set(false);
-    });
-    crate::escape::on_escape(
-        move || statuses.get(),
-        Callback::new(move |()| statuses.set(false)),
-    );
     on_letter(move |key: char| {
         if window_open() || tab.try_get_untracked() != Some(PlanTab::Gantt) {
             return false;
@@ -778,68 +644,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             }
             return true;
         }
-        if workers.get_untracked().is_some() {
-            match key {
-                'j' => staff(&|_, at| *at += 1),
-                'k' => staff(&|_, at| *at = at.saturating_sub(1)),
-                'h' => staff(&|a, at| hours_by(a, *at, -1)),
-                'l' => staff(&|a, at| hours_by(a, *at, 1)),
-                'a' => {
-                    let next = draft.with_untracked(|d| {
-                        let asked = d
-                            .as_ref()
-                            .map(|d| d.allocations.clone())
-                            .unwrap_or_default();
-                        editor::next_worker(sync, plan, &asked)
-                    });
-                    let Some(next) = next else {
-                        sync.notice
-                            .set(Some("Everyone in the plan already works on it".to_string()));
-                        return true;
-                    };
-                    staff(&|a, at| {
-                        a.push((next, 4));
-                        *at = a.len() - 1;
-                    });
-                    open_row.set(workers.get_untracked());
-                }
-                'p' => staff(
-                    &|a, at| match a.iter().position(|(w, _)| *w == Worker::Placeholder) {
-                        Some(there) => *at = there,
-                        None => {
-                            a.push((Worker::Placeholder, 4));
-                            *at = a.len() - 1;
-                        }
-                    },
-                ),
-                // open the row's worker list with the cursor in its search
-                'c' => open_row.set(workers.get_untracked()),
-                'w' => workers.set(None),
-                _ => return false,
-            }
-            return true;
-        }
-        let item = bar_of.get_untracked();
-        if let (true, Some(PlanNode::Task(task))) = (statuses.get_untracked(), item) {
-            let now = sync.tenant.with_untracked(|t| {
-                let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
-                Some(task.persistent_state().status)
-            });
-            let to = match key {
-                's' => now.map(crate::context::next),
-                'n' => Some(Status::NotStarted),
-                'i' => Some(Status::InProgress),
-                'o' => Some(Status::OnHold),
-                'c' => Some(Status::Completed),
-                'd' => Some(Status::Dropped),
-                _ => return false,
-            };
-            statuses.set(false);
-            if let Some(to) = to {
-                crate::mine::set_status_with(sync, plan, task, to);
-            }
-            return true;
-        }
         if menu.get_untracked() {
             let kind = match key {
                 't' => Kind::Task,
@@ -853,97 +657,27 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             add(kind);
             return true;
         }
-        // picking a group, t picks the top level, as a click on nothing does
-        let card_pick = draft.with_untracked(|d| d.as_ref().and_then(|d| d.pick));
-        let live_pick = live.with_untracked(|l| l.map(|l| l.1));
-        if key == 't' && (card_pick == Some(Pick::Group) || live_pick == Some(Pick::Group)) {
-            if !live_click(None) {
-                card_click(None);
-            }
+        if keys.letter(key) {
             return true;
         }
-        let editing =
-            draft.with_untracked(|d| d.as_ref().map(|d| (d.new, d.pick, d.pin().is_some())));
-        if let Some((_, Some(Pick::Day), _)) = editing {
-            let held = match key {
-                'h' | 'l' => {
-                    let by = if key == 'h' { -1 } else { 1 };
-                    draft.update(|d| {
-                        if let Some(d) = d {
-                            d.aim_by(by)
-                        }
-                    });
-                    return true;
-                }
-                'e' => Held::Earliest,
-                'f' => Held::Fixed,
-                'd' => Held::Latest,
-                // cycles: the other end, then not held
-                'c' => {
-                    crate::context::hold_next(sync, plan, draft);
-                    return true;
-                }
-                _ => return false,
-            };
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.hold_as(held)
-                }
-            });
-            return true;
-        }
-        let light = |pick: Pick| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.pick(pick)
-                }
-            })
+        let editing = draft.with_untracked(|d| d.as_ref().map(|d| d.node));
+        let item = bar_of.get_untracked();
+        // on an item only selected, a pick opens it to edit and starts the pick
+        let pick_on = |pick: Pick, node: PlanNode| {
+            grabbing.set_value(Some(pick));
+            on_open.run(node);
         };
-        let can_hold =
-            |node: PlanNode| !matches!(node, PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_));
-        let holdable = draft.with_untracked(|d| d.as_ref().is_some_and(|d| can_hold(d.node)));
-        let lasts = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
         match (key, editing, chosen.get_untracked()) {
             ('a', _, _) => menu.set(true),
-            // a task opens its status list; a buffer toggles its pin
-            ('s', _, _) => match item {
-                Some(PlanNode::Task(_)) => statuses.set(true),
-                Some(PlanNode::PlanBuffer(buffer)) => {
-                    crate::context::toggle_pin(sync, plan, buffer)
-                }
-                _ => return false,
-            },
-            ('/', _, _) => searching.set(true),
-            ('t', _, _) => jump.update(|n| *n += 1),
-            ('d', Some(_), _) => light(Pick::Before),
-            ('f', Some(_), _) => light(Pick::After),
-            ('g', Some(_), _) => light(Pick::Group),
-            ('l', Some(_), _) if lasts => typing.set(true),
-            ('n', Some(_), _) => name_box_end(),
-            ('w', Some(_), _) if staffed.get_untracked().is_some() => workers.set(Some(0)),
-            ('c', Some((_, _, held)), _) if holdable => {
-                if !held {
-                    crate::context::hold_next(sync, plan, draft);
-                }
-                light(Pick::Day);
-            }
             ('e', None, Some(node)) => on_open.run(node),
             ('m', _, _) => match item {
                 Some(node) => moving.set(Some((node, Moving::All))),
                 None => return false,
             },
-            ('c', None, Some(node)) if can_hold(node) => {
-                grabbing.set_value(true);
-                on_open.run(node);
-            }
-            ('d' | 'f' | 'g', None, Some(node)) => {
-                let pick = match key {
-                    'd' => Pick::Before,
-                    'f' => Pick::After,
-                    _ => Pick::Group,
-                };
-                live.update(|l| *l = Some((node, pick)).filter(|next| *l != Some(*next)));
-            }
+            ('c', None, Some(node)) if crate::edit_keys::can_hold(node) => pick_on(Pick::Day, node),
+            ('d', None, Some(node)) => pick_on(Pick::Before, node),
+            ('f', None, Some(node)) => pick_on(Pick::After, node),
+            ('g', None, Some(node)) => pick_on(Pick::Group, node),
             _ => return false,
         }
         true
@@ -1056,13 +790,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                     };
                                     Some((node, start, end))
                                 })
-                                gripped=Signal::derive(move || live.get().map(|(node, pick)| {
-                                    (node, match pick {
-                                        Pick::Before => Some(false),
-                                        Pick::After => Some(true),
-                                        _ => None,
-                                    })
-                                }))
                             />
                         }.into_any(),
                         PlanTab::List => view! { <List rows=rows on_open=on_open on_toggle=on_toggle /> }.into_any(),
@@ -1121,12 +848,11 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             if moving.with(Option::is_some) {
                                 modes.push(Mode::Moving);
                             }
-                            modes.extend(pick.or(live.get().map(|l| l.1)).map(Mode::Picking));
+                            modes.extend(pick.map(Mode::Picking));
                             modes
                         }) />
                         <card::Hint
                             draft=draft
-                            live=Signal::derive(move || live.get().map(|l| l.1))
                             note=Signal::derive(move || moving.get().map(|(_, how)| how.hint()))
                         />
                         <InfoPanel
@@ -1163,7 +889,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     }
                 })}
                 <Show when=move || searching.get()>
-                    <SearchWindow plan=plan on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
+                    <SearchWindow plans=vec![plan] on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
                 </Show>
                 <Show when=move || listing.get()>
                     <UnplacedWindow
@@ -1184,7 +910,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
 // ModeStack {{{
 /// The nested modes the page is in, stacked at the top left of the chart
 #[component]
-fn ModeStack(modes: Signal<Vec<Mode>>) -> impl IntoView {
+pub fn ModeStack(modes: Signal<Vec<Mode>>) -> impl IntoView {
     view! {
         <div class="modestack" aria-live="polite">
             <For each=move || modes.get().into_iter().enumerate() key=|m| *m children=move |(i, mode)| {
@@ -1274,25 +1000,6 @@ fn AddMenu(
 // }}}
 
 // helpers {{{
-/// Clamped to 0..=8 hours a day
-fn hours_by(asked: &mut [(Worker, u8)], at: usize, by: i8) {
-    if let Some((_, hours)) = asked.get_mut(at) {
-        *hours = hours.saturating_add_signed(by).min(8);
-    }
-}
-
-fn name_box_end() {
-    use wasm_bindgen::JsCast;
-    let input = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.query_selector("textarea.namebox").ok().flatten())
-        .and_then(|i| i.dyn_into::<web_sys::HtmlTextAreaElement>().ok());
-    if let Some(input) = input {
-        let _ = input.focus();
-        let end = input.value().encode_utf16().count() as u32;
-        let _ = input.set_selection_range(end, end);
-    }
-}
 
 /// What the chart outlines for the item being edited
 pub fn staged_of(d: &Draft) -> Staged {
@@ -1355,7 +1062,7 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
 }
 
 /// A letter typed outside any field, without modifiers. `run` returns whether it was used.
-fn on_letter(run: impl Fn(char) -> bool + 'static) {
+pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
     use wasm_bindgen::JsCast;
     crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key();
@@ -1399,8 +1106,9 @@ pub fn blank_click(ev: &leptos::ev::MouseEvent) -> bool {
 
 // SearchWindow {{{
 #[component]
-fn SearchWindow(
-    plan: ShortId,
+pub fn SearchWindow(
+    /// Each result is named with its plan when there is more than one
+    plans: Vec<ShortId>,
     on_found: Callback<PlanNode>,
     /// Marked in the list while the search is used for picking
     picked: Signal<Vec<PlanNode>>,
@@ -1417,15 +1125,26 @@ fn SearchWindow(
     let highlighted = RwSignal::new(0usize);
     let results = Memo::new(move |_| {
         let wanted = filter.get();
+        let several = plans.len() > 1;
         sync.tenant
             .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
+                let t = t.as_ref()?;
                 // best score first, ties by name
-                let mut found: Vec<(i32, PlanNode, String)> = model::nodes(p)
-                    .into_iter()
-                    .filter_map(|n| {
-                        let name = model::node_name(p, n);
-                        Some((crate::fuzzy::score(&wanted, &name)?, n, name))
+                let mut found: Vec<(i32, PlanNode, String, Option<String>)> = plans
+                    .iter()
+                    .filter_map(|id| t.plans().get(id))
+                    .flat_map(|p| {
+                        let wanted = &wanted;
+                        let in_plan = several.then(|| p.name().to_string());
+                        model::nodes(p).into_iter().filter_map(move |n| {
+                            let name = model::node_name(p, n);
+                            Some((
+                                crate::fuzzy::score(wanted, &name)?,
+                                n,
+                                name,
+                                in_plan.clone(),
+                            ))
+                        })
                     })
                     .collect();
                 found.sort_by(|a, b| {
@@ -1433,7 +1152,12 @@ fn SearchWindow(
                         .then(a.2.cmp(&b.2))
                         .then(a.1.id().cmp(&b.1.id()))
                 });
-                Some(found.into_iter().map(|(_, n, name)| (n, name)).collect())
+                Some(
+                    found
+                        .into_iter()
+                        .map(|(_, n, name, plan)| (n, name, plan))
+                        .collect(),
+                )
             })
             .unwrap_or_default()
     });
@@ -1463,7 +1187,7 @@ fn SearchWindow(
                         }
                         "Enter" => {
                             ev.prevent_default();
-                            let picked = results.with(|r| r.get(highlighted.get_untracked()).map(|(n, _)| *n));
+                            let picked = results.with(|r| r.get(highlighted.get_untracked()).map(|(n, ..)| *n));
                             if let Some(node) = picked {
                                 on_found.run(node);
                             }
@@ -1476,7 +1200,7 @@ fn SearchWindow(
                 <Show when=move || results.with(Vec::is_empty)>
                     <li class="none">"No results"</li>
                 </Show>
-                <For each=move || results.get().into_iter().enumerate() key=|r| r.clone() children=move |(i, (node, name))| {
+                <For each=move || results.get().into_iter().enumerate() key=|r| r.clone() children=move |(i, (node, name, plan))| {
                     let glyph = match node {
                         PlanNode::Task(_) => "▬",
                         PlanNode::Milestone(_) => "◇",
@@ -1493,6 +1217,7 @@ fn SearchWindow(
                             >
                                 <span class="glyph">{glyph}</span>
                                 {name}
+                                {plan.map(|plan| view! { <span class="inplan">{plan}</span> })}
                                 {move || picked.with(|p| p.contains(&node)).then(|| view! { <span class="picked">"✓"</span> })}
                             </button>
                         </li>

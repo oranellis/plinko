@@ -121,15 +121,12 @@ fn new_name(node: PlanNode) -> &'static str {
 #[component]
 pub fn Hint(
     draft: RwSignal<Option<Draft>>,
-    /// The pick for an item that is only selected, not drafted
-    #[prop(into)]
-    live: Signal<Option<Pick>>,
     /// Shown when nothing is being picked
     #[prop(into)]
     note: Signal<Option<&'static str>>,
 ) -> impl IntoView {
     let text = move || {
-        let pick = draft.with(|d| d.as_ref()?.pick).or_else(|| live.get());
+        let pick = draft.with(|d| d.as_ref()?.pick);
         let Some(pick) = pick else {
             return note.get();
         };

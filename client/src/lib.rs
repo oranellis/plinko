@@ -8,6 +8,7 @@ mod context;
 mod data;
 mod datepicker;
 mod draft;
+mod edit_keys;
 mod editor;
 mod escape;
 mod finder;
