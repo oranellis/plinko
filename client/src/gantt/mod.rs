@@ -699,8 +699,28 @@ pub fn Gantt(
                                 .unwrap_or_default()
                         });
                         let by = (pointer_at.0 - from_x, pointer_at.1 - from_y);
+                        // where a drop puts it: in a group dropped on, in the group of an item
+                        // dropped on, or at the top level
+                        let over = hit(pointer_at.0, pointer_at.1)
+                            .map(|(m, _)| m)
+                            .filter(|m| *m != node);
+                        let into = scene.with_untracked(|s| {
+                            let p = s.placed(over?)?;
+                            let group = match p.kind {
+                                arrange::Kind::Group => p,
+                                _ => s.arrangement.placed.iter().find(|g| {
+                                    g.kind == arrange::Kind::Group
+                                        && g.depth + 1 == p.depth
+                                        && (g.lane + 1..g.lane + g.lanes).contains(&p.lane)
+                                        && g.span.0 <= p.span.0
+                                        && p.span.1 <= g.span.1
+                                })?,
+                            };
+                            let vp = viewport.get_untracked().unwrap_or_default();
+                            Some((draw::group_rect(vp, s.origin, group), group.name.clone()))
+                        });
                         DragView::Move {
-                            over: target(node),
+                            into,
                             origin: rect_of(node).unwrap_or(Rect {
                                 x: pointer_at.0,
                                 y: pointer_at.1,

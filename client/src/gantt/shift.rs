@@ -216,7 +216,8 @@ pub enum DragView {
     },
     /// A ghost following the pointer, with an outline left where it was
     Move {
-        over: Option<Rect>,
+        /// The box and name of the group it would join, `None` for the top level
+        into: Option<(Rect, String)>,
         origin: Rect,
         by: (f64, f64),
         name: String,
@@ -375,22 +376,48 @@ pub fn paint(ctx: &Pen, overlay: &Overlay) {
             link_line(ctx, *from, overlay.pointer, colour);
         }
         Some(DragView::Move {
-            over,
+            into,
             origin,
             by,
             name,
         }) => {
-            highlight(ctx, *over, COLOUR);
             leave_outline(ctx, *origin);
-            ghost(
-                ctx,
-                Rect {
-                    x: origin.x + by.0,
-                    y: origin.y + by.1,
-                    ..*origin
-                },
-                name,
-            );
+            match into {
+                // the group lit, and the ghost in it at its own days, as moving keeps them
+                Some((group, group_name)) => {
+                    ctx.set_fill_style_str("rgba(30,136,229,0.12)");
+                    ctx.fill_rect(group.x, group.y, group.w, group.h);
+                    ctx.set_stroke_style_str(COLOUR);
+                    ctx.set_line_width(2.5);
+                    ctx.stroke_rect(group.x, group.y, group.w, group.h);
+                    let inside = Rect {
+                        y: (group.y + group.h - origin.h - 6.0).max(group.y + 4.0),
+                        ..*origin
+                    };
+                    ghost(ctx, inside, name);
+                    ctx.set_text_align("left");
+                    said_at(
+                        ctx,
+                        &format!("Into {group_name}"),
+                        group.x + 4.0,
+                        group.y - 6.0,
+                    );
+                }
+                None => {
+                    let ghosted = Rect {
+                        x: origin.x + by.0,
+                        y: origin.y + by.1,
+                        ..*origin
+                    };
+                    ghost(ctx, ghosted, name);
+                    said(
+                        ctx,
+                        "Top level",
+                        ghosted.x + ghosted.w / 2.0,
+                        ghosted.y - 6.0,
+                    );
+                }
+            }
         }
         Some(DragView::Flag(pin)) => paint_pin(ctx, pin),
         Some(DragView::Resize {
@@ -585,6 +612,15 @@ fn said(ctx: &Pen, text: &str, x: f64, y: f64) {
     ctx.set_text_baseline("alphabetic");
     ctx.set_fill_style_str("#fff");
     let _ = ctx.fill_text(text, x, y);
+}
+
+/// `said` set from its left rather than its middle
+fn said_at(ctx: &Pen, text: &str, x: f64, y: f64) {
+    ctx.set_font("bold 13px sans-serif");
+    ctx.set_text_baseline("alphabetic");
+    ctx.set_fill_style_str("#fff");
+    let _ = ctx.fill_text(text, x, y);
+    ctx.set_text_align("center");
 }
 
 fn leave_outline(ctx: &Pen, r: Rect) {

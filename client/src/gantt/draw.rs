@@ -903,9 +903,11 @@ fn paint_group(
 // group_box {{{
 /// Wider than its bar by nesting level, and as tall as its lanes
 fn group_box(frame: &Frame, p: &Placed) -> Rect {
-    let start = frame.scene.origin;
+    group_rect(frame.viewport, frame.scene.origin, p)
+}
+
+pub fn group_rect(vp: Viewport, start: NaiveDate, p: &Placed) -> Rect {
     let offset = |date: NaiveDate| (date - start).num_days() as f64;
-    let vp = frame.viewport;
     let bar = vp.bar(offset(p.span.0), offset(p.span.1), p.lane);
     let expand = 4.0 + 4.0 * f64::from(p.levels);
     // nested groups share top and bottom lines; only the sides step out
