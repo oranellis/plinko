@@ -57,6 +57,9 @@ pub struct Staged {
     pub aim: Option<chrono::NaiveDate>,
     /// The dot that clicks on other items answer to: true for the right
     pub pick: Option<bool>,
+    /// Where its days would be once saved, the day after the last, and what changed, while that
+    /// differs from where it is
+    pub preview: Option<(chrono::NaiveDate, chrono::NaiveDate, String)>,
 }
 
 #[derive(Default)]
@@ -639,6 +642,21 @@ pub fn Gantt(
         });
         if let Some(pin) = pinned.zip(held).and_then(|(n, p)| pin_view(n, p, false)) {
             shift::paint_pin(ctx, &signed(pin));
+        }
+        // the days it would have once saved, while they differ and nothing is dragged
+        let preview = staged
+            .as_ref()
+            .and_then(|s| Some((s.item?, s.preview.clone()?)))
+            .filter(|_| dragged.is_none());
+        if let Some((node, (from, to, label))) = preview {
+            let placed = scene.with_untracked(|s| {
+                let p = s.placed(node)?;
+                let offset = |d: NaiveDate| (d - s.origin).num_days() as f64;
+                Some((p.lane, offset(from), offset(to)))
+            });
+            if let (Some((lane, from, to)), Some(origin)) = (placed, rect_of(node)) {
+                shift::paint_preview(ctx, origin, vp.bar(from, to, lane), &label);
+            }
         }
         let moved = moving.and_then(|m| m.get());
         if let Some(((_, start, end), rect)) = moved.and_then(|m| Some((m, rect_of(m.0)?))) {

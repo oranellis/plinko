@@ -327,6 +327,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let on_close = Callback::new(move |_| go(tab.get_untracked(), None));
     // a pick the next item opened starts in, asked for by a key on a selected item
     let grabbing = StoredValue::new(None::<Pick>);
+    // whether the next item opened starts typing its days
+    let lengthening = StoredValue::new(false);
     let typing = RwSignal::new(false);
     Effect::new(move |_| {
         added.track();
@@ -356,6 +358,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         grabbing.set_value(None);
         pristine.set_value(next.clone());
         draft.set(next);
+        if lengthening.get_value() {
+            lengthening.set_value(false);
+            if draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some())) {
+                typing.set(true);
+            }
+        }
         // opened to pick at once; the held day is held first if it is not held
         if let Some(pick) = grab {
             let unheld = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none()));
@@ -681,6 +689,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             ('d', None, Some(node)) => pick_on(Pick::Before, node),
             ('f', None, Some(node)) => pick_on(Pick::After, node),
             ('g', None, Some(node)) => pick_on(Pick::Group, node),
+            ('l', None, Some(node)) => {
+                lengthening.set_value(true);
+                on_open.run(node);
+            }
             _ => return false,
         }
         true
@@ -788,7 +800,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 reveal=reveal
                                 jump=jump
                                 focus=focus
-                                staged=Signal::derive(move || draft.with(|d| d.as_ref().map(staged_of)))
+                                staged=Signal::derive(move || draft.with(|d| d.as_ref().map(|d| {
+                                    let mut staged = staged_of(d);
+                                    staged.preview = pristine.with_value(|was| {
+                                        let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
+                                        sync.tenant.with(|t| preview_of(t.as_ref()?.plans().get(&plan)?, span, was.as_ref()?, d))
+                                    });
+                                    staged
+                                })))
                                 spot=spot
                                 probe=probe
                                 hovered=hovered
@@ -1041,7 +1060,47 @@ pub fn staged_of(d: &Draft) -> Staged {
             Some(Pick::After) => Some(true),
             _ => None,
         },
+        preview: None,
     }
+}
+
+/// Where an item's days would be once its draft is saved, from `span` where they are now, and
+/// what changed; `None` while they are the same. A new length is counted in the plan's working
+/// days, as the scheduler would before it looks at who works when.
+pub fn preview_of(
+    plan: &plinko::planner::plan::Plan,
+    span: (chrono::NaiveDate, chrono::NaiveDate),
+    was: &Draft,
+    now: &Draft,
+) -> Option<(chrono::NaiveDate, chrono::NaiveDate, String)> {
+    use plinko::availability::day_value::DayValue;
+    let by = |days: i32| chrono::Duration::days(i64::from(days));
+    let start = span.0 + by(now.moved.0 - was.moved.0);
+    let resized = now.duration.filter(|_| now.duration != was.duration);
+    let end = match resized {
+        Some(days) => {
+            let working = plan.default_availability();
+            let last = start
+                .iter_days()
+                .filter(|d| working.value_on(*d).is_working())
+                .nth(days.saturating_sub(1) as usize)?;
+            last.succ_opt()?
+        }
+        None => span.1 + by(now.moved.1 - was.moved.1),
+    };
+    if (start, end) == span {
+        return None;
+    }
+    let label = match resized {
+        Some(days) => format!("{days}d"),
+        None => [("start", start - span.0), ("end", end - span.1)]
+            .into_iter()
+            .filter(|(_, by)| by.num_days() != 0)
+            .map(|(which, by)| format!("{which} {:+}", by.num_days()))
+            .collect::<Vec<_>>()
+            .join("  "),
+    };
+    Some((start, end, label))
 }
 
 pub fn window_open() -> bool {

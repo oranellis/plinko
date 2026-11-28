@@ -29,7 +29,7 @@ use crate::{
     icons::{Icon, IconKind},
     model,
     nav::{PlanTab, Route, navigate},
-    plan::{Mode, ModeStack, SearchWindow, on_key, on_letter, staged_of, window_open},
+    plan::{Mode, ModeStack, SearchWindow, on_key, on_letter, preview_of, staged_of, window_open},
     ui::{Modal, use_sync},
     views::{ViewButton, bands, load_of, use_view},
 };
@@ -111,6 +111,7 @@ pub fn AllPlans() -> impl IntoView {
     let selected = RwSignal::new(None::<(ShortId, PlanNode)>);
     // a pick to start once the next item opens, asked for by a key on a selected item
     let grabbing = StoredValue::new(None::<Pick>);
+    let lengthening = StoredValue::new(false);
     let draft = RwSignal::new(None::<Draft>);
     let pristine = StoredValue::new(None::<Draft>);
     let guard = Guard::new();
@@ -142,6 +143,12 @@ pub fn AllPlans() -> impl IntoView {
         grabbing.set_value(None);
         pristine.set_value(next.clone());
         draft.set(next);
+        if lengthening.get_value() {
+            lengthening.set_value(false);
+            if draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some())) {
+                typing.set(true);
+            }
+        }
         // opened to pick at once; the held day is held first if it is not held
         if let (Some(pick), Some((plan, _))) = (grab, target.get_untracked()) {
             let unheld = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none()));
@@ -315,6 +322,10 @@ pub fn AllPlans() -> impl IntoView {
         };
         let pick = match key {
             'e' => None,
+            'l' => {
+                lengthening.set_value(true);
+                None
+            }
             'c' if crate::edit_keys::can_hold(item.1) => Some(Pick::Day),
             'd' => Some(Pick::Before),
             'f' => Some(Pick::After),
@@ -511,7 +522,15 @@ pub fn AllPlans() -> impl IntoView {
                         selected=Signal::derive(move || bar_of.get().map(|(_, n)| n))
                         on_toggle=on_toggle
                         on_blank=on_blank
-                        staged=Signal::derive(move || draft.with(|d| d.as_ref().map(staged_of)))
+                        staged=Signal::derive(move || draft.with(|d| d.as_ref().map(|d| {
+                            let mut staged = staged_of(d);
+                            staged.preview = pristine.with_value(|was| {
+                                let (plan, _) = target.get()?;
+                                let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
+                                sync.tenant.with(|t| preview_of(t.as_ref()?.plans().get(&plan)?, span, was.as_ref()?, d))
+                            });
+                            staged
+                        })))
                         probe=probe
                         spot=spot
                         jump=jump

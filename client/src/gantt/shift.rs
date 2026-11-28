@@ -658,6 +658,15 @@ pub fn paint_moving(ctx: &Pen, rect: Rect, start: bool, end: bool) {
     ctx.restore();
 }
 
+/// Where an item is, outlined, and where it would be once saved
+pub fn paint_preview(ctx: &Pen, origin: Rect, to: Rect, label: &str) {
+    ctx.save();
+    leave_outline(ctx, origin);
+    ghost(ctx, to, "");
+    said(ctx, label, to.x + to.w / 2.0, to.y - 6.0);
+    ctx.restore();
+}
+
 fn highlight(ctx: &Pen, over: Option<Rect>, colour: &str) {
     if let Some(r) = over {
         ctx.set_stroke_style_str(colour);
