@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     allocations::{HourPie, colour_of},
     format::{self, use_preferences},
+    gantt::scene::Load as PieLoad,
     icons::IconKind,
     mine::{MyTask, use_tasks_of},
     nav::{Availability, PlanTab, Reveal, Route, navigate},
@@ -405,12 +406,15 @@ fn Booked(who: Uuid) -> impl IntoView {
                     }).collect_view()}
                 </div>
                 <div class="brow pies">
-                    {move || load.get().into_iter().enumerate().map(|(i, d)| view! {
-                        <span class="bpie" style=format!("grid-column:{}", i + 1)>
-                            {(d.booked > 0).then(|| view! {
-                                <HourPie booked=d.booked capacity=d.capacity title=format!("{}: {} of {} hours booked", format::day(d.day), d.booked, d.capacity) />
-                            })}
-                        </span>
+                    {move || load.get().into_iter().zip(unseen.get()).enumerate().map(|(i, (d, unseen))| {
+                        let pie = PieLoad { booked: d.booked, shown: d.booked - unseen, capacity: d.capacity };
+                        view! {
+                            <span class="bpie" style=format!("grid-column:{}", i + 1)>
+                                {(d.booked > 0).then(|| view! {
+                                    <HourPie load=pie title=format!("{}: {} of {} hours booked", format::day(d.day), d.booked, d.capacity) />
+                                })}
+                            </span>
+                        }
                     }).collect_view()}
                 </div>
                 {move || {

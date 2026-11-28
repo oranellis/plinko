@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 
 use crate::{
     format,
-    gantt::info::info,
+    gantt::{draw::paint_pie, info::info, pen::Pen, scene::Load},
     icons::{Icon, IconKind},
     mine::{MyTask, use_tasks_of},
     nav::{PlanTab, Reveal, Route, navigate},
@@ -69,8 +69,11 @@ fn task_column(room: f64, longest_task: f64, longest_plan: f64) -> f64 {
 // }}}
 
 // constants {{{
-/// The hours the pies and bars are drawn against
+/// The hours the bars are drawn against
 const FULL_DAY: u8 = 8;
+/// The pie's radius as the chart draws it, in a box with room for the ring of hours past eight
+const PIE_RADIUS: f64 = 11.0;
+const PIE_BOX: f64 = 34.0;
 const BAR_ROOM: f64 = 30.0;
 
 const COLOURS: [&str; 10] = [
@@ -86,67 +89,39 @@ pub fn colour_of(task: Uuid) -> &'static str {
 // }}}
 
 // HourPie {{{
-/// Eight slices, one per hour booked; green when fully booked, orange under, red over. Hours past
-/// eight go round an outer ring.
+/// The pie of a day's hours, drawn by the chart's own code so it looks the same everywhere
 #[component]
-pub fn HourPie(booked: u32, capacity: u8, #[prop(into)] title: String) -> impl IntoView {
-    let colour = if booked > u32::from(capacity) {
-        "#e57373"
-    } else if booked == u32::from(capacity) {
-        "#43c463"
-    } else {
-        "#c98a3c"
-    };
-    let slices = (0..FULL_DAY)
-        .map(|i| {
-            let fill = if u32::from(i) < booked {
-                colour
-            } else {
-                "#2f2f31"
-            };
-            view! { <path d=slice(i) fill=fill stroke=fill stroke-width="0.8" stroke-linejoin="round" /> }
-        })
-        .collect_view();
-    // the pie shrinks to make room for the ring
-    let over = booked
-        .saturating_sub(u32::from(FULL_DAY))
-        .min(u32::from(FULL_DAY)) as u8;
-    let ring = (over > 0).then(|| {
-        let arcs = (0..over)
-            .map(|i| view! { <path d=arc(i, 12.0) fill="none" stroke=colour stroke-width="2" /> })
-            .collect_view();
-        view! { <circle cx="13" cy="13" r="12" fill="none" stroke="#2f2f31" stroke-width="2" />{arcs} }
+pub fn HourPie(load: Load, #[prop(into)] title: String) -> impl IntoView {
+    let canvas = NodeRef::<html::Canvas>::new();
+    Effect::new(move |_| {
+        let Some(canvas) = canvas.get() else {
+            return;
+        };
+        let ratio = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        let pixels = (PIE_BOX * ratio).round() as u32;
+        canvas.set_width(pixels);
+        canvas.set_height(pixels);
+        let Some(Ok(ctx)) = canvas
+            .get_context("2d")
+            .ok()
+            .flatten()
+            .map(|c| c.dyn_into::<web_sys::CanvasRenderingContext2d>())
+        else {
+            return;
+        };
+        let _ = ctx.set_transform(ratio, 0.0, 0.0, ratio, 0.0, 0.0);
+        let pen = Pen::new(ctx);
+        let middle = PIE_BOX / 2.0;
+        paint_pie(&pen, (middle, middle), PIE_RADIUS, load);
     });
-    let shrink = (over > 0).then_some("translate(13 13) scale(0.8) translate(-13 -13)");
     view! {
-        <svg class="pie" width="26" height="26" viewBox="0 0 26 26">
-            <title>{title}</title>
-            <g transform=shrink>{slices}</g>
-            {ring}
-        </svg>
+        <canvas
+            class="pie"
+            node_ref=canvas
+            style=format!("width:{PIE_BOX}px;height:{PIE_BOX}px")
+            title=title
+        ></canvas>
     }
-}
-// }}}
-
-// arc {{{
-fn arc(i: u8, radius: f64) -> String {
-    let ((x0, y0), (x1, y1)) = (point(i, radius), point(i + 1, radius));
-    format!("M{x0:.2} {y0:.2} A{radius} {radius} 0 0 1 {x1:.2} {y1:.2}")
-}
-
-/// Where the edge between slices `i - 1` and `i` meets the circle
-fn point(i: u8, radius: f64) -> (f64, f64) {
-    let centre = 13.0_f64;
-    let angle =
-        (f64::from(i) / f64::from(FULL_DAY)) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
-    (centre + radius * angle.cos(), centre + radius * angle.sin())
-}
-// }}}
-
-// slice {{{
-/// Slices start at the top and go clockwise
-fn slice(i: u8) -> String {
-    format!("M13 13 L{} Z", arc(i, 11.0).trim_start_matches('M'))
 }
 // }}}
 
@@ -259,13 +234,24 @@ pub fn Allocations(of: Uuid) -> impl IntoView {
                 let user = t.as_ref()?.users().get(&me)?;
                 let calendar = user.availability().calendar(first, last);
                 let booked = schedule.as_ref().and_then(|(_, s)| s.users.get(&me));
+                // what is on the tasks listed; the rest is on plans that cannot be seen
+                let listed = |d: NaiveDate| -> u32 {
+                    mine.with(|tasks| {
+                        tasks
+                            .iter()
+                            .map(|t| u32::from(t.days.get(&d).copied().unwrap_or(0)))
+                            .sum()
+                    })
+                };
                 Some(
                     days.iter()
                         .map(|d| {
-                            (
-                                booked.map_or(0, |b| b.booked_on(*d)),
-                                calendar.on(*d).map_or(0, |h| h.get()),
-                            )
+                            let booked = booked.map_or(0, |b| b.booked_on(*d));
+                            Load {
+                                booked,
+                                shown: listed(*d).min(booked),
+                                capacity: calendar.on(*d).map_or(0, |h| h.get()),
+                            }
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -360,11 +346,11 @@ pub fn Allocations(of: Uuid) -> impl IntoView {
                                     </tr>
                                     <tr class="available">
                                         <th class="name">"Hours booked"</th>
-                                        {move || days.get().into_iter().zip(hours.get().unwrap_or_default()).map(|(d, (booked, capacity))| {
+                                        {move || days.get().into_iter().zip(hours.get().unwrap_or_default()).map(|(d, load)| {
                                             view! {
                                             <th class="booked" class:off=matches!(d.weekday(), Weekday::Sat | Weekday::Sun) class:today=d == today.get() class:m1=d.day() == 1>
-                                                {(booked > 0).then(|| view! {
-                                                    <HourPie booked=booked capacity=capacity title=format!("{booked} of {capacity} hours booked") />
+                                                {(load.booked > 0).then(|| view! {
+                                                    <HourPie load=load title=format!("{} of {} hours booked", load.booked, load.capacity) />
                                                 })}
                                             </th>
                                         }}).collect_view()}
@@ -462,13 +448,6 @@ mod tests {
         let id = Uuid::from_u128(12345);
         assert_eq!(colour_of(id), colour_of(id));
         assert!(COLOURS.contains(&colour_of(Uuid::from_u128(7))));
-    }
-
-    #[test]
-    fn slices_go_round_from_the_top() {
-        assert!(slice(0).starts_with("M13 13 L13.00 2.00 A11 11 0 0 1 "));
-        assert_ne!(slice(0), slice(7));
-        assert!(slice(2).contains("L24.00 13.00"));
     }
 }
 // }}}

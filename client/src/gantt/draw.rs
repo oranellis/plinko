@@ -436,7 +436,7 @@ fn has_pie(days: &[Load], booked: Option<(usize, usize)>, at: usize) -> bool {
 }
 
 /// Green when booked for exactly their hours, orange under, red over; hours past eight go round a ring
-fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
+pub fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
     use std::f64::consts::{FRAC_PI_2, TAU};
     let Load {
         booked,
@@ -484,13 +484,13 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
         sector(shown, booked, full - 1.0);
         ctx.clip();
         ctx.set_stroke_style_str("#66666c");
-        ctx.set_line_width(1.4);
+        ctx.set_line_width(1.8);
         ctx.begin_path();
         let mut x = cx - 2.0 * full;
         while x < cx + full {
             ctx.move_to(x, cy + full);
             ctx.line_to(x + 2.0 * full, cy - full);
-            x += 4.5;
+            x += 5.5;
         }
         ctx.stroke();
         ctx.restore();
