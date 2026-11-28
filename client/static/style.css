@@ -166,7 +166,7 @@ canvas.gantt { width: 100%; height: 100%; display: block; touch-action: none; ba
 .field input[type=date], .field input[type=text], .field input[type=number], .field select { width: 100%; }
 .field input:disabled { opacity: 0.45; }
 .segmented { display: flex; }
-.segmented button { flex: 1; border-radius: 0; padding: 0 6px; font-size: 13px; background: var(--line); border-right: 1px solid var(--bg); white-space: nowrap; }
+.segmented button { flex: 1; min-height: 32px; border-radius: 0; padding: 0 6px; font-size: 13px; background: var(--line); border-right: 1px solid var(--bg); white-space: nowrap; }
 .segmented button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
 .segmented button:last-child { border-radius: 0 var(--radius) var(--radius) 0; border-right: none; }
 .segmented button.on { background: var(--accent); color: #fff; font-weight: 600; }

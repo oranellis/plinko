@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::{
     datepicker::DateInput,
     format::{self, use_preferences},
-    ui::{Field, Hours, Select, options, use_today},
+    ui::{Field, Hours, Segmented, Select, use_today},
 };
 // }}}
 
@@ -689,9 +689,9 @@ fn RuleForm(
                 </Field>
                 <Show when=schedule>
                     <Field label="What">
-                        <Select
+                        <Segmented
                             value=kind
-                            options=options([("weekly", "Change"), ("reset", "Reset")])
+                            options=vec![("weekly", "Change"), ("reset", "Reset")]
                             on_change=Callback::new(move |v| kind.set(v))
                         />
                     </Field>

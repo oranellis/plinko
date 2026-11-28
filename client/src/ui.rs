@@ -454,6 +454,32 @@ pub fn Number(
 }
 // }}}
 
+// Segmented {{{
+/// One of a few options side by side, the chosen one lit. `options` are (value, label) pairs.
+#[component]
+pub fn Segmented(
+    #[prop(into)] value: Signal<String>,
+    options: Vec<(&'static str, &'static str)>,
+    on_change: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <div class="segmented" role="radiogroup">
+            {options.into_iter().map(|(option, label)| view! {
+                <button
+                    type="button"
+                    role="radio"
+                    class:on=move || value.get() == option
+                    aria-checked=move || (value.get() == option).to_string()
+                    on:click=move |_| on_change.run(option.to_string())
+                >
+                    {label}
+                </button>
+            }).collect_view()}
+        </div>
+    }
+}
+// }}}
+
 // Select {{{
 /// `options` are (value, label) pairs
 #[component]
@@ -481,13 +507,6 @@ pub fn Select(
 // }}}
 
 // options {{{
-pub fn options<const N: usize>(pairs: [(&str, &str); N]) -> Signal<Vec<(String, String)>> {
-    let pairs: Vec<(String, String)> = pairs
-        .iter()
-        .map(|(v, l)| (v.to_string(), l.to_string()))
-        .collect();
-    Signal::stored(pairs)
-}
 // }}}
 
 // Status {{{
