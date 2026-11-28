@@ -52,6 +52,7 @@ pub fn Shell() -> impl IntoView {
     let popup = crate::popup::provide_popup();
     let page_title = RwSignal::new(None::<String>);
     provide_context(PageTitle(page_title));
+    provide_context(crate::views::AskedView(RwSignal::new(None)));
     Effect::new(move |_| {
         route.track();
         person.set(None);

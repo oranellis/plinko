@@ -2,17 +2,12 @@
 
 // modules {{{
 use leptos::prelude::*;
-use uuid::Uuid;
 
-use crate::{
-    allocations::AllocationsWindow, availability::AvailabilityWindow, nav::Availability,
-    ui::use_sync,
-};
+use crate::{availability::AvailabilityWindow, nav::Availability, ui::use_sync};
 // }}}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Popup {
-    Allocations(Uuid),
     Hours(Availability),
 }
 
@@ -45,14 +40,11 @@ pub fn PopupView() -> impl IntoView {
         match popup {
             Popup::Hours(Availability::Default) => admin,
             Popup::Hours(Availability::User(user)) => admin || Some(user) == me,
-            _ => true,
+            Popup::Hours(Availability::Plan(_)) => true,
         }
     };
     move || {
         open.get().filter(|p| allowed(*p)).map(|popup| match popup {
-            Popup::Allocations(of) => {
-                view! { <AllocationsWindow of=of on_close=close /> }.into_any()
-            }
             Popup::Hours(of) => view! { <AvailabilityWindow of=of on_close=close /> }.into_any(),
         })
     }

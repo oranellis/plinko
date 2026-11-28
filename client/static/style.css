@@ -264,6 +264,10 @@ a.quiet:hover, button.quiet:hover { color: var(--accent-hover); }
 .brow { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); column-gap: 2px; align-items: center; min-width: 0; }
 .brow > * { grid-row: 1; }
 .brow.pies { min-height: 34px; }
+button.hourstrip { width: 100%; padding: 0; min-height: 0; background: none; border: none; border-radius: 4px; color: inherit; font: inherit; }
+button.hourstrip:disabled { opacity: 1; cursor: default; }
+button.hourstrip.editable { cursor: pointer; }
+button.hourstrip.editable:hover .hday { outline: 1px solid var(--accent); outline-offset: -1px; }
 .hday { position: relative; height: 38px; min-width: 0; border-radius: 4px; display: grid; place-items: center; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--accent) calc(var(--shade, 0) * 55%), var(--soft)); }
 .hday.hashours { color: #fff; }
 .hday.today { box-shadow: inset 0 0 0 1.5px #fff; }
@@ -448,25 +452,6 @@ table.grid.fixed th, table.grid.fixed td { width: 56px; min-width: 56px; }
 table.grid.fixed th:first-child, table.grid.fixed td:first-child { width: 200px; min-width: 200px; z-index: 1; }
 .scroll.wide { max-width: 100%; }
 
-/* the allocations table */
-.allocbar { padding: 8px 12px; margin: 0; }
-.alloc { height: 100%; max-height: none; border-radius: 0; border-left: none; border-right: none; }
-table.alloctable thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); }
-table.alloctable thead tr.months th { height: 24px; font-size: 12px; text-align: left; }
-table.alloctable thead tr.daynames th { top: 24px; height: 34px; }
-table.alloctable thead tr.available th { top: 58px; }
-table.grid.fixed.alloctable th.name, table.grid.fixed.alloctable td.name { position: sticky; left: 0; z-index: 3; background: var(--panel); text-align: left; width: var(--name-w); min-width: var(--name-w); max-width: var(--name-w); }
-table.grid.fixed.alloctable thead th.name { z-index: 4; }
-table.alloctable th.today { color: #4a90d9; }
-table.alloctable td { height: 36px; padding: 3px 2px; vertical-align: bottom; position: relative; }
-table.alloctable td.name { padding: 0; vertical-align: middle; }
-table.alloctable td.name button { display: grid; grid-template-columns: var(--task-w, 60%) minmax(0, 1fr); align-items: baseline; gap: 10px; text-align: left; width: 100%; padding: 4px 12px 4px 10px; min-height: 0; overflow: hidden; }
-table.alloctable td.name strong, table.alloctable td.name .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-table.alloctable td.name strong { text-align: left; }
-table.alloctable td.name .small { text-align: right; }
-table.alloctable tr.picked td.name { background: var(--raised); }
-.worked { display: grid; place-items: center; font-size: 10px; color: #fff; border-radius: 3px; min-height: 12px; }
-.main > .alloc { flex: 1; }
 
 /* back buttons, icon buttons and rows with their actions on the right */
 .pagetop { margin: -4px 0 8px -8px; }
@@ -482,66 +467,10 @@ a.icon:hover, button.icon:hover { background: var(--raised); border-color: var(-
 .list a.icon, .list button.icon { width: 26px; height: 26px; }
 .brand .word.away { opacity: 0.6; }
 
-/* the pie of hours booked and the bar a task runs along */
-table.alloctable th.booked { height: 36px; padding: 2px; }
 canvas.pie { display: block; margin: 0 auto; }
 .list .row.line { min-height: 26px; padding: 0 2px 0 8px; font-size: 14px; }
-table.grid.fixed.alloctable th:not(.name), table.grid.fixed.alloctable td:not(.name) { width: 36px; min-width: 36px; max-width: 36px; }
-table.alloctable th.off, table.alloctable td.off { background: #1b1b1c; }
-.alloc.grabbing { user-select: none; cursor: col-resize; }
-.alloc.grabbing td.name button { cursor: col-resize; }
-/* what the edge of the names is taken hold of by, wide enough for a finger and not scrolled with the days */
-.alloc-grip { position: absolute; top: 0; bottom: 0; width: 28px; z-index: 20; cursor: col-resize; touch-action: none; }
-table.alloctable thead tr.months th.mcell { overflow: visible; padding: 0; }
-table.alloctable thead tr.months th.mcell.starts { z-index: 3; }
-.monthbox { position: absolute; left: 0; top: 0; height: 100%; display: flex; justify-content: flex-start; align-items: center; pointer-events: none; }
-/* centred over the month, held at the edge of the days while the middle is out of view */
-.monthname { position: sticky; left: calc(var(--name-w) + 6px); padding-left: 6px; white-space: nowrap; }
-/* a stronger line where a month starts, today tinted, and a heavy line after the names */
-table.alloctable th.today, table.alloctable td.today { background-image: linear-gradient(rgba(64, 91, 200, 0.18), rgba(64, 91, 200, 0.18)); }
-/* the faint grid is behind, the stronger vertical lines over it and the line under the hours booked at the very front */
-table.alloctable thead tr.months th { border-color: transparent; }
-table.alloctable th.m1::before, table.alloctable td.m1::before { content: ''; position: absolute; left: 0; top: 0; bottom: -1px; width: 1px; background: #606066; z-index: 3; pointer-events: none; }
-table.alloctable th.name::after, table.alloctable td.name::after { content: ''; position: absolute; right: 0; top: 0; bottom: -1px; width: 3px; background: #77777e; z-index: 5; pointer-events: none; }
-table.alloctable thead tr.available th:not(.name)::after { content: ''; position: absolute; left: 0; right: -1px; bottom: -1px; height: 3px; background: var(--line); z-index: 6; pointer-events: none; }
-table.alloctable thead tr.available th.name { box-shadow: inset 0 -2px 0 var(--line); }
 
-/* the lines of the allocations table, built up from the back: the faint grid is the right and bottom
-   edge of each cell, and each stronger line belongs to a cell that sits above the cells it crosses */
-table.grid.fixed.alloctable { border-collapse: separate; border-spacing: 0; }
-table.grid.fixed.alloctable th, table.grid.fixed.alloctable td { border: 0; border-right: 1px solid #2c2c2e; border-bottom: 1px solid #2c2c2e; }
-table.grid.fixed.alloctable thead tr.months th { border-color: transparent; }
-table.grid.fixed.alloctable th.name, table.grid.fixed.alloctable td.name { border-right: 0; }
-/* each day cell keeps its own lines inside it, below the names that scroll over it */
-table.alloctable td { z-index: 0; }
-table.alloctable thead tr.daynames th { font-size: 12px; color: #aaa; }
-table.alloctable thead tr.daynames th.off { color: #555; }
-table.alloctable thead tr.daynames th.today { color: #4a90d9; }
 
-/* the allocations table dressed as the chart: its colours, header and lines. Only the width of the days,
-   the line after the names and the one under the hours booked are its own. */
-.alloc { background: #1e1e1e; }
-table.grid.fixed.alloctable thead th { background: #252526; }
-table.grid.fixed.alloctable td, table.grid.fixed.alloctable thead tr.available th { background: transparent; }
-table.grid.fixed.alloctable td.name, table.grid.fixed.alloctable thead tr.available th.name { background: #1e1e1e; }
-table.grid.fixed.alloctable th:not(.name), table.grid.fixed.alloctable td:not(.name) { border-right: 1px solid #2a2a2c; }
-table.grid.fixed.alloctable td, table.grid.fixed.alloctable thead tr.available th { border-bottom: 0; }
-table.grid.fixed.alloctable thead tr.months th { height: 22px; border-right: 0; border-bottom: 0; }
-table.grid.fixed.alloctable thead tr.daynames th { top: 22px; height: 34px; border-bottom: 1px solid #3a3a3c; font-size: 12px; font-weight: 400; color: #aaa; }
-table.grid.fixed.alloctable thead tr.daynames th.off { background: #1e1e1e; color: #555; }
-table.grid.fixed.alloctable thead tr.daynames th.today { background: #252526; color: #4a90d9; }
-table.grid.fixed.alloctable thead tr.available th { top: 56px; }
-table.grid.fixed.alloctable th.off:not(.daynames th), table.grid.fixed.alloctable td.off { background: transparent; }
-table.grid.fixed.alloctable thead tr.daynames th.today { background-image: none; }
-/* a stronger line only where a month starts, in the month row */
-table.alloctable th.m1::before, table.alloctable td.m1::before { left: -1px; background: #4a4a4e; }
-.monthbox { align-items: flex-start; padding: 4px 0 0 4px; box-sizing: border-box; }
-.monthname { left: calc(var(--name-w) + 4px); padding-left: 0; font-size: 13px; line-height: 15px; color: #888; font-weight: 400; }
-table.grid.fixed.alloctable td.today, table.grid.fixed.alloctable thead tr.available th.today { background-image: linear-gradient(rgba(64, 91, 200, 0.18), rgba(64, 91, 200, 0.18)); }
-
-/* a day of a task: a bar from the bottom with the hours written over the middle of the day */
-.daybar { position: absolute; left: 1px; right: 1px; bottom: 2px; display: block; }
-.daylabel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0 4px; border-radius: 3px; background: rgba(0, 0, 0, 0.5); color: #bbb; font-size: 10px; line-height: 14px; pointer-events: none; }
 /* today on a calendar: ringed and bold */
 button.day.today { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; color: #fff; }
 .calendar .day.today { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; color: #fff; }

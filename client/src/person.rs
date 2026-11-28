@@ -2,7 +2,7 @@
 
 // modules {{{
 use chrono::{Datelike, Days, NaiveDate, Weekday};
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use plinko::{
     availability::{rule::DEFAULT_RULE, rule_set::RuleSet, workload::Workload},
     common::crud::Crud,
@@ -11,15 +11,15 @@ use plinko::{
 use uuid::Uuid;
 
 use crate::{
-    allocations::{HourPie, colour_of},
     format::{self, use_preferences},
-    gantt::scene::Load as PieLoad,
+    gantt::{draw::paint_pie, pen::Pen, scene::Load as PieLoad},
     icons::IconKind,
     mine::{MyTask, use_tasks_of},
     nav::{Availability, PlanTab, Reveal, Route, navigate},
     people::{FormMode, PersonForm},
     popup::{Popup, use_open_popup},
     ui::{IconButton, Modal, use_sync, use_today},
+    views::{ViewOptions, open_view},
 };
 // }}}
 
@@ -64,6 +64,58 @@ pub fn let_go(ev: &web_sys::MouseEvent) {
         .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
     {
         let _ = button.blur();
+    }
+}
+// }}}
+
+const COLOURS: [&str; 10] = [
+    "#4a90d9", "#7ed321", "#f5a623", "#d0021b", "#9b59b6", "#1abc9c", "#e67e22", "#2ecc71",
+    "#e74c3c", "#3498db",
+];
+/// The pie's radius as the chart draws it, in a box with room for the ring of hours past eight
+const PIE_RADIUS: f64 = 11.0;
+const PIE_BOX: f64 = 34.0;
+
+// colour_of {{{
+pub fn colour_of(task: Uuid) -> &'static str {
+    COLOURS[(task.as_u128() % COLOURS.len() as u128) as usize]
+}
+// }}}
+
+// HourPie {{{
+/// The pie of a day's hours, drawn by the chart's own code so it looks the same everywhere
+#[component]
+pub fn HourPie(load: PieLoad, #[prop(into)] title: String) -> impl IntoView {
+    let canvas = NodeRef::<html::Canvas>::new();
+    use wasm_bindgen::JsCast;
+    Effect::new(move |_| {
+        let Some(canvas) = canvas.get() else {
+            return;
+        };
+        let ratio = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        let pixels = (PIE_BOX * ratio).round() as u32;
+        canvas.set_width(pixels);
+        canvas.set_height(pixels);
+        let Some(Ok(ctx)) = canvas
+            .get_context("2d")
+            .ok()
+            .flatten()
+            .map(|c| c.dyn_into::<web_sys::CanvasRenderingContext2d>())
+        else {
+            return;
+        };
+        let _ = ctx.set_transform(ratio, 0.0, 0.0, ratio, 0.0, 0.0);
+        let pen = Pen::new(ctx);
+        let middle = PIE_BOX / 2.0;
+        paint_pie(&pen, (middle, middle), PIE_RADIUS, load);
+    });
+    view! {
+        <canvas
+            class="pie"
+            node_ref=canvas
+            style=format!("width:{PIE_BOX}px;height:{PIE_BOX}px")
+            title=title
+        ></canvas>
     }
 }
 // }}}
@@ -321,9 +373,19 @@ pub fn PersonView(
                 </header>
                 <Booked who=who />
                 <HoursStrip who=who editable=Signal::derive(can_edit) />
-                <Show when=can_edit>
+                // your own details are in your preferences, so the card at the top of the people
+                // page has nothing to add, and your window points there
+                <Show when=move || can_edit() && !(yours() && on_close.is_none())>
                     <footer class="person-actions">
-                        <button type="button" on:click=move |_| editing.set(Some(FormMode::Details))>"Edit details"</button>
+                        {move || if yours() {
+                            view! {
+                                <button type="button" on:click=move |_| navigate(Route::Preferences)>"Preferences"</button>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <button type="button" on:click=move |_| editing.set(Some(FormMode::Details))>"Edit details"</button>
+                            }.into_any()
+                        }}
                         <Show when=move || admin() && !yours()>
                             <button type="button" on:click=move |_| editing.set(Some(FormMode::Password))>"Set password"</button>
                             <button
@@ -358,7 +420,8 @@ pub fn PersonView(
 // Booked {{{
 #[component]
 fn Booked(who: Uuid) -> impl IntoView {
-    let open_popup = use_open_popup();
+    let sync = use_sync();
+    let yours = move || sync.me.with(|m| m.as_ref().map(|m| m.id)) == Some(who);
     let load = use_load(who, AHEAD);
     let tasks = use_tasks_of(Some(who));
     let today = use_today();
@@ -463,7 +526,13 @@ fn Booked(who: Uuid) -> impl IntoView {
             <Show when=nothing>
                 <p class="small">"Nothing booked in the next two weeks."</p>
             </Show>
-            <button type="button" class="quiet more-link" on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Allocations(who)); }>"Full allocations ›"</button>
+            // their tasks on every plan: yours alone, or everyone's split by person
+            <button type="button" class="quiet more-link" on:click=move |ev| {
+                let_go(&ev);
+                let mine = yours();
+                open_view(ViewOptions { mine, split: !mine });
+                navigate(Route::AllPlans);
+            }>{move || if yours() { "My Tasks ›" } else { "Their Tasks ›" }}</button>
         </section>
     }
 }
@@ -488,13 +557,22 @@ fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
     view! {
         <section class="person-part">
             <div class="person-part-head">
-                <h3>"Hours"</h3>
+                <h3>{move || if editable.get() { "Hours (click to edit)" } else { "Hours" }}</h3>
                 <span class="busy">{move || {
                     let total: u32 = days.with(|d| d.iter().map(|(_, h, _)| u32::from(*h)).sum());
                     format!("{total} h in the next two weeks")
                 }}</span>
             </div>
-            <div class="brow hourstrip" style=format!("--days:{AHEAD}")>
+            // the whole row opens the hours to edit, for whoever may change them
+            <button
+                type="button"
+                class="brow hourstrip"
+                class:editable=move || editable.get()
+                disabled=move || !editable.get()
+                style=format!("--days:{AHEAD}")
+                title=move || if editable.get() { "Edit the hours" } else { "" }
+                on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Hours(Availability::User(who))); }
+            >
                 {move || days.get().into_iter().enumerate().map(|(i, (d, hours, rule))| {
                     let weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
                     view! {
@@ -513,10 +591,7 @@ fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
                         </span>
                     }
                 }).collect_view()}
-            </div>
-            <Show when=move || editable.get()>
-                <button type="button" class="quiet more-link" on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Hours(Availability::User(who))); }>"Edit hours ›"</button>
-            </Show>
+            </button>
         </section>
     }
 }

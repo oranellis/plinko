@@ -19,6 +19,8 @@ struct Place {
     to: Route,
     /// Opened over the page instead of going to `to`
     popup: Option<Popup>,
+    /// Goes to its chart with only your items on it
+    mine: bool,
 }
 
 // Finder {{{
@@ -65,22 +67,26 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
             icon,
             to,
             popup: None,
+            mine: false,
         };
         let window = |name: &str, icon, popup| Place {
             name: name.to_string(),
             icon,
             to: Route::People,
             popup: Some(popup),
+            mine: false,
         };
         let mut places = vec![
             page("Home", IconKind::Home, Route::Home),
             page("Plans", IconKind::Gantt, Route::Plans),
             page("People", IconKind::Users, Route::People),
-            window(
-                "My Allocations",
-                IconKind::Allocation,
-                Popup::Allocations(me),
-            ),
+            Place {
+                name: "My Tasks".to_string(),
+                icon: IconKind::Allocation,
+                to: Route::AllPlans,
+                popup: None,
+                mine: true,
+            },
             window(
                 "My Hours",
                 IconKind::Resources,
@@ -165,12 +171,16 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 <For each=move || results.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone(), p.popup) children=move |(i, place)| {
                     let plan = matches!(place.to, Route::Plan(..));
                     let popup = place.popup;
+                    let mine = place.mine;
                     view! {
                         <li>
                             <a
                                 href=place.to.path()
                                 class:at=move || at.get() == i
                                 on:click=move |ev| {
+                                    if mine {
+                                        crate::views::open_view(crate::views::ViewOptions { mine: true, split: false });
+                                    }
                                     if let Some(popup) = popup {
                                         ev.prevent_default();
                                         open_popup.run(popup);

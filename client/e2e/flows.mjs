@@ -120,22 +120,15 @@ await click(a, "Back"); await sleep(400);
 await add(a, "Add task"); await a.waitForSelector("textarea.namebox");
 expect(await a.evaluate(() => document.querySelector(".draftcard-knob.before").getAttribute("aria-label").includes("(1 linked)")), "a new item depends on the default start node");
 
-// on a phone nothing is wider than the screen, the names are balanced against the days, the grip
-// moves by touch and the add menu goes away when it is tapped off
+// on a phone nothing is wider than the screen, My Tasks opens every plan with only your items,
+// and the add menu goes away when it is tapped off
 const phone = await session(390, 780, true);
 await login(phone, "admin@example.com", "password123");
 const overflow = await phone.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth, [...document.querySelectorAll(".home *")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1 && !e.closest(".upcoming-scroll")).length]);
 expect(overflow[0] <= overflow[1] && overflow[2] === 0, "the home page fits the screen on a phone");
 await phone.goto(`${base}/#/people`); await sleep(800);
-await click(phone, "Full allocations ›"); await sleep(800);
-const widthOf = () => phone.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".alloc")).getPropertyValue("--name-w")));
-const narrow = await widthOf();
-expect(narrow > 0 && narrow <= 390 * 0.4, "the names start narrower on a phone");
-const grip = await phone.evaluate(() => { const r = document.querySelector(".alloc-grip").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + 100 }; });
-await phone.touchscreen.touchStart(grip.x, grip.y);
-for (let i = 1; i <= 6; i++) { await phone.touchscreen.touchMove(grip.x + 12 * i, grip.y); await sleep(30); }
-await phone.touchscreen.touchEnd(); await sleep(200);
-expect((await widthOf()) > narrow + 40, "the names edge drags freely by touch");
+await click(phone, "My Tasks ›"); await sleep(800);
+expect(await phone.evaluate(() => location.hash === "#/plans/all" && document.querySelector("button[aria-label='View options']").classList.contains("lit")), "My Tasks opens every plan with only your items");
 await phone.goto(`${base}/#/plans`); await sleep(500);
 await phone.evaluate(() => document.querySelector("a.card:not(.allcard)").click()); await phone.waitForSelector(".plan");
 await phone.tap("button[aria-label=Add]"); await sleep(300);

@@ -18,10 +18,24 @@ pub struct ViewOptions {
     pub split: bool,
 }
 
+/// The options the next chart opened starts with, asked for from another page
+#[derive(Clone, Copy)]
+pub struct AskedView(pub RwSignal<Option<ViewOptions>>);
+
+/// Gives the next chart opened these options in place of none
+pub fn open_view(options: ViewOptions) {
+    if let Some(asked) = use_context::<AskedView>() {
+        asked.0.set(Some(options));
+    }
+}
+
 // use_view {{{
 /// Options for the page being built, which start afresh each time it is opened
 pub fn use_view() -> (Signal<ViewOptions>, Callback<ViewOptions>) {
-    let options = RwSignal::new(ViewOptions::default());
+    let asked = use_context::<AskedView>()
+        .and_then(|a| a.0.try_update(Option::take).flatten())
+        .unwrap_or_default();
+    let options = RwSignal::new(asked);
     (options.into(), Callback::new(move |o| options.set(o)))
 }
 // }}}

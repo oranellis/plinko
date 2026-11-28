@@ -107,12 +107,11 @@ if (list) {
   await scenario("list hover", 80, (i) => page.mouse.move(list.x + 50 + ((i * 41) % (list.w - 100)), list.y + 30 + ((i * 29) % (list.h - 60))));
 }
 
-// allocations and the calendar of availability
-// both open as windows from your own part of the people page
-for (const [name, label] of [["allocations", "Full allocations ›"], ["availability", "Edit hours ›"]]) {
+// the calendar of availability, opened from the hours of your own part of the people page
+for (const name of ["availability"]) {
   await page.evaluate(() => { location.hash = "#/people"; }); await sleep(800);
   await page.keyboard.press("Escape"); await sleep(200);
-  await page.evaluate((label) => [...document.querySelectorAll(".me button")].find((b) => b.textContent.trim() === label).click(), label);
+  await page.evaluate(() => document.querySelector(".me button.hourstrip").click());
   await sleep(2500);
   await page.evaluate(() => document.querySelectorAll("[data-bench]").forEach((e) => e.removeAttribute("data-bench")));
   const area = await scrollable();
