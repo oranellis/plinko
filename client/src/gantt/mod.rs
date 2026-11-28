@@ -123,6 +123,15 @@ pub fn Gantt(
     /// How much of the header's left the page covers with its buttons
     #[prop(optional, into)]
     header_left: Option<Signal<f64>>,
+    /// Selected with `selected`
+    #[prop(optional, into)]
+    also: Option<Signal<Vec<Mark>>>,
+    /// A shift click on an item, which adds it to the selection or takes it out
+    #[prop(optional)]
+    on_shift_tap: Option<Callback<PlanNode>>,
+    /// The items inside a selection box dragged with shift on nothing
+    #[prop(optional)]
+    on_box: Option<Callback<Vec<PlanNode>>>,
 ) -> impl IntoView {
     let open_person = crate::person::use_open_person();
     let canvas = NodeRef::<html::Canvas>::new();
@@ -514,6 +523,7 @@ pub fn Gantt(
                     })
                 });
                 let tip = over_violation.map(|m| violation.run(m));
+                let also_now = also.map(|a| a.get_untracked()).unwrap_or_default();
                 // the selection's band, as its lines are the ones drawn, else the pointer's
                 let focus = (!scene.sections.is_empty())
                     .then(|| {
@@ -547,6 +557,7 @@ pub fn Gantt(
                     tip: tip.as_deref().map(|lines| (lines, pointer_at)),
                     label_left: header_left.map_or(0.0, |l| l.get_untracked()),
                     focus,
+                    also: &also_now,
                 };
                 // the links go between the background and the items
                 layers.blit(ctx, at, true);
@@ -556,6 +567,18 @@ pub fn Gantt(
                 names.set_value(paint_names(ctx, &frame));
                 paint_header(ctx, &frame);
                 paint_notes(ctx, &frame);
+                if dragged == Some(Drag::Select) {
+                    let (from_x, from_y): (f64, f64) = grabbed_at.get_value();
+                    shift::paint_select(
+                        ctx,
+                        Rect {
+                            x: from_x.min(pointer_at.0),
+                            y: from_y.min(pointer_at.1),
+                            w: (pointer_at.0 - from_x).abs(),
+                            h: (pointer_at.1 - from_y).abs(),
+                        },
+                    );
+                }
             });
         });
         // space a pin's sign must avoid
@@ -678,7 +701,7 @@ pub fn Gantt(
             };
             let view = dragged.and_then(|d| {
                 Some(match d {
-                    Drag::Press { .. } => return None,
+                    Drag::Press { .. } | Drag::Select => return None,
                     Drag::Link { node, right } => DragView::Link {
                         from: handles
                             .list
@@ -699,6 +722,13 @@ pub fn Gantt(
                                 .unwrap_or_default()
                         });
                         let by = (pointer_at.0 - from_x, pointer_at.1 - from_y);
+                        // a selected item takes the rest of the selection with it
+                        let others = also.map(|a| a.get_untracked()).unwrap_or_default();
+                        let with = picked == Some(node) || others.contains(&node);
+                        let name = match others.len() {
+                            n if with && n > 0 => format!("{name} (+{n})"),
+                            _ => name,
+                        };
                         // where a drop puts it: in a group dropped on, in the group of an item
                         // dropped on, or at the top level
                         let over = hit(pointer_at.0, pointer_at.1)
@@ -827,6 +857,7 @@ pub fn Gantt(
             gripped_by_page.map(|h| h.track()),
             moving.map(|m| m.track()),
             header_left.map(|l| l.track()),
+            also.map(|a| a.track()),
         );
         // the pointer only matters while something follows it
         let warns = hovered
@@ -921,6 +952,19 @@ pub fn Gantt(
                     }
                 }));
                 edge_scroll(viewport, bounds, pointer, drag);
+                return;
+            }
+        }
+        // shift and a drag on nothing draws a selection box instead of panning
+        if ev.pointer_type() == "mouse" && ev.shift_key() && !readonly && on_box.is_some() {
+            let (x, y) = (f64::from(ev.offset_x()), f64::from(ev.offset_y()));
+            if hit(x, y).is_none() {
+                if let Some(canvas) = canvas.get_untracked() {
+                    let element: &web_sys::Element = canvas.as_ref();
+                    let _ = element.set_pointer_capture(ev.pointer_id());
+                }
+                grabbed_at.set_value((x, y));
+                drag.set(Some(Drag::Select));
                 return;
             }
         }
@@ -1066,12 +1110,10 @@ pub fn Gantt(
             match (fold, on_violation) {
                 (_, true) => {}
                 (true, false) => on_toggle.run(node),
-                (false, false) if shifted && chosen.is_some_and(|s| linked_to(links, s, node)) => {
-                    if let Some(own) = chosen {
-                        editing.unlink.run((own, node));
-                    }
-                }
-                (false, false) => on_open.run(node),
+                (false, false) => match on_shift_tap.filter(|_| shifted && chosen.is_some()) {
+                    Some(add) => add.run(node),
+                    None => on_open.run(node),
+                },
             }
         } else if let Some(blank) = on_blank {
             blank.run(());
@@ -1114,6 +1156,22 @@ pub fn Gantt(
                     }
                 }
                 Drag::Press { .. } => {}
+                Drag::Select => {
+                    let (x0, x1) = (from_x.min(x), from_x.max(x));
+                    let (y0, y1) = (from_y.min(y), from_y.max(y));
+                    let mut inside: Vec<PlanNode> = hits.with_value(|h| {
+                        h.items()
+                            .filter(|(_, r)| {
+                                r.x >= x0 && r.x + r.w <= x1 && r.y >= y0 && r.y + r.h <= y1
+                            })
+                            .map(|(m, _)| m)
+                            .collect()
+                    });
+                    inside.dedup();
+                    if let Some(on_box) = on_box {
+                        on_box.run(inside);
+                    }
+                }
                 Drag::Flag { node, end } => {
                     editing
                         .constrain
@@ -1243,14 +1301,6 @@ fn day_shift(viewport: RwSignal<Option<Viewport>>, x: f64, grabbed: f64) -> i32 
         - grabbed) as i32
 }
 
-fn linked_to(links: Callback<Mark, Vec<Link>>, selected: Mark, node: PlanNode) -> bool {
-    links.run(selected).iter().any(|l| {
-        matches!(l.role, Role::Before | Role::After)
-            && [l.from, l.to].iter().any(|a| match a {
-                Anchor::Start(n) | Anchor::End(n) => *n == node && selected != node,
-            })
-    })
-}
 // }}}
 
 // edge_scroll {{{

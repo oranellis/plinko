@@ -60,6 +60,10 @@ fn position(status: Status) -> usize {
 }
 // }}}
 
+/// Distances from the bar under an item at which it starts to fade, and is gone
+const FADE_FROM: f64 = 80.0;
+const FADE_TO: f64 = 260.0;
+
 // ContextBar {{{
 /// Placed at `at` on the chart, or `docked` at the bottom beside the `InfoPanel` while its item
 /// is edited or created
@@ -82,16 +86,47 @@ pub fn ContextBar(
     on_save: Callback<()>,
     on_cancel: Callback<()>,
     on_delete: Callback<()>,
+    /// The rest of the selection, whose tasks take the same status and which a bin deletes with it
+    #[prop(optional, into)]
+    others: Option<Signal<Vec<PlanNode>>>,
+    #[prop(optional)] on_delete_all: Option<Callback<()>>,
 ) -> impl IntoView {
+    let others = others.unwrap_or_else(|| Signal::stored(Vec::new()));
+    let task_of = |n: PlanNode| match n {
+        PlanNode::Task(id) => Some(id),
+        _ => None,
+    };
+    // under an item the bar fades as the pointer goes away from it, and is gone past a distance
+    let bar = NodeRef::<html::Div>::new();
+    let near = RwSignal::new(1.0_f64);
+    crate::ui::window_listener("pointermove", move |ev: web_sys::PointerEvent| {
+        let Some(el) = bar.try_get_untracked().flatten() else {
+            return;
+        };
+        let r = el.get_bounding_client_rect();
+        let (x, y) = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+        let dx = (r.left() - x).max(x - r.right()).max(0.0);
+        let dy = (r.top() - y).max(y - r.bottom()).max(0.0);
+        let away = dx.hypot(dy);
+        let shown = (1.0 - (away - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0);
+        if near.get_untracked() != shown {
+            near.try_set(shown);
+        }
+    });
     view! {
         <div
             class="contextbar"
+            node_ref=bar
             class:docked=move || docked.get()
             // nothing waits for it
             class:leaf=move || docked.get() && draft.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))
             class:fadein=node.is_none()
             style=move || match (docked.get(), at.get()) {
-                (false, Some((left, top))) => format!("left:{left}px;top:{top}px"),
+                (false, Some((left, top))) => {
+                    let shown = near.get();
+                    let gone = if shown == 0.0 { "pointer-events:none;" } else { "" };
+                    format!("left:{left}px;top:{top}px;opacity:{shown};{gone}")
+                }
                 _ => String::new(),
             }
             on:click=|ev| ev.stop_propagation()
@@ -100,11 +135,21 @@ pub fn ContextBar(
                 <Card plan=plan draft=draft probe=probe spot=spot typing=typing on_change=on_change />
             </Show>
             <div class="stripbuttons">
-            {match node {
-                Some(PlanNode::Task(id)) => view! { <StatusSwitch plan=plan task=id open=statuses /> }.into_any(),
-                Some(PlanNode::PlanBuffer(id)) => view! { <SetStart plan=plan buffer=id /> }.into_any(),
-                _ => ().into_any(),
+            // a status for every task in the selection, shown by the first of them
+            {move || {
+                let mut tasks: Vec<Uuid> = node.and_then(task_of).into_iter().collect();
+                tasks.extend(others.get().into_iter().filter_map(task_of));
+                match (node, tasks.split_first()) {
+                    (_, Some((first, rest))) => view! { <StatusSwitch plan=plan task=*first open=statuses also=rest.to_vec() /> }.into_any(),
+                    (Some(PlanNode::PlanBuffer(id)), None) => view! { <SetStart plan=plan buffer=id /> }.into_any(),
+                    _ => ().into_any(),
+                }
             }}
+            {move || (!docked.get() && others.with(|o| !o.is_empty())).then_some(on_delete_all).flatten().map(|delete_all| view! {
+                <button type="button" class="ctx" title="Delete the selected items" aria-label="Delete the selected items" on:click=move |_| delete_all.run(())>
+                    <Icon kind=IconKind::Bin size=20 />
+                </button>
+            })}
             {node.is_some_and(has_data).then(|| view! {
                 <button type="button" class="ctx" title="Data" aria-label="Data" on:click=move |_| on_data.run(())>
                     <Icon kind=IconKind::Data size=20 />
@@ -447,7 +492,15 @@ pub fn EditSwitch(
 // StatusSwitch {{{
 /// Shows the next status, with the others revealed on hover
 #[component]
-fn StatusSwitch(plan: ShortId, task: Uuid, open: RwSignal<bool>) -> impl IntoView {
+fn StatusSwitch(
+    plan: ShortId,
+    task: Uuid,
+    open: RwSignal<bool>,
+    /// Other selected tasks, given the same status
+    #[prop(optional)]
+    also: Vec<Uuid>,
+) -> impl IntoView {
+    let also = StoredValue::new(also);
     let sync = use_sync();
     let status = Memo::new(move |_| {
         sync.tenant
@@ -506,6 +559,9 @@ fn StatusSwitch(plan: ShortId, task: Uuid, open: RwSignal<bool>) -> impl IntoVie
                                 on:click=move |_| {
                                     open.set(false);
                                     set_status(plan, task, to);
+                                    for other in also.get_value() {
+                                        set_status(plan, other, to);
+                                    }
                                 }
                             >
                                 <Icon kind=icon size=20 />

@@ -98,6 +98,35 @@ fn task_state(id: uuid::Uuid, state: PersistentState) -> PlanUpdate {
 }
 // }}}
 
+// move_all {{{
+/// Moves the items into the group a drop on `over` puts them in, keeping the links between them.
+/// Any that cannot move stay where they are, and one notice says so.
+pub fn move_all(
+    sync: crate::sync::Sync,
+    plan: ShortId,
+    nodes: &[PlanNode],
+    over: Option<PlanNode>,
+) {
+    let (updates, failed) = sync
+        .tenant
+        .with_untracked(|t| {
+            let p = t.as_ref()?.plans().get(&plan)?;
+            let nodes: Vec<PlanNode> = nodes.iter().copied().filter(|n| Some(*n) != over).collect();
+            let (updates, failed) = p.moving_all(&nodes, parent_for(p, over));
+            let failed = failed.len();
+            Some((updates, failed))
+        })
+        .unwrap_or_default();
+    for update in updates {
+        sync.plan(plan, update);
+    }
+    if failed > 0 {
+        sync.notice
+            .set(Some("Some items could not be moved".to_string()));
+    }
+}
+// }}}
+
 // editing {{{
 pub fn editing(plan: ShortId) -> Editing {
     let sync = use_sync();

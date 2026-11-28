@@ -31,37 +31,63 @@ impl Plan {
     /// group's start. Entering one, its dependencies from outside move onto the group, and
     /// outside items that waited on it wait on the group instead.
     pub fn moving(&self, node: PlanNode, to: Parent) -> Result<Vec<PlanUpdate>, String> {
-        let (from, mut deps) = placement(self, node);
-        if from == to {
-            return Ok(Vec::new());
+        let (updates, failed) = self.moving_all(&[node], to);
+        match failed.into_iter().next() {
+            Some(why) => Err(why),
+            None => Ok(updates),
         }
-        if let Parent::Node(id) = to
-            && self.is_within(PlanNode::TaskGroup(id), node)
-        {
-            return Err("a group cannot go inside itself".into());
-        }
+    }
+
+    /// `moving` for several items at once, which keep the links between them as they are. Those
+    /// that cannot move are left, with why.
+    pub fn moving_all(&self, nodes: &[PlanNode], to: Parent) -> (Vec<PlanUpdate>, Vec<String>) {
+        let mut failed = Vec::new();
+        let moving: Vec<PlanNode> = nodes
+            .iter()
+            .copied()
+            .filter(|node| match to {
+                Parent::Node(id) if self.is_within(PlanNode::TaskGroup(id), *node) => {
+                    failed.push("a group cannot go inside itself".to_string());
+                    false
+                }
+                _ => placement(self, *node).0 != to,
+            })
+            .collect();
         let mut updates = Vec::new();
-        if let Parent::Node(id) = from {
-            let (_, outer) = placement(self, PlanNode::TaskGroup(id));
-            deps = PlanNode::merged([deps, outer].concat());
+        let target = match to {
+            Parent::Node(id) => Some(PlanNode::TaskGroup(id)),
+            Parent::Plan => None,
+        };
+        let inside =
+            |n: PlanNode| moving.contains(&n) || target.is_some_and(|g| self.is_within(n, g));
+        let mut lifted_all = Vec::new();
+        for node in &moving {
+            let (from, mut deps) = placement(self, *node);
+            if let Parent::Node(id) = from {
+                let (_, outer) = placement(self, PlanNode::TaskGroup(id));
+                deps = PlanNode::merged([deps, outer].concat());
+            }
+            if let Some(group) = target {
+                // waiting on the group it goes into, or one round that, would be waiting on itself
+                deps.retain(|d| !self.is_within(group, *d));
+                let (lifted, kept): (Vec<_>, Vec<_>) = deps.into_iter().partition(|n| !inside(*n));
+                lifted_all.extend(lifted);
+                deps = kept;
+            }
+            updates.push(PlanUpdate::rewire(*node, Some(to), Some(deps)));
         }
-        if let Parent::Node(id) = to {
-            let group = PlanNode::TaskGroup(id);
-            let (lifted, inside): (Vec<_>, Vec<_>) =
-                deps.into_iter().partition(|n| !self.is_within(*n, group));
+        if let Some(group) = target.filter(|_| !moving.is_empty()) {
             let (_, own) = placement(self, group);
-            let group_deps = PlanNode::merged([own, lifted].concat());
-            updates.push(PlanUpdate::set_dependencies(group, group_deps));
-            deps = inside;
-            for other in all_nodes(self)
-                .into_iter()
-                .filter(|n| *n != node && !self.is_within(*n, group))
-            {
+            updates.push(PlanUpdate::set_dependencies(
+                group,
+                PlanNode::merged([own, lifted_all].concat()),
+            ));
+            for other in all_nodes(self).into_iter().filter(|n| !inside(*n)) {
                 let (_, theirs) = placement(self, other);
-                if theirs.contains(&node) {
+                if theirs.iter().any(|d| moving.contains(d)) {
                     let swapped = theirs
                         .into_iter()
-                        .map(|d| if d == node { group } else { d })
+                        .map(|d| if moving.contains(&d) { group } else { d })
                         .collect();
                     updates.push(PlanUpdate::rewire(
                         other,
@@ -71,8 +97,7 @@ impl Plan {
                 }
             }
         }
-        updates.insert(0, PlanUpdate::rewire(node, Some(to), Some(deps)));
-        Ok(updates)
+        (updates, failed)
     }
 }
 // }}}

@@ -240,11 +240,43 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     });
 
     let selected = RwSignal::new(revealed);
+    // selected along with it, by shift clicks or a selection box; `selected` is the last
+    let also = RwSignal::new(Vec::<PlanNode>::new());
+    Effect::new(move |_| {
+        if selected.with(Option::is_none) {
+            also.set(Vec::new());
+        }
+    });
+    let selection = move || {
+        let mut all = also.get_untracked();
+        all.extend(selected.get_untracked());
+        all
+    };
     let any_selected = Memo::new(move |_| selected.get().is_some());
     crate::escape::on_escape(
         move || any_selected.get(),
-        Callback::new(move |()| selected.set(None)),
+        Callback::new(move |()| {
+            selected.set(None);
+            also.set(Vec::new());
+        }),
     );
+    // adds an item to the selection, or takes it out, keeping the last added as the one the
+    // bar is for
+    let flip = move |node: PlanNode| {
+        let current = selected.get_untracked();
+        if current == Some(node) {
+            let mut rest = also.get_untracked();
+            selected.set(rest.pop());
+            also.set(rest);
+        } else if also.with_untracked(|a| a.contains(&node)) {
+            also.update(|a| a.retain(|n| *n != node));
+        } else {
+            if let Some(current) = current {
+                also.update(|a| a.push(current));
+            }
+            selected.set(Some(node));
+        }
+    };
     let open_node_exists = Memo::new(move |_| node.get().is_some());
     let data_of = RwSignal::new(None::<PlanNode>);
     // the selected item, while it is still on the chart
@@ -306,7 +338,19 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     };
     let at_once = chart_edit::editing(plan);
     // chart edits are staged for the edited item and applied at once to others
-    let edits = chart_edit::staging(at_once, plan, draft, guard);
+    let staged_edits = chart_edit::staging(at_once, plan, draft, guard);
+    // a selected item dragged into a group takes the rest of the selection with it
+    let edits = gantt::shift::Editing {
+        moved: Callback::new(move |(node, over): (PlanNode, Option<PlanNode>)| {
+            let all = selection();
+            if all.len() > 1 && all.contains(&node) && draft.with_untracked(Option::is_none) {
+                chart_edit::move_all(sync, plan, &all, over);
+            } else {
+                staged_edits.moved.run((node, over));
+            }
+        }),
+        ..staged_edits
+    };
     // asks about unsaved changes before switching item
     let on_open = Callback::new(move |node: PlanNode| {
         if card_click(Some(node)) {
@@ -319,9 +363,23 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         if card_click(Some(node)) {
             return;
         }
+        also.set(Vec::new());
         selected.set(Some(node));
         if tab.get_untracked() == PlanTab::Gantt && open_node_exists.get_untracked() {
             on_open.run(node);
+        }
+    });
+    // shift clicks and the box only gather a selection while nothing is open to edit
+    let on_shift_tap = Callback::new(move |node: PlanNode| {
+        if open_node_exists.get_untracked() {
+            on_tap.run(node);
+        } else {
+            flip(node);
+        }
+    });
+    let on_box = Callback::new(move |nodes: Vec<PlanNode>| {
+        if !open_node_exists.get_untracked() {
+            nodes.into_iter().for_each(flip);
         }
     });
     let on_close = Callback::new(move |_| go(tab.get_untracked(), None));
@@ -461,22 +519,25 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         on_save,
     );
     // Delete asks first, and Enter then confirms
-    let deleting = RwSignal::new(None::<PlanNode>);
+    let deleting = RwSignal::new(None::<Vec<PlanNode>>);
     let delete = Callback::new(move |()| {
-        let Some(node) = deleting.get_untracked() else {
+        let Some(nodes) = deleting.get_untracked() else {
             return;
         };
         deleting.set(None);
-        editor::remove_item(sync, plan, node);
+        for node in &nodes {
+            editor::remove_item(sync, plan, *node);
+        }
         selected.set(None);
-        if draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.node == node)) {
+        if draft.with_untracked(|d| d.as_ref().is_some_and(|d| nodes.contains(&d.node))) {
             leave.run(());
         }
     });
+    let delete_all = Callback::new(move |()| deleting.set(Some(selection())));
     // an item not yet added is just dropped
     let on_delete = Callback::new(move |()| {
         match draft.with_untracked(|d| d.as_ref().map(|d| (d.node, d.new))) {
-            Some((node, false)) => deleting.set(Some(node)),
+            Some((node, false)) => deleting.set(Some(vec![node])),
             Some((_, true)) => leave.run(()),
             None => {}
         }
@@ -512,7 +573,15 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     && !window_open()
                     && !on_workers()
             },
-            Callback::new(move |()| deleting.set(bar_of.get_untracked())),
+            // with nothing open to edit, the whole selection
+            Callback::new(move |()| {
+                let many = !editing_one.get_untracked() && also.with_untracked(|a| !a.is_empty());
+                deleting.set(if many {
+                    Some(selection())
+                } else {
+                    bar_of.get_untracked().map(|n| vec![n])
+                });
+            }),
         );
     }
     on_key(
@@ -551,6 +620,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return;
         }
         selected.set(None);
+        also.set(Vec::new());
         if node.get_untracked().is_some() {
             guard.then(on_close);
         }
@@ -787,6 +857,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             <Gantt
                                 scene=scene.into()
                                 header_left=header_left
+                                also=also
+                                on_shift_tap=on_shift_tap
+                                on_box=on_box
                                 today=today
                                 viewport=viewport
                                 links=links
@@ -848,6 +921,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 on_save=on_save
                                 on_cancel=leave
                                 on_delete=on_delete
+                                others=Signal::derive(move || also.get())
+                                on_delete_all=delete_all
                             />
                         })
                     }}
@@ -900,11 +975,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 })}
                 </div>
                 <ConfirmLeave guard=guard on_save=on_save />
-                {move || deleting.get().map(|node| {
-                    let name = sync.tenant.with_untracked(|t| {
-                        let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
-                        plan.map(|p| model::node_name(p, node)).unwrap_or_default()
-                    });
+                {move || deleting.get().map(|nodes| {
+                    let name = match nodes.as_slice() {
+                        [node] => sync.tenant.with_untracked(|t| {
+                            let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
+                            plan.map(|p| model::node_name(p, *node)).unwrap_or_default()
+                        }),
+                        many => format!("{} items", many.len()),
+                    };
                     let keep = Callback::new(move |()| deleting.set(None));
                     // closing it any other way keeps the item
                     view! {

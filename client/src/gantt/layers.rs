@@ -200,6 +200,7 @@ pub fn render(
         tip: None,
         label_left: 0.0,
         focus: None,
+        also: &[],
     };
     let mut found = Found::default();
     paint_back(&back.pen, &frame, &mut found);

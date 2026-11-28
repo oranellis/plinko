@@ -432,6 +432,53 @@ mod moving {
     }
 
     #[test]
+    fn items_moved_together_keep_the_links_between_them() {
+        let mut plan = plan();
+        let (before, x, y, after) = (
+            task(&mut plan),
+            task(&mut plan),
+            task(&mut plan),
+            task(&mut plan),
+        );
+        let group = Uuid::new_v4();
+        let new = NewTaskGroup {
+            id: group,
+            name: "G".to_string(),
+            parent: Parent::Plan,
+        };
+        plan.apply_update(PlanUpdate::TaskGroup(Crud::Add(new)))
+            .unwrap();
+        let set = |plan: &mut Plan, id, deps| {
+            plan.apply_update(PlanUpdate::set_dependencies(PlanNode::Task(id), deps))
+                .unwrap();
+        };
+        // before, then x, then y, then after
+        set(&mut plan, x, vec![on(before)]);
+        set(&mut plan, y, vec![on(x)]);
+        set(&mut plan, after, vec![on(y)]);
+
+        let (updates, failed) = plan.moving_all(&[on(x), on(y)], Parent::Node(group));
+        assert!(failed.is_empty());
+        apply(&mut plan, updates);
+        let group_node = PlanNode::TaskGroup(group);
+        assert_eq!(plan.tasks()[&x].parent(), Parent::Node(group));
+        assert_eq!(plan.tasks()[&y].parent(), Parent::Node(group));
+        // y still waits on x inside, the group on what was before, and after on the group
+        assert!(plan.tasks()[&x].dependencies().is_empty());
+        assert_eq!(plan.tasks()[&y].dependencies(), &vec![on(x)]);
+        assert_eq!(plan.task_groups()[&group].dependencies(), &vec![on(before)]);
+        assert_eq!(plan.tasks()[&after].dependencies(), &vec![group_node]);
+        // what waits on the group, moved into it, stops waiting on it
+        let (updates, failed) = plan.moving_all(&[on(after)], Parent::Node(group));
+        assert!(failed.is_empty());
+        apply(&mut plan, updates);
+        assert!(plan.tasks()[&after].dependencies().is_empty());
+        // and a group cannot be moved in with them into itself
+        let (_, failed) = plan.moving_all(&[group_node, on(before)], Parent::Node(group));
+        assert_eq!(failed.len(), 1);
+    }
+
+    #[test]
     fn a_group_cannot_move_into_itself() {
         let mut plan = plan();
         let group = Uuid::new_v4();

@@ -95,6 +95,8 @@ pub enum Drag {
         node: PlanNode,
         handle: Handle,
     },
+    /// A selection box from a shift drag on nothing
+    Select,
 }
 
 /// The day an item is held to, by its first day or by its last when `end`
@@ -230,6 +232,19 @@ pub enum DragView {
         origin: Rect,
         grown: Rect,
     },
+}
+
+/// The selection box being dragged
+pub fn paint_select(ctx: &Pen, r: Rect) {
+    ctx.save();
+    ctx.set_fill_style_str("rgba(30,136,229,0.12)");
+    ctx.fill_rect(r.x, r.y, r.w, r.h);
+    ctx.set_stroke_style_str(COLOUR);
+    ctx.set_line_width(1.0);
+    let _ = ctx.set_line_dash(&js_sys::Array::of2(&4.0.into(), &3.0.into()));
+    ctx.stroke_rect(r.x + 0.5, r.y + 0.5, r.w, r.h);
+    let _ = ctx.set_line_dash(&js_sys::Array::new());
+    ctx.restore();
 }
 // }}}
 

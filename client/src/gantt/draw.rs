@@ -92,6 +92,8 @@ pub struct Frame<'a> {
     pub label_left: f64,
     /// When split by person, the band whose links are drawn: the pointer's, or the selection's
     pub focus: Option<usize>,
+    /// Selected with `selected`, by shift clicks or a selection box
+    pub also: &'a [Mark],
 }
 
 // Frame supporting types {{{
@@ -290,7 +292,10 @@ fn border(frame: &Frame, mark: Mark, target: bool, marked: &Marked) -> Option<(S
     } else if frame.hover == Some(mark) && frame.selected.is_some_and(|s| s != mark) {
         // with something else selected, an item not chained to it is only looked at
         (LOOKED, 3.0)
-    } else if frame.hover == Some(mark) || frame.selected == Some(mark) {
+    } else if frame.hover == Some(mark)
+        || frame.selected == Some(mark)
+        || frame.also.contains(&mark)
+    {
         (HOVERED, 3.5)
     } else if marked.inside.contains(&mark) || marked.holds == Some(mark) {
         (INSIDE, 3.0)
@@ -696,16 +701,18 @@ impl Shape {
 pub fn paint_marks(ctx: &Pen, frame: &Frame, labels: &[Label], by: (f64, f64)) {
     let marked = Marked::of(frame);
     let flashed = frame.flash.map(|f| f.0);
-    let mut marks: Vec<Mark> = [
-        frame.hover,
-        frame.selected,
-        flashed,
-        marked.holds,
-        frame.nameless,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let mut marks: Vec<Mark> = frame.also.to_vec();
+    marks.extend(
+        [
+            frame.hover,
+            frame.selected,
+            flashed,
+            marked.holds,
+            frame.nameless,
+        ]
+        .into_iter()
+        .flatten(),
+    );
     for list in [&marked.chain, &marked.inside, &marked.before, &marked.after] {
         marks.extend(list.iter().copied());
     }
