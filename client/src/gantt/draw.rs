@@ -404,19 +404,50 @@ fn paint_bands(ctx: &Pen, frame: &Frame) {
         ctx.fill_rect(0.0, top, frame.width, ROW_HEIGHT);
         let skip = (section.from - start).num_days();
         let radius = (vp.day_width.min(ROW_HEIGHT) / 2.0 - 4.0).min(11.0);
+        let booked_days = section
+            .days
+            .iter()
+            .position(|d| d.booked > 0)
+            .zip(section.days.iter().rposition(|d| d.booked > 0));
         if radius >= 3.0 {
             for offset in first.max(skip)..=last {
-                let Some(load) = section.days.get((offset - skip) as usize) else {
+                let at = (offset - skip) as usize;
+                let Some(load) = section.days.get(at) else {
                     continue;
                 };
-                if load.booked == 0 {
+                let Some(fade) = fade_of(&section.days, booked_days, at) else {
                     continue;
-                }
+                };
                 let cx = vp.x(offset as f64) + vp.day_width / 2.0;
+                ctx.set_global_alpha(fade);
                 paint_pie(ctx, (cx, top + ROW_HEIGHT / 2.0), radius, *load);
+                ctx.set_global_alpha(1.0);
             }
         }
     }
+}
+
+/// Pies fade out over this many working days either side of a person's booked days
+const FADE_PIES: usize = 5;
+
+/// How strongly a day's pie shows: fully from the first booked day to the last, then fading over
+/// the working days outside them, and not at all past that or on a day with no hours
+fn fade_of(days: &[Load], booked: Option<(usize, usize)>, at: usize) -> Option<f64> {
+    let (first, last) = booked?;
+    let day = days.get(at)?;
+    if day.booked == 0 && day.capacity == 0 {
+        return None;
+    }
+    if (first..=last).contains(&at) {
+        return Some(1.0);
+    }
+    let between = if at < first {
+        at..first
+    } else {
+        last + 1..at + 1
+    };
+    let pies = days[between].iter().filter(|d| d.capacity > 0).count();
+    (pies <= FADE_PIES).then(|| 1.0 - pies as f64 / (FADE_PIES + 1) as f64)
 }
 
 /// Green when booked for exactly their hours, orange under, red over; hours past eight go round a ring
@@ -451,7 +482,11 @@ fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
     let fillable = u32::from(capacity).min(8);
     if booked < fillable {
         sector(booked, fillable, full);
-        ctx.set_fill_style_str("#2f2f31");
+        if let Ok(shade) = ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, full) {
+            let _ = shade.add_color_stop(0.0, "#2a2a2d");
+            let _ = shade.add_color_stop(1.0, "#5a5a60");
+            ctx.set_fill_style_canvas_gradient(&shade);
+        }
         ctx.fill();
     }
     if shown > 0 {
