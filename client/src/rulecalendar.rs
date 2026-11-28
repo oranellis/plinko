@@ -36,6 +36,8 @@ pub trait Value: DayValue + Send + Sync {
     fn level_text(level: u8) -> String;
     /// The label for a holiday rule
     fn off_text() -> &'static str;
+    /// The buttons that start a holiday, a change of a few days, and a change of the week
+    const MAKES: [&'static str; 3];
 }
 
 // impl Value {{{
@@ -53,6 +55,7 @@ impl Value for Workload {
     fn off_text() -> &'static str {
         "Time off"
     }
+    const MAKES: [&'static str; 3] = ["Time Off", "Change Hours", "Change Schedule"];
 }
 
 impl Value for bool {
@@ -69,6 +72,7 @@ impl Value for bool {
     fn off_text() -> &'static str {
         "Not allowed"
     }
+    const MAKES: [&'static str; 3] = ["Not Allowed", "Change Days", "Change Schedule"];
 }
 // }}}
 
@@ -153,7 +157,8 @@ fn for_day<V: Value>(set: &RuleSet<V>, day: Option<NaiveDate>) -> Vec<&Rule<V>> 
 struct Draft {
     /// `None` for a new rule
     rule: Option<Uuid>,
-    start: NaiveDate,
+    /// Picked on the calendar for a new rule, unless a day was selected
+    start: RwSignal<Option<NaiveDate>>,
     kind: RwSignal<String>,
     name: RwSignal<String>,
     week: RwSignal<[u8; 7]>,
@@ -165,18 +170,27 @@ struct Draft {
     from_end: RwSignal<bool>,
     until_on: RwSignal<bool>,
     until: RwSignal<NaiveDate>,
+    /// A holiday's last day, picked on the calendar
+    last: RwSignal<Option<NaiveDate>>,
+}
+
+/// Which day of the draft a click on the calendar picks
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picking {
+    Start,
+    Last,
 }
 // }}}
 
 // impl Draft {{{
 impl Draft {
-    fn new<V: Value>(day: NaiveDate, existing: Option<&Rule<V>>) -> Self {
-        let start = existing.map_or(day, Rule::start_day);
-        let draft = Self {
-            rule: existing.map(|r| *r.id()),
-            start,
-            kind: RwSignal::new("override".to_string()),
-            name: RwSignal::new(existing.map_or(String::new(), |r| r.name().to_string())),
+    /// A new rule of `kind`, starting on `start` if a day is already chosen
+    fn fresh<V: Value>(kind: &str, start: Option<NaiveDate>) -> Self {
+        Self {
+            rule: None,
+            start: RwSignal::new(start),
+            kind: RwSignal::new(kind.to_string()),
+            name: RwSignal::new(String::new()),
             week: RwSignal::new(V::default_week().map(|v| v.level())),
             days: RwSignal::new("1".to_string()),
             level: RwSignal::new(0),
@@ -185,14 +199,24 @@ impl Draft {
             unit: RwSignal::new("week".to_string()),
             from_end: RwSignal::new(false),
             until_on: RwSignal::new(false),
-            until: RwSignal::new(start),
+            until: RwSignal::new(start.unwrap_or_default()),
+            last: RwSignal::new(None),
+        }
+    }
+
+    fn of<V: Value>(rule: &Rule<V>) -> Self {
+        let start = rule.start_day();
+        let draft = Self::fresh::<V>("override", Some(start));
+        let draft = Self {
+            rule: Some(*rule.id()),
+            ..draft
         };
-        let Some(rule) = existing else {
-            return draft;
-        };
+        draft.name.set(rule.name().to_string());
         if let Some(stop) = rule.stop_day() {
+            let last = stop.pred_opt().unwrap_or(stop);
             draft.until_on.set(true);
-            draft.until.set(stop.pred_opt().unwrap_or(stop));
+            draft.until.set(last);
+            draft.last.set(Some(last));
         }
         match rule.kind() {
             RuleKind::Weekly(w) => {
@@ -221,8 +245,19 @@ impl Draft {
         text.get_untracked().trim().parse().unwrap_or(1).max(1)
     }
 
-    fn update<V: Value>(&self) -> RuleSetUpdate<V> {
-        let until = self.until.get_untracked().max(self.start);
+    fn holiday(&self) -> bool {
+        self.kind.with(|k| k == "holiday")
+    }
+
+    /// Whether its days are all chosen, so it can be saved
+    fn ready(&self) -> bool {
+        self.start.get().is_some() && (!self.holiday() || self.last.get().is_some())
+    }
+
+    /// `None` until its days are chosen
+    fn update<V: Value>(&self) -> Option<RuleSetUpdate<V>> {
+        let start = self.start.get_untracked()?;
+        let until = self.until.get_untracked().max(start);
         let repeats = self.repeats.get_untracked();
         let name: String = self
             .name
@@ -232,7 +267,10 @@ impl Draft {
             .take(MAX_NAME)
             .collect();
         let (kind, stop) = match self.kind.get_untracked().as_str() {
-            "holiday" => (RuleKind::Holiday, Some(until + Days::new(1))),
+            "holiday" => {
+                let last = self.last.get_untracked()?.max(start);
+                (RuleKind::Holiday, Some(last + Days::new(1)))
+            }
             "reset" => (RuleKind::ResetWeekly, None),
             "weekly" => (
                 RuleKind::Weekly(WeeklySchedule::new(
@@ -262,22 +300,22 @@ impl Draft {
                 )
             }
         };
-        RuleSetUpdate::Rule(match self.rule {
+        Some(RuleSetUpdate::Rule(match self.rule {
             Some(id) => Crud::Update(RulePatch {
                 id,
-                start_day: Some(self.start),
+                start_day: Some(start),
                 stop_day: Some(stop),
                 kind: Some(kind),
                 name: Some(name),
             }),
             None => Crud::Add(NewRule {
                 id: Uuid::nil(),
-                start_day: self.start,
+                start_day: start,
                 stop_day: stop,
                 kind,
                 name,
             }),
-        })
+        }))
     }
 }
 // }}}
@@ -306,14 +344,15 @@ pub fn RuleCalendar<V: Value>(
 ) -> impl IntoView {
     // a draft outlives the view that was showing when it was made
     let owner = StoredValue::new(Owner::current());
-    let make = move |day, rule: Option<&Rule<V>>| match owner.get_value() {
-        Some(owner) => owner.with(|| Draft::new::<V>(day, rule)),
-        None => Draft::new::<V>(day, rule),
+    let within = move |f: &dyn Fn() -> Draft| match owner.get_value() {
+        Some(owner) => owner.with(f),
+        None => f(),
     };
     let week_start = use_preferences().week_start;
     let today = use_today();
     let selected = RwSignal::new(None::<NaiveDate>);
     let editing = RwSignal::new(None::<Draft>);
+    let picking = RwSignal::new(None::<Picking>);
     let scroller = NodeRef::<html::Div>::new();
     let scrolled = RwSignal::new(0.0);
     let height = RwSignal::new(600.0);
@@ -371,12 +410,17 @@ pub fn RuleCalendar<V: Value>(
                 .collect::<std::collections::HashSet<_>>()
         })
     });
+    // the default week has a row of its own at the bottom
     let listed = Memo::new(move |_| {
         let Some(set) = rules.get() else {
             return Vec::new();
         };
-        for_day(&set, selected.get())
+        let Some(day) = selected.get() else {
+            return Vec::new();
+        };
+        for_day(&set, Some(day))
             .into_iter()
+            .filter(|r| *r.id() != DEFAULT_RULE)
             .map(|r| (*r.id(), title(r, V::off_text()), when(r)))
             .collect::<Vec<_>>()
     });
@@ -400,23 +444,67 @@ pub fn RuleCalendar<V: Value>(
         }
     });
     let edit = move |id: Uuid| {
-        let day = selected.get_untracked().unwrap_or(today.get_untracked());
         let draft = rules.with_untracked(|set| {
-            set.as_ref()
-                .and_then(|s| s.rules().get(&id))
-                .map(|rule| make(day, Some(rule)))
+            let rule = set.as_ref()?.rules().get(&id)?;
+            Some(within(&|| Draft::of::<V>(rule)))
         });
+        picking.set(None);
         editing.set(draft);
     };
+    // a new rule starts on the selected day, or has its days picked on the calendar
+    let create = move |kind: &'static str| {
+        let start = selected.get_untracked();
+        let draft = within(&|| Draft::fresh::<V>(kind, start));
+        picking.set(match (start, kind) {
+            (None, _) => Some(Picking::Start),
+            (Some(_), "holiday") => Some(Picking::Last),
+            _ => None,
+        });
+        editing.set(Some(draft));
+    };
+    // while a day is being picked a click picks it; otherwise it selects the day
+    let on_day = Callback::new(move |day: NaiveDate| {
+        let (Some(draft), Some(pick)) = (editing.get_untracked(), picking.get_untracked()) else {
+            selected.set(Some(day));
+            editing.set(None);
+            picking.set(None);
+            return;
+        };
+        match pick {
+            Picking::Start => {
+                draft.start.set(Some(day));
+                draft.until.update(|u| *u = (*u).max(day));
+                let later = draft.last.get_untracked().is_none_or(|l| l < day);
+                picking.set((draft.holiday() && later).then_some(Picking::Last));
+            }
+            Picking::Last => {
+                match draft.start.get_untracked() {
+                    Some(start) if day < start => {
+                        draft.last.set(Some(start));
+                        draft.start.set(Some(day));
+                    }
+                    _ => draft.last.set(Some(day)),
+                }
+                picking.set(None);
+            }
+        }
+    });
+    // the days of the draft, shown on the calendar
+    let drafted = Memo::new(move |_| {
+        let draft = editing.get()?;
+        let start = draft.start.get()?;
+        let last = if draft.holiday() {
+            draft.last.get()
+        } else {
+            None
+        };
+        Some((start, last.unwrap_or(start)))
+    });
     view! {
         <div class="rulecal">
             <div class="calcol">
                 <div class="calbar">
-                    <button type="button" on:click=move |_| {
-                        to_today();
-                        selected.set(Some(today.get_untracked()));
-                        editing.set(None);
-                    }>"Today"</button>
+                    <button type="button" on:click=move |_| to_today()>"Today"</button>
                 </div>
                 <div class="months" node_ref=scroller on:scroll=move |_| measure()>
                     <div class="monthspace" style=move || format!("height:{}px", f64::from(last.get() - first.get() + 1) * MONTH_HEIGHT)>
@@ -434,7 +522,7 @@ pub fn RuleCalendar<V: Value>(
                                         <div class="days">
                                             {move || week_start.get().weekdays().into_iter().map(|n| view! { <span class="head">{n}</span> }).collect_view()}
                                             {move || (0..blanks()).map(|_| view! { <span></span> }).collect_view()}
-                                            {days.into_iter().map(|day| day_cell::<V>(day, today, levels, rule_starts, selected, editing)).collect_view()}
+                                            {days.into_iter().map(|day| day_cell::<V>(day, today, levels, rule_starts, selected, drafted, on_day)).collect_view()}
                                         </div>
                                     </section>
                                 }
@@ -447,36 +535,42 @@ pub fn RuleCalendar<V: Value>(
                     <div class="rule-editor">
                         {move || match editing.get() {
                             None => view! {
+                                <div class="rulekinds">
+                                    <button type="button" on:click=move |_| create("holiday")>{V::MAKES[0]}</button>
+                                    <button type="button" on:click=move |_| create("override")>{V::MAKES[1]}</button>
+                                    <button type="button" on:click=move |_| create("weekly")>{V::MAKES[2]}</button>
+                                </div>
                                 <p class="small">
                                     {move || if selected.get().is_some() {
-                                        "Pick a rule below to change it, or add a new one."
+                                        "A new rule starts on the selected day. Pick a rule below to change it."
                                     } else {
-                                        "Pick a day to add a rule on it, or change the default week below."
+                                        "Pick a day to see its rules, or start a rule and pick its days."
                                     }}
                                 </p>
-                                <Show when=move || selected.get().is_some()>
-                                    <button type="button" class="add" on:click=move |_| {
-                                        let day = selected.get_untracked().unwrap_or(today.get_untracked());
-                                        editing.set(Some(make(day, None)));
-                                    }>"+ New rule"</button>
-                                </Show>
                             }.into_any(),
                             Some(draft) => view! {
                                 <RuleForm
                                     draft=draft
+                                    picking=picking
                                     max=V::MAX
-                                    off=V::off_text()
+                                    makes=V::MAKES
                                     on_save=Callback::new(move |()| {
-                                        send.run(draft.update::<V>());
-                                        editing.set(None);
+                                        if let Some(update) = draft.update::<V>() {
+                                            send.run(update);
+                                            editing.set(None);
+                                            picking.set(None);
+                                        }
                                     })
-                                    on_cancel=Callback::new(move |()| editing.set(None))
+                                    on_cancel=Callback::new(move |()| {
+                                        editing.set(None);
+                                        picking.set(None);
+                                    })
                                 />
                             }.into_any(),
                         }}
                     </div>
                     <div class="rule-list">
-                        <h3>{move || selected.get().map_or("Default".to_string(), format::day)}</h3>
+                        <h3>{move || selected.get().map_or("No day picked".to_string(), format::day)}</h3>
                         <Show when=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule.is_none()))>
                             <div class="rule draft"><span>"New rule (not saved yet)"</span></div>
                         </Show>
@@ -484,14 +578,16 @@ pub fn RuleCalendar<V: Value>(
                             <div class="rule" class:picked=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule == Some(id)))>
                                 <span><strong>{name}</strong><br /><span class="small">{from}</span></span>
                                 <button type="button" class="plain" on:click=move |_| edit(id)>"Edit"</button>
-                                <Show when=move || id != DEFAULT_RULE>
-                                    <button type="button" class="plain" aria-label="Delete rule" on:click=move |_| {
-                                        send.run(RuleSetUpdate::Rule(Crud::Remove(id)));
-                                        editing.update(|e| if e.as_ref().is_some_and(|d| d.rule == Some(id)) { *e = None });
-                                    }>"✕"</button>
-                                </Show>
+                                <button type="button" class="plain" aria-label="Delete rule" on:click=move |_| {
+                                    send.run(RuleSetUpdate::Rule(Crud::Remove(id)));
+                                    editing.update(|e| if e.as_ref().is_some_and(|d| d.rule == Some(id)) { *e = None });
+                                }>"✕"</button>
                             </div>
                         } />
+                        <div class="rule default" class:picked=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule == Some(DEFAULT_RULE)))>
+                            <span><strong>"Default week"</strong><br /><span class="small">"Every week no rule changes"</span></span>
+                            <button type="button" class="plain" on:click=move |_| edit(DEFAULT_RULE)>"Edit"</button>
+                        </div>
                     </div>
             </aside>
         </div>
@@ -506,12 +602,14 @@ fn day_cell<V: Value>(
     levels: Memo<HashMap<NaiveDate, u8>>,
     rule_starts: Memo<std::collections::HashSet<NaiveDate>>,
     selected: RwSignal<Option<NaiveDate>>,
-    editing: RwSignal<Option<Draft>>,
+    drafted: Memo<Option<(NaiveDate, NaiveDate)>>,
+    on_day: Callback<NaiveDate>,
 ) -> impl IntoView {
     // so a day re-renders only when its own value changes
     let level = Memo::new(move |_| levels.with(|l| l.get(&day).copied()).unwrap_or(0));
     let picked = Memo::new(move |_| selected.get() == Some(day));
     let starts_rule = Memo::new(move |_| rule_starts.with(|m| m.contains(&day)));
+    let in_draft = Memo::new(move |_| drafted.get().is_some_and(|(a, b)| (a..=b).contains(&day)));
     view! {
         <button
             type="button"
@@ -520,8 +618,9 @@ fn day_cell<V: Value>(
             class:today=move || day == today.get()
             class:picked=move || picked.get()
             class:marked=move || starts_rule.get()
+            class:drafted=move || in_draft.get()
             title=move || format!("{}: {}", format::day(day), V::level_text(level.get()))
-            on:click=move |_| { selected.set(Some(day)); editing.set(None); }
+            on:click=move |_| on_day.run(day)
         >
             {day.day()}
         </button>
@@ -533,29 +632,50 @@ fn day_cell<V: Value>(
 #[component]
 fn RuleForm(
     draft: Draft,
+    picking: RwSignal<Option<Picking>>,
     max: u8,
-    off: &'static str,
+    makes: [&'static str; 3],
     on_save: Callback<()>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let kind = draft.kind;
     let default = draft.rule == Some(DEFAULT_RULE);
     let level = Signal::derive(move || i64::from(draft.level.get()));
+    let heading = move || match kind.get().as_str() {
+        "holiday" => makes[0],
+        "override" => makes[1],
+        _ => makes[2],
+    };
+    let schedule = move || matches!(kind.get().as_str(), "weekly" | "reset");
+    // a button that picks a day of the draft on the calendar, showing the day once picked
+    let day_button = move |label: &'static str,
+                           which: Picking,
+                           day: RwSignal<Option<NaiveDate>>| {
+        view! {
+            <div class="field">
+                <span>{label}</span>
+                <button
+                    type="button"
+                    class="pickday"
+                    class:on=move || picking.get() == Some(which)
+                    on:click=move |_| picking.update(|p| *p = if *p == Some(which) { None } else { Some(which) })
+                >
+                    {move || match (picking.get() == Some(which), day.get()) {
+                        (true, _) => "Click a day on the calendar…".to_string(),
+                        (false, Some(d)) => format::day(d),
+                        (false, None) => "Pick a day".to_string(),
+                    }}
+                </button>
+            </div>
+        }
+    };
     view! {
         <form class="form" on:submit=move |ev| { ev.prevent_default(); on_save.run(()); }>
-            <Show when=move || !default>
-                <Field label="What">
-                    <Select
-                        value=kind
-                        options=options([
-                            ("override", "Day(s) override"),
-                            ("weekly", "Weekly schedule change"),
-                            ("reset", "Reset weekly schedule"),
-                            ("holiday", off),
-                        ])
-                        on_change=Callback::new(move |v| kind.set(v))
-                    />
-                </Field>
+            <Show
+                when=move || !default
+                fallback=|| view! { <h3>"Default week"</h3> }
+            >
+                <h3>{heading}</h3>
                 <Field label="Name (optional)">
                     <input
                         type="text"
@@ -565,76 +685,92 @@ fn RuleForm(
                         on:input=move |ev| draft.name.set(event_target_value(&ev))
                     />
                 </Field>
-                <p class="small">{format!("Starts {}", format::day(draft.start))}</p>
+                <Show when=schedule>
+                    <Field label="What">
+                        <Select
+                            value=kind
+                            options=options([("weekly", "Change"), ("reset", "Reset")])
+                            on_change=Callback::new(move |v| kind.set(v))
+                        />
+                    </Field>
+                </Show>
+                {move || if draft.holiday() {
+                    view! {
+                        {day_button("First day", Picking::Start, draft.start)}
+                        {day_button("Last day", Picking::Last, draft.last)}
+                    }.into_any()
+                } else {
+                    day_button("Starts", Picking::Start, draft.start).into_any()
+                }}
             </Show>
-            <Show when=move || kind.get() == "weekly">
-                <div class="weekrow">
-                    {(0..7).map(|i| view! {
-                        <div class="field">
-                            <span>{format::WEEKDAYS[i]}</span>
-                            <Hours
-                                max=max
-                                value=Signal::derive(move || draft.week.with(|w| i64::from(w[i])))
-                                on_change=Callback::new(move |l: u8| draft.week.update(|w| w[i] = l))
-                            />
-                        </div>
-                    }).collect_view()}
-                </div>
-            </Show>
-            <Show when=move || kind.get() == "override">
-                <Field label="Number of days">
-                    <input
-                        type="number"
-                        min="1"
-                        prop:value=move || draft.days.get()
-                        on:input=move |ev| draft.days.set(event_target_value(&ev))
-                    />
-                </Field>
-                <div class="field">
-                    <span>"Value"</span>
-                    <Hours max=max value=level on_change=Callback::new(move |l| draft.level.set(l)) />
-                </div>
-                <label class="check">
-                    <input type="checkbox" prop:checked=move || draft.repeats.get() on:change=move |ev| draft.repeats.set(event_target_checked(&ev)) />
-                    "Recurring"
-                </label>
-                <Show when=move || draft.repeats.get()>
-                    <div class="row">
-                        <span>"Every:"</span>
+            // the rest of the rule once it has a day to start on
+            <Show when=move || default || draft.start.get().is_some()>
+                <Show when=move || kind.get() == "weekly">
+                    <div class="weekrow">
+                        {(0..7).map(|i| view! {
+                            <div class="field">
+                                <span>{format::WEEKDAYS[i]}</span>
+                                <Hours
+                                    max=max
+                                    value=Signal::derive(move || draft.week.with(|w| i64::from(w[i])))
+                                    on_change=Callback::new(move |l: u8| draft.week.update(|w| w[i] = l))
+                                />
+                            </div>
+                        }).collect_view()}
+                    </div>
+                </Show>
+                <Show when=move || kind.get() == "override">
+                    <Field label="Number of days">
                         <input
                             type="number"
                             min="1"
-                            prop:value=move || draft.every.get()
-                            on:input=move |ev| draft.every.set(event_target_value(&ev))
+                            prop:value=move || draft.days.get()
+                            on:input=move |ev| draft.days.set(event_target_value(&ev))
                         />
-                        <Select
-                            value=draft.unit
-                            options=Signal::stored(UNITS.iter().map(|u| (u.1.to_string(), u.2.to_string())).collect::<Vec<_>>())
-                            on_change=Callback::new(move |v| draft.unit.set(v))
-                        />
+                    </Field>
+                    <div class="field">
+                        <span>"Value"</span>
+                        <Hours max=max value=level on_change=Callback::new(move |l| draft.level.set(l)) />
                     </div>
-                    <Show when=move || draft.unit.get() == "aligned">
-                        <label class="check" title="Counts the weekday from the end of the month, so the last Monday and not the fourth">
-                            <input type="checkbox" prop:checked=move || draft.from_end.get() on:change=move |ev| draft.from_end.set(event_target_checked(&ev)) />
-                            "Align from month end"
-                        </label>
-                    </Show>
                     <label class="check">
-                        <input type="checkbox" prop:checked=move || draft.until_on.get() on:change=move |ev| draft.until_on.set(event_target_checked(&ev)) />
-                        "Until"
+                        <input type="checkbox" prop:checked=move || draft.repeats.get() on:change=move |ev| draft.repeats.set(event_target_checked(&ev)) />
+                        "Recurring"
                     </label>
-                    <Show when=move || draft.until_on.get()>
-                        <DateInput day=draft.until />
+                    <Show when=move || draft.repeats.get()>
+                        <div class="row">
+                            <span>"Every:"</span>
+                            <input
+                                type="number"
+                                min="1"
+                                prop:value=move || draft.every.get()
+                                on:input=move |ev| draft.every.set(event_target_value(&ev))
+                            />
+                            <Select
+                                value=draft.unit
+                                options=Signal::stored(UNITS.iter().map(|u| (u.1.to_string(), u.2.to_string())).collect::<Vec<_>>())
+                                on_change=Callback::new(move |v| draft.unit.set(v))
+                            />
+                        </div>
+                        <Show when=move || draft.unit.get() == "aligned">
+                            <label class="check" title="Counts the weekday from the end of the month, so the last Monday and not the fourth">
+                                <input type="checkbox" prop:checked=move || draft.from_end.get() on:change=move |ev| draft.from_end.set(event_target_checked(&ev)) />
+                                "Align from month end"
+                            </label>
+                        </Show>
+                        <label class="check">
+                            <input type="checkbox" prop:checked=move || draft.until_on.get() on:change=move |ev| draft.until_on.set(event_target_checked(&ev)) />
+                            "Until"
+                        </label>
+                        <Show when=move || draft.until_on.get()>
+                            <DateInput day=draft.until />
+                        </Show>
                     </Show>
                 </Show>
-            </Show>
-            <Show when=move || kind.get() == "holiday">
-                <Field label="Last day"><DateInput day=draft.until /></Field>
             </Show>
             <div class="actions">
                 <span class="grow"></span>
                 <button type="button" on:click=move |_| on_cancel.run(())>"Cancel"</button>
-                <button type="submit" class="primary">"Save"</button>
+                <button type="submit" class="primary" disabled=move || !default && !draft.ready()>"Save"</button>
             </div>
         </form>
     }
@@ -738,8 +874,8 @@ mod tests {
         };
         set.apply_update(RuleSetUpdate::Rule(Crud::Add(new)))
             .unwrap();
-        let draft = Draft::new(d(1), Some(&set.rules()[&id]));
-        let RuleSetUpdate::Rule(Crud::Update(patch)) = draft.update::<Workload>() else {
+        let draft = Draft::of(&set.rules()[&id]);
+        let Some(RuleSetUpdate::Rule(Crud::Update(patch))) = draft.update::<Workload>() else {
             panic!("a patch");
         };
         assert_eq!(patch.kind, Some(RuleKind::Weekly(week)));
@@ -748,8 +884,14 @@ mod tests {
 
     #[test]
     fn a_new_draft_is_one_day_that_does_not_repeat() {
-        let draft = Draft::new::<Workload>(d(5), None);
-        let RuleSetUpdate::Rule(Crud::Add(new)) = draft.update::<Workload>() else {
+        // with no day picked it cannot be saved yet
+        assert!(
+            Draft::fresh::<Workload>("override", None)
+                .update::<Workload>()
+                .is_none()
+        );
+        let draft = Draft::fresh::<Workload>("override", Some(d(5)));
+        let Some(RuleSetUpdate::Rule(Crud::Add(new))) = draft.update::<Workload>() else {
             panic!("an addition");
         };
         assert_eq!(new.start_day, d(5));
@@ -762,12 +904,14 @@ mod tests {
                 ..
             })
         ));
-        // a holiday always ends, here the day it starts
+        // time off needs its last day too, and ends the day after it
         draft.kind.set("holiday".to_string());
-        let RuleSetUpdate::Rule(Crud::Add(new)) = draft.update::<Workload>() else {
+        assert!(draft.update::<Workload>().is_none());
+        draft.last.set(Some(d(7)));
+        let Some(RuleSetUpdate::Rule(Crud::Add(new))) = draft.update::<Workload>() else {
             panic!("an addition");
         };
-        assert_eq!(new.stop_day, Some(d(6)));
+        assert_eq!(new.stop_day, Some(d(8)));
     }
 }
 // }}}
