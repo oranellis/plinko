@@ -459,6 +459,7 @@ fn held_sign(ctx: &Pen, x: f64, y: f64, held: Held, scale: f64) {
 /// The line dragged from a link handle; the editor card draws its own the same, see
 /// `.draftcard-line`
 pub const LINK_LINE: f64 = 1.5;
+pub const LINK_DOT: f64 = 4.0;
 
 fn link_line(ctx: &Pen, from: (f64, f64), to: (f64, f64), colour: &str) {
     ctx.set_stroke_style_str(colour);
@@ -467,6 +468,10 @@ fn link_line(ctx: &Pen, from: (f64, f64), to: (f64, f64), colour: &str) {
     ctx.move_to(from.0, from.1);
     ctx.line_to(to.0, to.1);
     ctx.stroke();
+    ctx.set_fill_style_str(colour);
+    ctx.begin_path();
+    let _ = ctx.arc(to.0, to.1, LINK_DOT, 0.0, std::f64::consts::TAU);
+    ctx.fill();
 }
 
 pub fn paint_tag(ctx: &Pen, rect: Rect, end: bool) {

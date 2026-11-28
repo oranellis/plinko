@@ -303,10 +303,14 @@ pub fn Card(
             Grab::Link(_) => "before",
             _ => "group",
         };
+        // on the body, as the docked bar clips what is inside it
         Some(view! {
-            <svg class="draftcard-line">
-                <line class=tone x1=h.from.0 y1=h.from.1 x2=h.at.0 y2=h.at.1 />
-            </svg>
+            <leptos::portal::Portal>
+                <svg class="draftcard-line">
+                    <line class=tone x1=h.from.0 y1=h.from.1 x2=h.at.0 y2=h.at.1 />
+                    <circle class=tone cx=h.at.0 cy=h.at.1 r="4" />
+                </svg>
+            </leptos::portal::Portal>
         })
     };
     let linked = move |pick: Pick| {
