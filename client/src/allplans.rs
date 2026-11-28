@@ -473,7 +473,7 @@ pub fn AllPlans() -> impl IntoView {
     let header_left = RwSignal::new(0.0);
     Effect::new(move |_| {
         if let Some(el) = toolbar_left.get() {
-            header_left.set(f64::from(el.offset_left() + el.offset_width()));
+            header_left.set(f64::from(el.offset_left() + el.offset_width()) + crate::plan::FADE);
         }
     });
     view! {

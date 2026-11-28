@@ -112,9 +112,12 @@ h2.section { margin: 16px 0 8px; color: var(--muted); font-size: 13px; text-tran
 .workspace { display: flex; flex: 1; min-height: 0; }
 /* a page's buttons stand over the ends of the chart's header, leaving the chart all the height */
 .toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 22; display: flex; align-items: center; height: 56px; padding: 0; pointer-events: none; }
-.toolbar-left, .toolbar-right { height: 100%; padding: 0 8px; background: #252526; pointer-events: auto; }
-.toolbar-left { box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.6); }
-.toolbar-right { box-shadow: -6px 0 8px -6px rgba(0, 0, 0, 0.6); }
+.toolbar-buttons { align-self: stretch; }
+.toolbar-left, .toolbar-right { position: relative; align-self: stretch; height: auto; padding: 0 8px; background: #252526; pointer-events: auto; }
+/* the header's colour fading into the days at the edge that meets them */
+.toolbar-left::after, .toolbar-right::before { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; pointer-events: none; }
+.toolbar-left::after { left: 100%; background: linear-gradient(to right, #252526, rgba(37, 37, 38, 0)); }
+.toolbar-right::before { right: 100%; background: linear-gradient(to left, #252526, rgba(37, 37, 38, 0)); }
 /* without the chart under them the buttons need a header's room of their own */
 .plan:not(.charted) .main { padding-top: 56px; }
 .toolbar-buttons { display: flex; align-items: center; flex: 1; min-width: 0; }

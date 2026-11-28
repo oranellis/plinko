@@ -29,6 +29,9 @@ use crate::{
 };
 // }}}
 
+/// How far the toolbar's colour fades into the chart's header past its buttons, as in the CSS
+pub const FADE: f64 = 14.0;
+
 // types {{{
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -698,7 +701,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         tab.track();
         request_animation_frame(move || {
             if let Some(el) = toolbar_left.get_untracked() {
-                header_left.try_set(f64::from(el.offset_left() + el.offset_width()));
+                header_left.try_set(f64::from(el.offset_left() + el.offset_width()) + FADE);
             }
         });
     });
