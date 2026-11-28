@@ -77,16 +77,17 @@ pub fn Shell() -> impl IntoView {
             sync.end();
         });
     };
-    let link =
-        move |label: &'static str, icon: IconKind, to: Signal<Route>, active: Signal<bool>| {
-            view! {
-                <a href=move || to.get().path() class:active=move || active.get()>
-                    <Icon kind=icon size=16 />
-                    {label}
-                </a>
-            }
-        };
-    let on_home = Signal::derive(move || route.get() == Route::Home);
+    let link = move |label: &'static str,
+                     icon: IconKind,
+                     to: Signal<Route>,
+                     active: Signal<bool>| {
+        view! {
+            <a href=move || to.get().path() class:active=move || active.get() title=label aria-label=label>
+                <Icon kind=icon size=16 />
+                <span class="label">{label}</span>
+            </a>
+        }
+    };
     let on_plans = Signal::derive(move || {
         matches!(
             route.get(),
@@ -101,9 +102,8 @@ pub fn Shell() -> impl IntoView {
             <header class="top">
                 <a class="brand" href=Route::Home.path() title="Home">
                     <img src="plinko_logo.svg" alt="" />
-                    <span class="word" class:away=move || !on_home.get()>"Plinko"</span>
+                    <span class="word">{name}</span>
                 </a>
-                <span class="tenant">{name}</span>
                 <nav class="tabs" aria-label="Main">
                 {link("Plans", IconKind::Gantt, plans, on_plans)}
                     {link("People", IconKind::Users, people, on_people)}
@@ -127,10 +127,6 @@ pub fn Shell() -> impl IntoView {
                     Page::Preferences => view! { <Preferences /> }.into_any(),
                 }}
             </main>
-            <nav class="bottom" aria-label="Main">
-                {link("Plans", IconKind::Gantt, plans, on_plans)}
-                {link("People", IconKind::Users, people, on_people)}
-            </nav>
         </div>
     }
 }
