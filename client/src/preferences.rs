@@ -11,6 +11,7 @@ use crate::{
     api,
     format::{DateFormat, WeekStart, use_preferences},
     nav::{Availability, Route},
+    popup::{Popup, use_open_popup},
     ui::{Back, Field, Select, Text, use_sync},
 };
 // }}}
@@ -130,6 +131,7 @@ fn Display() -> impl IntoView {
     let sync = use_sync();
     let prefs = use_preferences();
     let me = sync.me.get_untracked().map(|m| m.id).unwrap_or_default();
+    let open_popup = use_open_popup();
     view! {
         <section>
             <h2>"Display"</h2>
@@ -159,7 +161,7 @@ fn Display() -> impl IntoView {
                     })
                 />
             </Field>
-            <a href=Route::Availability(Availability::User(me)).path()>"Edit my availability"</a>
+            <button type="button" class="quiet" on:click=move |_| open_popup.run(Popup::Hours(Availability::User(me)))>"Edit my availability"</button>
         </section>
     }
 }

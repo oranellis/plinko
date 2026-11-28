@@ -40,12 +40,10 @@ pub enum Route {
     /// The `Uuid` is the item open in the editor
     Plan(ShortId, PlanTab, Option<Uuid>),
     People,
-    Allocations(Uuid),
     Preferences,
-    Availability(Availability),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Availability {
     User(Uuid),
     Plan(ShortId),
@@ -70,11 +68,7 @@ impl Route {
                 format!("#/plan/{plan}/{}{open}", tab.name())
             }
             Route::People => "#/people".to_string(),
-            Route::Allocations(user) => format!("#/people/{user}/allocations"),
             Route::Preferences => "#/preferences".to_string(),
-            Route::Availability(Availability::User(user)) => format!("#/people/{user}/hours"),
-            Route::Availability(Availability::Plan(plan)) => format!("#/availability/plan/{plan}"),
-            Route::Availability(Availability::Default) => "#/people/new-starters/hours".to_string(),
         }
     }
 
@@ -93,19 +87,7 @@ impl Route {
             ["plans"] => Route::Plans,
             ["plans", "all"] => Route::AllPlans,
             ["people"] => Route::People,
-            ["people", "new-starters", "hours"] => Route::Availability(Availability::Default),
-            ["people", user, "allocations"] => {
-                Uuid::parse_str(user).map_or(Route::Home, Route::Allocations)
-            }
-            ["people", user, "hours"] => match Uuid::parse_str(user) {
-                Ok(user) => Route::Availability(Availability::User(user)),
-                Err(_) => Route::Home,
-            },
             ["preferences"] => Route::Preferences,
-            ["availability", "plan", plan] => match ShortId::from_str_checked(plan) {
-                Ok(plan) => Route::Availability(Availability::Plan(plan)),
-                Err(_) => Route::Home,
-            },
             _ => Route::Home,
         }
     }
@@ -146,11 +128,7 @@ mod tests {
             Route::Plan(plan, PlanTab::List, None),
             Route::Plan(plan, PlanTab::Gantt, Some(item)),
             Route::People,
-            Route::Allocations(item),
             Route::Preferences,
-            Route::Availability(Availability::User(item)),
-            Route::Availability(Availability::Plan(plan)),
-            Route::Availability(Availability::Default),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }

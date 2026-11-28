@@ -20,6 +20,7 @@ use crate::{
     icons::IconKind,
     nav::{Availability, Route},
     person::{AHEAD, Face, HourCells, PersonView, busy, hours_from, use_load, use_open_person},
+    popup::{Popup, use_open_popup},
     ui::{
         Actions, Block, Choice, Field, IconButton, Modal, Picker, Select, Text, use_sync, use_today,
     },
@@ -214,6 +215,7 @@ fn PersonCard(id: Uuid, name: String) -> impl IntoView {
 #[component]
 fn NewStarters() -> impl IntoView {
     let sync = use_sync();
+    let open_popup = use_open_popup();
     let today = use_today();
     let admin = move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin));
     let days = Signal::derive(move || {
@@ -246,7 +248,7 @@ fn NewStarters() -> impl IntoView {
     move || {
         if admin() {
             view! {
-                <a class="personcard starters" href=Route::Availability(Availability::Default).path()>{inner()}</a>
+                <button type="button" class="personcard starters" on:click=move |_| open_popup.run(Popup::Hours(Availability::Default))>{inner()}</button>
             }.into_any()
         } else {
             view! { <div class="personcard starters">{inner()}</div> }.into_any()

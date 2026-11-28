@@ -2,17 +2,13 @@
 
 // modules {{{
 use leptos::{prelude::*, task::spawn_local};
-use plinko::multitenancy::user::Role;
 
 use crate::{
-    allocations::Allocations,
     api,
-    availability::Availability as AvailabilityPage,
     finder::Finder,
     help::HelpButton,
     home::Home,
     icons::{Icon, IconKind},
-    nav::Availability,
     nav::{Route, navigate, use_route},
     people::People,
     person::{PersonWindowView, provide_person_window},
@@ -29,10 +25,8 @@ enum Page {
     Plans,
     AllPlans,
     Plan(plinko::common::short_id::ShortId),
-    Allocations(uuid::Uuid),
     People,
     Preferences,
-    Availability(crate::nav::Availability),
 }
 
 // Shell {{{
@@ -42,9 +36,11 @@ pub fn Shell() -> impl IntoView {
     let route = use_route();
     provide_context(route);
     let person = provide_person_window();
+    let popup = crate::popup::provide_popup();
     Effect::new(move |_| {
         route.track();
         person.set(None);
+        popup.set(None);
     });
     // a tab change or opening an item keeps the same page, so its state survives
     let page = Memo::new(move |_| match route.get() {
@@ -53,26 +49,12 @@ pub fn Shell() -> impl IntoView {
         Route::AllPlans => Page::AllPlans,
         Route::Plan(plan, _, _) => Page::Plan(plan),
         Route::People => Page::People,
-        Route::Allocations(user) => Page::Allocations(user),
         Route::Preferences => Page::Preferences,
-        Route::Availability(of) => Page::Availability(of),
     });
     let name = move || {
         sync.tenant
             .with(|t| t.as_ref().map(|t| t.name().to_string()).unwrap_or_default())
     };
-    let admin = move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin));
-    // only an admin edits other people's hours and the defaults, even by typed address
-    let allowed = Memo::new(move |_| {
-        let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
-        let needs_admin = match page.get() {
-            Page::Availability(Availability::Default) => true,
-            Page::Availability(Availability::User(user)) => Some(user) != me,
-            _ => false,
-        };
-        !needs_admin || admin()
-    });
-    let _ = Role::Admin;
     let logout = move |()| {
         spawn_local(async move {
             api::logout().await;
@@ -97,14 +79,7 @@ pub fn Shell() -> impl IntoView {
     });
     let (plans, people) = (Signal::stored(Route::Plans), Signal::stored(Route::People));
     // allocations and hours are reached from the people page, so that tab stays lit
-    let on_people = Signal::derive(move || {
-        matches!(
-            route.get(),
-            Route::People
-                | Route::Allocations(_)
-                | Route::Availability(Availability::User(_) | Availability::Default)
-        )
-    });
+    let on_people = Signal::derive(move || matches!(route.get(), Route::People));
     view! {
         <div class="shell">
             <header class="top">
@@ -124,17 +99,15 @@ pub fn Shell() -> impl IntoView {
             <Toast />
             <Finder />
             <PersonWindowView />
+            <crate::popup::PopupView />
             <main class="page">
                 {move || match page.get() {
-                    _ if !allowed.get() => view! { <p>"Only admins can see this."</p> }.into_any(),
                     Page::Home => view! { <Home /> }.into_any(),
                     Page::Plans => view! { <Plans /> }.into_any(),
                     Page::AllPlans => view! { <crate::allplans::AllPlans /> }.into_any(),
                     Page::Plan(plan) => view! { <PlanPage plan=plan /> }.into_any(),
-                    Page::Allocations(of) => view! { <Allocations of=of /> }.into_any(),
                     Page::People => view! { <People /> }.into_any(),
                     Page::Preferences => view! { <Preferences /> }.into_any(),
-                    Page::Availability(of) => view! { <AvailabilityPage of=of /> }.into_any(),
                 }}
             </main>
             <nav class="bottom" aria-label="Main">

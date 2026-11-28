@@ -18,6 +18,7 @@ use crate::{
     mine::{MyTask, use_tasks_of},
     nav::{Availability, PlanTab, Reveal, Route, navigate},
     people::{FormMode, PersonForm},
+    popup::{Popup, use_open_popup},
     ui::{IconButton, Modal, use_sync, use_today},
 };
 // }}}
@@ -357,6 +358,7 @@ pub fn PersonView(
 // Booked {{{
 #[component]
 fn Booked(who: Uuid) -> impl IntoView {
+    let open_popup = use_open_popup();
     let load = use_load(who, AHEAD);
     let tasks = use_tasks_of(Some(who));
     let today = use_today();
@@ -461,7 +463,7 @@ fn Booked(who: Uuid) -> impl IntoView {
             <Show when=nothing>
                 <p class="small">"Nothing booked in the next two weeks."</p>
             </Show>
-            <a class="quiet more-link" href=Route::Allocations(who).path()>"Full allocations ›"</a>
+            <button type="button" class="quiet more-link" on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Allocations(who)); }>"Full allocations ›"</button>
         </section>
     }
 }
@@ -470,6 +472,7 @@ fn Booked(who: Uuid) -> impl IntoView {
 // HoursStrip {{{
 #[component]
 fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
+    let open_popup = use_open_popup();
     let sync = use_sync();
     let today = use_today();
     // the same days and columns as the two weeks booked above
@@ -512,7 +515,7 @@ fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
                 }).collect_view()}
             </div>
             <Show when=move || editable.get()>
-                <a class="quiet more-link" href=Route::Availability(Availability::User(who)).path()>"Edit hours ›"</a>
+                <button type="button" class="quiet more-link" on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Hours(Availability::User(who))); }>"Edit hours ›"</button>
             </Show>
         </section>
     }

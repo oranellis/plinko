@@ -10,10 +10,9 @@ use wasm_bindgen::JsCast;
 use crate::{
     format,
     gantt::{draw::paint_pie, info::info, pen::Pen, scene::Load},
-    icons::{Icon, IconKind},
     mine::{MyTask, use_tasks_of},
     nav::{PlanTab, Reveal, Route, navigate},
-    ui::use_sync,
+    ui::{Modal, use_sync},
 };
 // }}}
 
@@ -127,7 +126,7 @@ pub fn HourPie(load: Load, #[prop(into)] title: String) -> impl IntoView {
 
 // Allocations {{{
 #[component]
-pub fn Allocations(of: Uuid) -> impl IntoView {
+pub fn AllocationsWindow(of: Uuid, on_close: Callback<()>) -> impl IntoView {
     let sync = use_sync();
     let mine = use_tasks_of(Some(of));
     let yours = move || sync.me.with(|m| m.as_ref().map(|m| m.id)) == Some(of);
@@ -280,12 +279,9 @@ pub fn Allocations(of: Uuid) -> impl IntoView {
     };
     let reveal = expect_context::<Reveal>().0;
     view! {
+        <Modal title=Signal::derive(title) on_close=on_close wide=true>
         <div class="plan">
             <div class="bar allocbar">
-                <a class="toolbar-btn" href=Route::People.path() title="Back to people" aria-label="Back">
-                    <Icon kind=IconKind::Back />
-                </a>
-                <h1>{title}</h1>
                 <button type="button" on:click=move |_| to_today()>"Today"</button>
             </div>
             <div class="workspace">
@@ -422,6 +418,7 @@ pub fn Allocations(of: Uuid) -> impl IntoView {
                 </div>
             </div>
         </div>
+        </Modal>
     }
 }
 // }}}

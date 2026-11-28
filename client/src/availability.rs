@@ -12,9 +12,9 @@ use plinko::{
 use uuid::Uuid;
 
 use crate::{
-    nav::{Availability as Of, PlanTab, Route},
+    nav::Availability as Of,
     rulecalendar::RuleCalendar,
-    ui::{Back, Modal, use_sync},
+    ui::{Modal, use_sync},
 };
 // }}}
 
@@ -66,29 +66,6 @@ fn title_of(of: Of) -> Signal<String> {
             })
             .unwrap_or_default()
     })
-}
-// }}}
-
-// Availability {{{
-#[component]
-pub fn Availability(of: Of) -> impl IntoView {
-    let (rules, send) = hours_of(of);
-    // people's hours are reached from the people page, a plan's from its settings
-    let back = match of {
-        Of::User(_) | Of::Default => Some(Route::People),
-        Of::Plan(id) => Some(Route::Plan(id, PlanTab::Settings, None)),
-    };
-    view! {
-        <div class="calpage">
-            {back.map(|to| view! { <Back to=to /> })}
-            <div class="bar">
-                <h1>{title_of(of)}</h1>
-            </div>
-            <Show when=move || rules.with(Option::is_some) fallback=|| view! { <p>"Not found."</p> }>
-                <RuleCalendar rules=rules send=send />
-            </Show>
-        </div>
-    }
 }
 // }}}
 

@@ -29,6 +29,7 @@ mod people;
 mod person;
 mod plan;
 mod plans;
+mod popup;
 mod preferences;
 mod rulecalendar;
 mod settings;

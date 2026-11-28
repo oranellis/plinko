@@ -247,8 +247,8 @@ button.person-link:hover { color: var(--accent-hover); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chips:empty { display: none; }
 .chip { font-size: 11px; background: var(--raised); border-radius: 10px; padding: 1px 8px; color: var(--text); }
-a.quiet { font-size: 13px; color: var(--muted); text-decoration: none; white-space: nowrap; }
-a.quiet:hover { color: var(--accent-hover); }
+a.quiet, button.quiet { font-size: 13px; background: none; border: none; padding: 0; min-height: 0; cursor: pointer; color: var(--muted); text-decoration: none; white-space: nowrap; }
+a.quiet:hover, button.quiet:hover { color: var(--accent-hover); }
 .person-head > a.quiet { align-self: start; }
 .person-part { display: grid; gap: 8px; min-width: 0; }
 .person-part-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -570,8 +570,8 @@ textarea.description { min-height: 90px; }
 .block > header { display: flex; justify-content: space-between; align-items: center; }
 
 /* the bar under the selected item of the chart */
-/* under an item the bar is see-through, a near black that over the chart comes to #181818; docked it is solid */
-.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: rgba(6, 6, 6, 0.25); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+/* under an item the bar is half see-through, coming to #181818 over the chart; docked it is solid */
+.contextbar { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: rgba(18, 18, 18, 0.5); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
 /* what the bar has more of while its item is edited, which the card of a new item has too: the
    name, typed over where it stands, and buttons that fade in beside the others */
 .contextbar { align-items: center; }

@@ -108,10 +108,11 @@ if (list) {
 }
 
 // allocations and the calendar of availability
-// both reached from your own part of the people page
-for (const [name, end] of [["allocations", "/allocations"], ["availability", "/hours"]]) {
+// both open as windows from your own part of the people page
+for (const [name, label] of [["allocations", "Full allocations ›"], ["availability", "Edit hours ›"]]) {
   await page.evaluate(() => { location.hash = "#/people"; }); await sleep(800);
-  await page.evaluate((end) => [...document.querySelectorAll(".me a")].find((a) => a.href.endsWith(end)).click(), end);
+  await page.keyboard.press("Escape"); await sleep(200);
+  await page.evaluate((label) => [...document.querySelectorAll(".me button")].find((b) => b.textContent.trim() === label).click(), label);
   await sleep(2500);
   await page.evaluate(() => document.querySelectorAll("[data-bench]").forEach((e) => e.removeAttribute("data-bench")));
   const area = await scrollable();

@@ -7,6 +7,7 @@ use wasm_bindgen::JsCast;
 use crate::{
     icons::{Icon, IconKind},
     nav::{Availability, PlanTab, Route},
+    popup::{Popup, use_open_popup},
     ui::{Modal, use_sync},
 };
 // }}}
@@ -16,6 +17,8 @@ struct Place {
     name: String,
     icon: IconKind,
     to: Route,
+    /// Opened over the page instead of going to `to`
+    popup: Option<Popup>,
 }
 
 // Finder {{{
@@ -41,6 +44,7 @@ pub fn Finder() -> impl IntoView {
 /// Each result is a link, so leaving unsaved edits still asks first
 #[component]
 fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
+    let open_popup = use_open_popup();
     let sync = use_sync();
     let filter = RwSignal::new(String::new());
     let input = NodeRef::<leptos::html::Input>::new();
@@ -60,20 +64,27 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
             name: name.to_string(),
             icon,
             to,
+            popup: None,
+        };
+        let window = |name: &str, icon, popup| Place {
+            name: name.to_string(),
+            icon,
+            to: Route::People,
+            popup: Some(popup),
         };
         let mut places = vec![
             page("Home", IconKind::Home, Route::Home),
             page("Plans", IconKind::Gantt, Route::Plans),
             page("People", IconKind::Users, Route::People),
-            page(
+            window(
                 "My Allocations",
                 IconKind::Allocation,
-                Route::Allocations(me),
+                Popup::Allocations(me),
             ),
-            page(
+            window(
                 "My Hours",
                 IconKind::Resources,
-                Route::Availability(Availability::User(me)),
+                Popup::Hours(Availability::User(me)),
             ),
         ];
         let mut plans: Vec<Place> = sync.tenant.with(|t| {
@@ -151,14 +162,21 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 <Show when=move || results.with(Vec::is_empty)>
                     <li class="none">"No results"</li>
                 </Show>
-                <For each=move || results.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone()) children=move |(i, place)| {
+                <For each=move || results.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone(), p.popup) children=move |(i, place)| {
                     let plan = matches!(place.to, Route::Plan(..));
+                    let popup = place.popup;
                     view! {
                         <li>
                             <a
                                 href=place.to.path()
                                 class:at=move || at.get() == i
-                                on:click=move |_| on_close.run(())
+                                on:click=move |ev| {
+                                    if let Some(popup) = popup {
+                                        ev.prevent_default();
+                                        open_popup.run(popup);
+                                    }
+                                    on_close.run(());
+                                }
                                 on:pointerenter=move |_| at.set(i)
                             >
                                 <span class="glyph"><Icon kind=place.icon size=14 /></span>
