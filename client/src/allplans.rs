@@ -397,16 +397,14 @@ pub fn AllPlans() -> impl IntoView {
     });
     let viewport = RwSignal::new(None::<Viewport>);
     // where the bar goes under the selected item
+    let main_box = NodeRef::<leptos::html::Div>::new();
     let bar_at = Memo::new(move |_| {
         let (_, node) = bar_of.get()?;
         let vp = viewport.get().unwrap_or_default();
-        scene.with(|s| {
-            let placed = s.placed(node)?;
-            let day = (placed.span.0 - s.origin).num_days() as f64;
-            let left = vp.x(day).max(4.0);
-            let top = vp.lane_top(placed.lane) + gantt::layout::ROW_HEIGHT;
-            Some((left, top))
-        })
+        let size = main_box
+            .get_untracked()
+            .map(|m| (f64::from(m.client_width()), f64::from(m.client_height())));
+        scene.with(|s| crate::plan::bar_spot(s, vp, &[], node, size))
     });
     let bar_item = Memo::new(move |_| {
         bar_of
@@ -508,7 +506,7 @@ pub fn AllPlans() -> impl IntoView {
                 </div>
             </div>
             <div class="workspace">
-                <div class="main">
+                <div class="main" node_ref=main_box>
                     <Gantt
                         scene=scene.into()
                         header_left=header_left

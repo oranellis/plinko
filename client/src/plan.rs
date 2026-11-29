@@ -292,19 +292,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let node = chosen.get()?;
         let vp = viewport.get().unwrap_or_default();
         let others = also.get();
-        if !others.is_empty() {
-            let size = main_box
-                .get_untracked()
-                .map(|m| (f64::from(m.client_width()), f64::from(m.client_height())));
-            return scene.with(|s| clear_spot(s, vp, &others, node, size));
-        }
-        scene.with(|s| {
-            let placed = s.arrangement.placed.iter().find(|p| p.mark == node)?;
-            let day = (placed.span.0 - s.origin).num_days() as f64;
-            let left = vp.x(day).max(4.0);
-            let top = vp.lane_top(placed.lane) + gantt::layout::ROW_HEIGHT;
-            Some((left, top))
-        })
+        let size = main_box
+            .get_untracked()
+            .map(|m| (f64::from(m.client_width()), f64::from(m.client_height())));
+        scene.with(|s| bar_spot(s, vp, &others, node, size))
     });
     let go = move |tab: PlanTab, open: Option<Uuid>| {
         adding.set(None);
@@ -1119,50 +1110,94 @@ fn AddMenu(
 
 // helpers {{{
 
-/// Where the bar goes for a selection of several: under the lowest of them, at the start of the
-/// first, moved down until it covers no item; failing that, at the bottom middle of the chart
-fn clear_spot(
+/// Where the bar under an item goes: below it, else to its right, above it or to its left, the
+/// first that covers no other item, kept under the chart's header and on the screen. For several
+/// selected, then under the lowest of them, then the bottom middle of the chart.
+pub fn bar_spot(
     s: &scene::Scene,
     vp: Viewport,
     others: &[PlanNode],
     node: PlanNode,
     size: Option<(f64, f64)>,
 ) -> Option<(f64, f64)> {
-    use gantt::layout::ROW_HEIGHT;
-    const WIDE: f64 = 110.0;
-    const HIGH: f64 = 52.0;
+    use gantt::layout::{HEADER_HEIGHT, ROW_HEIGHT};
+    // the bar's size: its buttons, fewer while several are selected
+    let (wide, high) = if others.is_empty() {
+        (150.0, 52.0)
+    } else {
+        (110.0, 52.0)
+    };
     let offset = |d: chrono::NaiveDate| (d - s.origin).num_days() as f64;
-    let chosen: Vec<_> = others
-        .iter()
-        .chain([&node])
-        .filter_map(|m| s.placed(*m))
-        .collect();
-    let lowest = chosen.iter().map(|p| p.lane + p.lanes).max()?;
-    let left = chosen
-        .iter()
-        .map(|p| vp.x(offset(p.span.0)))
-        .fold(f64::MAX, f64::min)
-        .max(4.0);
+    let rect_of = |p: &gantt::arrange::Placed| {
+        let (from, to) = (
+            offset(p.span.0),
+            offset(p.span.1).max(offset(p.span.0) + 1.0),
+        );
+        match p.kind {
+            gantt::arrange::Kind::Milestone => {
+                let (cx, cy) = vp.start_centre(from, p.lane);
+                gantt::layout::Rect {
+                    x: cx - 10.0,
+                    y: cy - 10.0,
+                    w: 20.0,
+                    h: 20.0,
+                }
+            }
+            _ => vp.bar(from, to, p.lane),
+        }
+    };
+    let item = s.placed(node)?;
+    let at = rect_of(item);
     let (width, height) = size.unwrap_or((f64::MAX, f64::MAX));
-    let covers = |top: f64| {
+    let fit = |(x, y): (f64, f64)| {
+        let x = x.clamp(4.0, (width - wide - 4.0).max(4.0));
+        let y = y.clamp(
+            HEADER_HEIGHT + 4.0,
+            (height - high - 4.0).max(HEADER_HEIGHT + 4.0),
+        );
+        (x, y)
+    };
+    let covers = |(x, y): (f64, f64)| {
         s.arrangement.placed.iter().any(|p| {
             p.kind != gantt::arrange::Kind::Group && {
-                let r = vp.bar(
-                    offset(p.span.0),
-                    offset(p.span.1).max(offset(p.span.0) + 1.0),
-                    p.lane,
-                );
-                r.x < left + WIDE && r.x + r.w > left && r.y < top + HIGH && r.y + r.h > top
+                let r = rect_of(p);
+                r.x < x + wide && r.x + r.w > x && r.y < y + high && r.y + r.h > y
             }
         })
     };
-    (lowest..lowest + 40)
-        .map(|lane| vp.lane_top(lane) + 4.0)
-        .take_while(|top| top + HIGH < height)
-        .find(|top| *top > gantt::layout::HEADER_HEIGHT && !covers(*top))
-        .map(|top| (left, top))
-        .or_else(|| (width < f64::MAX).then(|| ((width - WIDE) / 2.0, height - HIGH - 8.0)))
-        .map(|(x, y)| (x, y.max(ROW_HEIGHT)))
+    let lane_top = vp.lane_top(item.lane);
+    let middle = lane_top + (ROW_HEIGHT - high) / 2.0;
+    let mut spots = vec![
+        (at.x, lane_top + ROW_HEIGHT),
+        (at.x + at.w + 8.0, middle),
+        (at.x, lane_top - high),
+        (at.x - wide - 8.0, middle),
+    ];
+    if !others.is_empty() {
+        let chosen: Vec<_> = others
+            .iter()
+            .chain([&node])
+            .filter_map(|m| s.placed(*m))
+            .collect();
+        let lowest = chosen
+            .iter()
+            .map(|p| p.lane + p.lanes)
+            .max()
+            .unwrap_or(item.lane + 1);
+        let left = chosen.iter().map(|p| rect_of(p).x).fold(f64::MAX, f64::min);
+        spots.extend((lowest..lowest + 40).map(|lane| (left, vp.lane_top(lane) + 4.0)));
+        if width < f64::MAX {
+            spots.push(((width - wide) / 2.0, height - high - 8.0));
+        }
+    }
+    let first = fit(spots[0]);
+    Some(
+        spots
+            .into_iter()
+            .map(fit)
+            .find(|spot| !covers(*spot))
+            .unwrap_or(first),
+    )
 }
 
 /// What the chart outlines for the item being edited

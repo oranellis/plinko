@@ -1234,15 +1234,45 @@ fn paint_milestone(
     ctx.fill();
     path_diamond(ctx, cx, cy, r);
     stroke_border(ctx, border(frame, p.mark, p.target, marked));
+    let x = cx + r + 6.0 + if p.violated { 20.0 } else { 0.0 };
+    // the name runs on to the right until the next thing along its lane
+    let vp = frame.viewport;
+    let start = frame.scene.origin;
+    let next = frame
+        .scene
+        .arrangement
+        .placed
+        .iter()
+        .filter(|q| q.mark != p.mark && q.span.0 >= p.span.0)
+        .filter_map(|q| {
+            let left = match q.kind {
+                Kind::Group if (q.lane..q.lane + q.lanes).contains(&p.lane) => {
+                    group_box(frame, q).x
+                }
+                Kind::Group => return None,
+                _ if q.lane != p.lane => return None,
+                Kind::Milestone => {
+                    vp.x((q.span.0 - start).num_days() as f64) + vp.day_width / 2.0 - 10.0
+                }
+                _ => vp.x((q.span.0 - start).num_days() as f64),
+            };
+            (left > cx).then_some(left)
+        })
+        .fold(f64::INFINITY, f64::min);
     found.labels.push(Label {
         mark: p.mark,
         words: p.name.clone(),
-        x: cx + r + 6.0 + if p.violated { 20.0 } else { 0.0 },
+        x,
         y: cy,
         font: "14px sans-serif",
         colour: "#bbb",
         hovered: "#f5d040",
-        clip: None,
+        clip: next.is_finite().then(|| Rect {
+            x,
+            y: cy - ROW_HEIGHT / 2.0,
+            w: (next - 6.0 - x).max(0.0),
+            h: ROW_HEIGHT,
+        }),
     });
     found.hits.items.push((
         p.mark,
