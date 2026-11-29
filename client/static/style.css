@@ -829,3 +829,7 @@ html.touching .statusswitch:hover:not(.revealed):not(.open) .statuscol { positio
 html.touching .box:hover > header .actions-right:not(.revealed):not(:focus-within) { opacity: 0; }
 .facetile .untie.revealed { opacity: 1; }
 html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 0; }
+/* with no hover at all, what would show on hover is always shown */
+@media (hover: none) {
+  .box > header .actions-right, .facetile .untie, html.touching .box:hover > header .actions-right:not(.revealed):not(:focus-within), html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 1; }
+}

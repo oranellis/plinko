@@ -82,6 +82,14 @@ pub fn reveal_on_touch() {
             let Some(hidden) = target.and_then(|t| t.closest(HOVER_ONLY).ok().flatten()) else {
                 return;
             };
+            // a screen with no hover at all shows these buttons always, so they need no tap
+            // to reveal them; the switches' other choices are hidden however it is touched
+            let shown = web_sys::window()
+                .and_then(|w| w.match_media("(hover: none)").ok().flatten())
+                .is_some_and(|m| m.matches());
+            if shown && !hidden.class_list().contains("statusswitch") {
+                return;
+            }
             if hidden.class_list().contains("revealed") {
                 // chosen, so it closes once the click has done its work
                 let _ = web_sys::window().map(|w| {
