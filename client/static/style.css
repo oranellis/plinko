@@ -774,3 +774,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .matches .faces:empty { display: none; }
 .keyhint { margin: 0; color: var(--faint); }
 .choicebar { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* shown only while it has focus, over the top bar */
+.skiplink { position: fixed; left: 8px; top: -60px; z-index: 2000; padding: 8px 14px; background: var(--accent); color: #fff; border-radius: 6px; }
+.skiplink:focus { top: 6px; }
+main.page:focus { outline: none; }

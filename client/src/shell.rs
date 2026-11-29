@@ -133,8 +133,16 @@ pub fn Shell() -> impl IntoView {
     let (plans, people) = (Signal::stored(Route::Plans), Signal::stored(Route::People));
     // allocations and hours are reached from the people page, so that tab stays lit
     let on_people = Signal::derive(move || matches!(route.get(), Route::People));
+    // the first tab stop, past the top bar to the page
+    let page_box = NodeRef::<leptos::html::Main>::new();
+    let skip = move |_| {
+        if let Some(main) = page_box.get_untracked() {
+            let _ = main.focus();
+        }
+    };
     view! {
         <div class="shell">
+            <button type="button" class="skiplink" on:click=skip>"Skip to content"</button>
             <header class="top" node_ref=header data-fit="0">
                 <div class="topleft">
                 <a class="brand" href=Route::Home.path() title="Home">
@@ -158,7 +166,7 @@ pub fn Shell() -> impl IntoView {
             <PersonWindowView />
             <crate::person::HoverCard />
             <crate::popup::PopupView />
-            <main class="page">
+            <main class="page" node_ref=page_box tabindex="-1">
                 {move || match page.get() {
                     Page::Home => view! { <Home /> }.into_any(),
                     Page::Plans => view! { <Plans /> }.into_any(),

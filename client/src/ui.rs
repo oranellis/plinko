@@ -45,9 +45,19 @@ pub fn IconButton(
     kind: IconKind,
     #[prop(into)] label: String,
     on_click: Callback<()>,
+    /// Left out of the tab order, for something that has keys for it
+    #[prop(optional)]
+    untabbed: bool,
 ) -> impl IntoView {
     view! {
-        <button type="button" class="icon" title=label.clone() aria-label=label on:click=move |_| on_click.run(())>
+        <button
+            type="button"
+            class="icon"
+            title=label.clone()
+            aria-label=label
+            tabindex=untabbed.then_some("-1")
+            on:click=move |_| on_click.run(())
+        >
             <Icon kind=kind size=18 />
         </button>
     }

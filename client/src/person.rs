@@ -296,6 +296,9 @@ pub fn FaceButton(
     /// Named on hover but not opened, as in a window their card would open behind
     #[prop(optional)]
     still: bool,
+    /// Left out of the tab order, for faces the arrows move between
+    #[prop(optional)]
+    untabbed: bool,
 ) -> impl IntoView {
     let open = use_open_person();
     let hovered = expect_context::<HoveredPerson>().0;
@@ -314,7 +317,7 @@ pub fn FaceButton(
             class="facebtn"
             aria-label=label
             class:still=still
-            tabindex=if still { "-1" } else { "0" }
+            tabindex=if still || untabbed { "-1" } else { "0" }
             on:click=move |ev| {
                 ev.stop_propagation();
                 if !still {

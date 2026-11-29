@@ -197,14 +197,16 @@ pub fn People() -> impl IntoView {
                 <div class="board">
                     <For each=move || tags.get() key=|t| format!("{t:?}") children=move |t| {
                         let id = t.id;
+                        let edit = Callback::new(move |()| editing_tag.set(Some(Some(id))));
+                        let remove = Callback::new(move |()| remove_tag(sync, id));
                         view! {
-                            <div class="box">
+                            <div class="box" tabindex="0" role="group" aria-label=t.name.clone() on:keydown=move |ev| box_keys(&ev, admin.get_untracked(), edit, remove)>
                                 <header>
                                     <strong title=t.name.clone()>{t.name.clone()}</strong>
                                     <Show when=move || admin.get()>
                                         <span class="actions-right">
-                                            <IconButton kind=IconKind::Pencil label="Edit" on_click=Callback::new(move |()| editing_tag.set(Some(Some(id)))) />
-                                            <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| remove_tag(sync, id)) />
+                                            <IconButton kind=IconKind::Pencil label="Edit" on_click=edit untabbed=true />
+                                            <IconButton kind=IconKind::Close label="Remove" on_click=remove untabbed=true />
                                         </span>
                                     </Show>
                                 </header>
@@ -244,16 +246,16 @@ fn group_box(
         .filter(|g| g.parent == Some(id))
         .map(|g| group_box(g.clone(), all, people, admin, editing))
         .collect();
+    let edit = Callback::new(move |()| editing.set(Some(Some(id))));
+    let remove = Callback::new(move |()| sync.send(TenantUpdateType::UserGroup(Crud::Remove(id))));
     view! {
-        <div class="box">
+        <div class="box" tabindex="0" role="group" aria-label=group.name.clone() on:keydown=move |ev| box_keys(&ev, admin.get_untracked(), edit, remove)>
             <header>
                 <strong title=group.name.clone()>{group.name.clone()}</strong>
                 <Show when=move || admin.get()>
                     <span class="actions-right">
-                        <IconButton kind=IconKind::Pencil label="Edit" on_click=Callback::new(move |()| editing.set(Some(Some(id)))) />
-                        <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
-                            sync.send(TenantUpdateType::UserGroup(Crud::Remove(id)));
-                        }) />
+                        <IconButton kind=IconKind::Pencil label="Edit" on_click=edit untabbed=true />
+                        <IconButton kind=IconKind::Close label="Remove" on_click=remove untabbed=true />
                     </span>
                 </Show>
             </header>
@@ -273,8 +275,58 @@ fn faces(members: &[Uuid], people: Memo<Vec<Person>>) -> impl IntoView + use<> {
     });
     view! {
         <div class="faces">
-            {shown.into_iter().map(|(id, name)| view! { <FaceButton id=id name=name size=30 /> }).collect_view()}
+            {shown.into_iter().map(|(id, name)| view! { <FaceButton id=id name=name size=30 untabbed=true /> }).collect_view()}
         </div>
+    }
+}
+
+/// A box is one tab stop: the arrows go along its own faces and back to it, return opens a face,
+/// and on the box an admin edits it with e and removes it with delete. Keys from a box inside it
+/// are left to that box.
+fn box_keys(ev: &web_sys::KeyboardEvent, admin: bool, edit: Callback<()>, remove: Callback<()>) {
+    use wasm_bindgen::JsCast;
+    let Some(boxed) = ev
+        .current_target()
+        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
+    let active = document().active_element();
+    let is = |e: &web_sys::Element| active.as_ref().is_some_and(|a| a.is_same_node(Some(e)));
+    let faces: Vec<web_sys::HtmlElement> = boxed
+        .query_selector_all(":scope > .faces > .facebtn")
+        .map(|found| {
+            (0..found.length())
+                .filter_map(|i| found.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let on_box = is(&boxed);
+    let at = faces.iter().position(|f| is(f));
+    if !on_box && at.is_none() {
+        return;
+    }
+    let to: Option<&web_sys::HtmlElement> = match (ev.key().as_str(), at) {
+        ("ArrowRight" | "ArrowDown", None) => faces.first(),
+        ("ArrowRight" | "ArrowDown", Some(i)) => faces.get(i + 1),
+        ("ArrowLeft" | "ArrowUp" | "Escape", Some(0)) | ("Escape", Some(_)) => Some(&boxed),
+        ("ArrowLeft" | "ArrowUp", Some(i)) => faces.get(i - 1),
+        ("e", None) if admin => {
+            ev.prevent_default();
+            edit.run(());
+            return;
+        }
+        ("Delete" | "Backspace", None) if admin => {
+            ev.prevent_default();
+            remove.run(());
+            return;
+        }
+        _ => return,
+    };
+    if let Some(to) = to {
+        ev.prevent_default();
+        ev.stop_propagation();
+        let _ = to.focus();
     }
 }
 
