@@ -369,18 +369,45 @@ pub fn Picker(
 // }}}
 
 // Hours {{{
-/// A level out of `max`: a thin cell for zero, then one cell per step, lit from the left
+/// A level out of `max`: a thin cell for zero, then one cell per step, lit from the left. One
+/// tab stop, whose arrows, home and end, or a digit, set it.
 #[component]
 pub fn Hours(
     #[prop(into)] value: Signal<i64>,
     on_change: Callback<u8>,
     #[prop(default = 8)] max: u8,
 ) -> impl IntoView {
+    let on_key = move |ev: web_sys::KeyboardEvent| {
+        let now = value.get_untracked().clamp(0, i64::from(max)) as u8;
+        let key = ev.key();
+        let to = match key.as_str() {
+            "ArrowLeft" | "ArrowDown" => Some(now.saturating_sub(1)),
+            "ArrowRight" | "ArrowUp" => Some((now + 1).min(max)),
+            "Home" => Some(0),
+            "End" => Some(max),
+            digit => digit.parse::<u8>().ok().filter(|d| *d <= max),
+        };
+        if let Some(to) = to {
+            ev.prevent_default();
+            ev.stop_propagation();
+            on_change.run(to);
+        }
+    };
     view! {
-        <div class="hours" role="group" aria-label="Level">
+        <div
+            class="hours"
+            role="slider"
+            tabindex="0"
+            aria-label="Hours"
+            aria-valuemin="0"
+            aria-valuemax=max.to_string()
+            aria-valuenow=move || value.get().to_string()
+            on:keydown=on_key
+        >
             <button
                 type="button"
                 class="cell none"
+                tabindex="-1"
                 class:lit=move || value.get() == 0
                 title=format!("0/{max}")
                 on:click=move |_| on_change.run(0)
@@ -392,6 +419,7 @@ pub fn Hours(
                         <button
                             type="button"
                             class="cell"
+                            tabindex="-1"
                             class:lit=lit
                             title=format!("{n}/{max}")
                             on:click=move |_| on_change.run(n)

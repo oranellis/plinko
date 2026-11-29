@@ -18,6 +18,52 @@ fn month_shifted(day: NaiveDate, months: i32) -> NaiveDate {
     NaiveDate::from_ymd_opt(index.div_euclid(12), index.rem_euclid(12) as u32 + 1, 1).unwrap_or(day)
 }
 
+/// Where an arrow key goes from `day` on a calendar: a day along, a week up or down, or a month
+/// with page up and page down
+pub fn arrowed(key: &str, day: NaiveDate) -> Option<NaiveDate> {
+    let days = |n: i64| day.checked_add_signed(chrono::Duration::days(n));
+    let months = |n: i32| {
+        let first = month_shifted(day, n);
+        let last = month_shifted(first, 1).pred_opt()?.day();
+        first.with_day(day.day().min(last))
+    };
+    match key {
+        "ArrowLeft" => days(-1),
+        "ArrowRight" => days(1),
+        "ArrowUp" => days(-7),
+        "ArrowDown" => days(7),
+        "PageUp" => months(-1),
+        "PageDown" => months(1),
+        _ => None,
+    }
+}
+
+/// Puts focus on `day`'s button in `within`, once it is drawn
+pub fn focus_day(within: web_sys::Element, day: NaiveDate) {
+    use wasm_bindgen::JsCast;
+    let find = move || {
+        let button = within
+            .query_selector(&format!("[data-day='{day}']"))
+            .ok()
+            .flatten();
+        button.and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok())
+    };
+    request_animation_frame(move || match find() {
+        Some(button) => {
+            let _ = button.focus();
+        }
+        // a month drawn only once scrolled to takes a little longer
+        None => set_timeout(
+            move || {
+                if let Some(button) = find() {
+                    let _ = button.focus();
+                }
+            },
+            std::time::Duration::from_millis(60),
+        ),
+    });
+}
+
 /// A week to a row, with `None` blanks to line the days up
 fn month_cells(first: NaiveDate, week: WeekStart) -> Vec<Option<NaiveDate>> {
     let blanks = week.offset(first);
@@ -44,6 +90,9 @@ pub fn DatePicker(
     let open = RwSignal::new(false);
     crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
     let shown = RwSignal::new(today.get_untracked());
+    // the one day of the month tab stops on, which the arrows move
+    let cursor = RwSignal::new(today.get_untracked());
+    let days_box = NodeRef::<html::Div>::new();
     let anchor = RwSignal::new((0.0, 0.0));
     let button = NodeRef::<html::Button>::new();
     let show = move |_| {
@@ -57,11 +106,28 @@ pub fn DatePicker(
             let x = r.left().min(width - 272.0).max(4.0);
             anchor.set((x, (r.bottom() + 2.0).min(height - 320.0).max(4.0)));
         }
-        shown.set(month_shifted(
-            value.get_untracked().unwrap_or(today.get_untracked()),
-            0,
-        ));
+        let start = value.get_untracked().unwrap_or(today.get_untracked());
+        shown.set(month_shifted(start, 0));
+        cursor.set(start);
         open.set(true);
+        request_animation_frame(move || {
+            if let Some(days) = days_box.get_untracked() {
+                focus_day(days.into(), start);
+            }
+        });
+    };
+    let on_arrow = move |ev: web_sys::KeyboardEvent| {
+        let Some(to) = arrowed(&ev.key(), cursor.get_untracked()) else {
+            return;
+        };
+        ev.prevent_default();
+        cursor.set(to);
+        if month_shifted(to, 0) != shown.get_untracked() {
+            shown.set(month_shifted(to, 0));
+        }
+        if let Some(days) = days_box.get_untracked() {
+            focus_day(days.into(), to);
+        }
     };
     let pick = move |day: Option<NaiveDate>| {
         open.set(false);
@@ -100,7 +166,7 @@ pub fn DatePicker(
                     <button type="button" class="plain" title="Next month" on:click=step(1)>"›"</button>
                     <button type="button" class="plain" title="Next year" on:click=step(12)>"»"</button>
                 </div>
-                <div class="days">
+                <div class="days" node_ref=days_box on:keydown=on_arrow>
                     {move || {
                         week.get()
                             .weekdays()
@@ -120,6 +186,8 @@ pub fn DatePicker(
                                         <button
                                             type="button"
                                             class="day"
+                                            data-day=day.to_string()
+                                            tabindex=move || if cursor.get() == day { "0" } else { "-1" }
                                             class:today=is_today
                                             class:on=chosen
                                             on:click=move |_| pick(Some(day))

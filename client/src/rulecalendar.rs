@@ -351,6 +351,8 @@ pub fn RuleCalendar<V: Value>(
     let week_start = use_preferences().week_start;
     let today = use_today();
     let selected = RwSignal::new(None::<NaiveDate>);
+    // the one day tab stops on, which the arrows move
+    let cursor = RwSignal::new(today.get_untracked());
     let editing = RwSignal::new(None::<Draft>);
     let picking = RwSignal::new(None::<Picking>);
     let scroller = NodeRef::<html::Div>::new();
@@ -430,6 +432,29 @@ pub fn RuleCalendar<V: Value>(
             height.set(f64::from(element.client_height()));
         }
     };
+    let on_arrow = move |ev: web_sys::KeyboardEvent| {
+        let from = cursor.get_untracked();
+        let Some(to) = crate::datepicker::arrowed(&ev.key(), from) else {
+            return;
+        };
+        let month = month_index(to);
+        if month < first.get_untracked() {
+            return;
+        }
+        ev.prevent_default();
+        cursor.set(to);
+        let Some(element) = scroller.get_untracked() else {
+            return;
+        };
+        // a month out of view is not drawn until scrolled to
+        let (top, bottom) = in_view.get_untracked();
+        if !(top..=bottom).contains(&month) {
+            let at = f64::from(month - first.get_untracked()) * MONTH_HEIGHT;
+            element.set_scroll_top(at as i32);
+            measure();
+        }
+        crate::datepicker::focus_day(element.into(), to);
+    };
     let to_today = move || {
         if let Some(element) = scroller.get_untracked() {
             let at = f64::from(month_index(today.get_untracked()) - first.get_untracked())
@@ -506,7 +531,7 @@ pub fn RuleCalendar<V: Value>(
                 <div class="calbar">
                     <button type="button" on:click=move |_| to_today()>"Today"</button>
                 </div>
-                <div class="months" node_ref=scroller on:scroll=move |_| measure()>
+                <div class="months" node_ref=scroller on:scroll=move |_| measure() on:keydown=on_arrow>
                     <div class="monthspace" style=move || format!("height:{}px", f64::from(last.get() - first.get() + 1) * MONTH_HEIGHT)>
                         <For
                             each=move || { let (top, bottom) = in_view.get(); top..=bottom }
@@ -522,7 +547,7 @@ pub fn RuleCalendar<V: Value>(
                                         <div class="days">
                                             {move || week_start.get().weekdays().into_iter().map(|n| view! { <span class="head">{n}</span> }).collect_view()}
                                             {move || (0..blanks()).map(|_| view! { <span></span> }).collect_view()}
-                                            {days.into_iter().map(|day| day_cell::<V>(day, today, levels, rule_starts, selected, drafted, on_day)).collect_view()}
+                                            {days.into_iter().map(|day| day_cell::<V>(day, today, levels, rule_starts, Focus { selected, cursor }, drafted, on_day)).collect_view()}
                                         </div>
                                     </section>
                                 }
@@ -599,15 +624,23 @@ pub fn RuleCalendar<V: Value>(
 // }}}
 
 // day_cell {{{
+/// The day picked, and the day tab stops on
+#[derive(Clone, Copy)]
+struct Focus {
+    selected: RwSignal<Option<NaiveDate>>,
+    cursor: RwSignal<NaiveDate>,
+}
+
 fn day_cell<V: Value>(
     day: NaiveDate,
     today: Memo<NaiveDate>,
     levels: Memo<HashMap<NaiveDate, u8>>,
     rule_starts: Memo<std::collections::HashSet<NaiveDate>>,
-    selected: RwSignal<Option<NaiveDate>>,
+    focus: Focus,
     drafted: Memo<Option<(NaiveDate, NaiveDate)>>,
     on_day: Callback<NaiveDate>,
 ) -> impl IntoView {
+    let Focus { selected, cursor } = focus;
     // so a day re-renders only when its own value changes
     let level = Memo::new(move |_| levels.with(|l| l.get(&day).copied()).unwrap_or(0));
     let picked = Memo::new(move |_| selected.get() == Some(day));
@@ -617,6 +650,9 @@ fn day_cell<V: Value>(
         <button
             type="button"
             class="day"
+            data-day=day.to_string()
+            tabindex=move || if cursor.get() == day { "0" } else { "-1" }
+            on:focus=move |_| cursor.set(day)
             style=move || format!("--shade:{}", f32::from(level.get()) / f32::from(V::MAX))
             class:today=move || day == today.get()
             class:picked=move || picked.get()
