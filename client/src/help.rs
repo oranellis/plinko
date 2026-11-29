@@ -201,8 +201,11 @@ const PAGES: &[Page] = &[(
                         &["enter"],
                         "Pick the group or the best tag; with no tag typed, use the collection",
                     ),
-                    (&["tab"], "Go between the groups and the tags"),
-                    (&["backspace"], "With no tag typed, drop the last tag"),
+                    (&["tab"], "Go between the two searches"),
+                    (
+                        &["backspace"],
+                        "At the start of the tag search, drop the tag before it",
+                    ),
                     (&["ctrl", "enter"], "Use the collection"),
                     (&["escape"], "Close it"),
                 ],

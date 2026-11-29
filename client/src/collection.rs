@@ -73,6 +73,17 @@ fn ranked<T: Clone>(typed: &str, all: &[T], name: impl Fn(&T) -> &str) -> Vec<T>
 }
 // }}}
 
+/// The cursor is at the start of the field's text, with nothing selected
+fn at_start(ev: &web_sys::KeyboardEvent) -> bool {
+    use wasm_bindgen::JsCast;
+    let input = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok());
+    input.is_some_and(|i| {
+        i.selection_start().ok().flatten() == Some(0) && i.selection_end().ok().flatten() == Some(0)
+    })
+}
+
 // CollectionWindow {{{
 /// Picks a group, or everyone, and tags, showing who in the plan they come to as they change
 #[component]
@@ -181,7 +192,17 @@ pub fn CollectionWindow(
     let step = |at: RwSignal<usize>, count: usize, by: isize| {
         at.update(|i| *i = i.saturating_add_signed(by).min(count.saturating_sub(1)));
     };
+    // tab goes between the two searches only, as the arrows move through their lists
+    let to = |input: NodeRef<html::Input>| {
+        if let Some(input) = input.get_untracked() {
+            let _ = input.focus();
+        }
+    };
     let on_group_key = move |ev: web_sys::KeyboardEvent| match ev.key().as_str() {
+        "Tab" => {
+            ev.prevent_default();
+            to(tag_box);
+        }
         "Enter" if ev.ctrl_key() || ev.meta_key() => {
             ev.prevent_default();
             done();
@@ -201,6 +222,10 @@ pub fn CollectionWindow(
         _ => {}
     };
     let on_tag_key = move |ev: web_sys::KeyboardEvent| match ev.key().as_str() {
+        "Tab" => {
+            ev.prevent_default();
+            to(group_box);
+        }
         // with nothing typed, enter takes the collection as it is
         "Enter" if ev.ctrl_key() || ev.meta_key() || tag_text.with_untracked(String::is_empty) => {
             ev.prevent_default();
@@ -213,7 +238,8 @@ pub fn CollectionWindow(
                 add_tag(id);
             }
         }
-        "Backspace" if tag_text.with_untracked(String::is_empty) => {
+        // at the start of the text, the tag before the cursor goes, as in an address field
+        "Backspace" if at_start(&ev) => {
             ev.prevent_default();
             tags.update(|t| {
                 t.pop();
@@ -256,6 +282,7 @@ pub fn CollectionWindow(
                                 <li>
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class:at=move || group_at.get() == i
                                         class:on=move || group.get() == id
                                         style=format!("padding-left:{}px", 8 + indent * 16)
@@ -268,9 +295,9 @@ pub fn CollectionWindow(
                 </section>
                 <section>
                     <h3>"Tags they all have"</h3>
-                    <div class="chips">
+                    <div class="chips" on:click=move |_| to(tag_box)>
                         {move || tags.get().into_iter().map(|id| view! {
-                            <button type="button" class="chip" title="Remove" on:click=move |_| tags.update(|t| t.retain(|x| *x != id))>
+                            <button type="button" class="chip" tabindex="-1" title="Remove" on:click=move |_| tags.update(|t| t.retain(|x| *x != id))>
                                 {tag_name(id)}<span aria-hidden="true">" ✕"</span>
                             </button>
                         }).collect_view()}
@@ -290,7 +317,7 @@ pub fn CollectionWindow(
                     <ul class="picklist">
                         {move || offered.get().into_iter().enumerate().map(|(i, (id, name))| view! {
                             <li>
-                                <button type="button" class:at=move || tag_at.get() == i && !tag_text.with(String::is_empty) on:click=move |_| add_tag(id)>
+                                <button type="button" tabindex="-1" class:at=move || tag_at.get() == i && !tag_text.with(String::is_empty) on:click=move |_| add_tag(id)>
                                     {name}
                                 </button>
                             </li>
@@ -308,14 +335,14 @@ pub fn CollectionWindow(
                     }}</strong>
                     <div class="faces">
                         {move || members.get().into_iter().map(|(id, name)| view! {
-                            <crate::person::FaceButton id=id name=name size=26 />
+                            <crate::person::FaceButton id=id name=name size=26 still=true />
                         }).collect_view()}
                     </div>
                 </div>
-                <p class="small keyhint">"↑ ↓ choose · Enter picks · Tab moves on · Backspace drops the last tag · Ctrl+Enter, or Enter with no tag typed, uses it"</p>
+                <p class="small keyhint">"↑ ↓ choose · Enter picks · Tab goes between the searches · Backspace at the start drops the tag before it · Ctrl+Enter, or Enter with no tag typed, uses it"</p>
                 <div class="choicebar">
-                    <button type="button" on:click=move |_| on_close.run(())>"Cancel"</button>
-                    <button type="button" class="primary" disabled=move || members.with(Vec::is_empty) on:click=move |_| done()>"Use"</button>
+                    <button type="button" tabindex="-1" on:click=move |_| on_close.run(())>"Cancel"</button>
+                    <button type="button" tabindex="-1" class="primary" disabled=move || members.with(Vec::is_empty) on:click=move |_| done()>"Use"</button>
                 </div>
             </div>
         </crate::ui::Modal>

@@ -293,6 +293,9 @@ pub fn FaceButton(
     id: Uuid,
     #[prop(into)] name: String,
     #[prop(default = 28)] size: u32,
+    /// Named on hover but not opened, as in a window their card would open behind
+    #[prop(optional)]
+    still: bool,
 ) -> impl IntoView {
     let open = use_open_person();
     let hovered = expect_context::<HoveredPerson>().0;
@@ -310,9 +313,13 @@ pub fn FaceButton(
             type="button"
             class="facebtn"
             aria-label=label
+            class:still=still
+            tabindex=if still { "-1" } else { "0" }
             on:click=move |ev| {
                 ev.stop_propagation();
-                open.run(id);
+                if !still {
+                    open.run(id);
+                }
             }
             on:pointerenter=move |_| hovered.set(Some(id))
             on:pointerleave=move |_| gone()

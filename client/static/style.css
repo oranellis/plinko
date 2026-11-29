@@ -248,6 +248,8 @@ button.personcard:hover, a.personcard:hover { background: var(--raised); border-
 .face { width: var(--size); height: var(--size); flex: none; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; font-size: calc(var(--size) * 0.4); letter-spacing: 0.02em; user-select: none; }
 button.facebtn { padding: 0; min-height: 0; background: none; border: none; border-radius: 50%; flex: none; }
 button.facebtn:hover .face { box-shadow: 0 0 0 2px var(--accent); }
+button.facebtn.still { cursor: default; }
+button.facebtn.still:hover .face { box-shadow: none; }
 span.facebtn { width: 26px; flex: none; }
 button.person-link { display: inline; padding: 0; min-height: 0; background: none; border: none; font: inherit; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 button.person-link:hover { color: var(--accent-hover); }
@@ -755,8 +757,10 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .collectwin input.search { margin: 0; }
 .collectwin .chips { align-items: center; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 .collectwin .chips:empty { display: flex; }
-.collectwin .chips input.search { flex: 1; min-width: 140px; border: 0; background: none; padding: 4px; }
-.collectwin .chip { display: inline-flex; align-items: center; min-height: 0; padding: 3px 10px; font-size: 13px; color: var(--title); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); border: 1px solid var(--accent); }
+.collectwin .chips { cursor: text; }
+.collectwin .chips:focus-within { border-color: var(--accent); }
+.collectwin .chips input.search, .collectwin .chips input.search:focus { flex: 1; min-width: 120px; border: 0; outline: none; box-shadow: none; background: none; padding: 4px; }
+.collectwin .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 3px 10px; font-size: 13px; color: var(--title); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); border: 1px solid var(--accent); }
 .collectwin .chip:hover { border-color: var(--danger); }
 .picklist { list-style: none; margin: 0; padding: 4px; max-height: 168px; overflow-y: auto; display: grid; gap: 1px; align-content: start; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 .picklist li button { width: 100%; min-height: 0; padding: 6px 8px; text-align: left; font-size: 14px; background: none; color: var(--text); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
