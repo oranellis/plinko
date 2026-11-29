@@ -798,3 +798,11 @@ main.page:focus { outline: none; }
 .dragface { position: fixed; z-index: 1300; pointer-events: none; transform: translate(-50%, -50%); filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); }
 .box.droptarget { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .box .box.droptarget { background: color-mix(in srgb, var(--accent) 14%, var(--soft)); }
+
+/* who is in a group or has a tag: a card each, those in it lit */
+.pickcards { list-style: none; margin: 0; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 8px; max-height: calc(3 * 54px + 2 * 8px + 4px); overflow-y: auto; }
+.pickcards li { min-width: 0; }
+.pickcard { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--text); }
+.pickcard strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--title); }
+.pickcard:hover { border-color: var(--muted); background: var(--panel); }
+.pickcard.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }

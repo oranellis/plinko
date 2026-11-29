@@ -27,9 +27,7 @@ use crate::{
         AHEAD, Face, FaceButton, HourCells, PersonView, busy, hours_from, use_load, use_open_person,
     },
     popup::{Popup, use_open_popup},
-    ui::{
-        Actions, Block, Choice, Field, IconButton, Modal, Picker, Select, Text, use_sync, use_today,
-    },
+    ui::{Actions, Block, Field, IconButton, Modal, Select, Text, use_sync, use_today},
 };
 // }}}
 
@@ -863,56 +861,80 @@ fn GroupForm(
 // }}}
 
 // Members {{{
-/// Who is in a group or has a tag: picking someone adds them at once
+/// Who is in a group or has a tag: everyone as a card of face and name, a click putting them in
+/// or taking them out, narrowed by what is typed
 #[component]
 fn Members(
     people: Memo<Vec<Person>>,
     members: RwSignal<HashSet<Uuid>>,
     empty: &'static str,
 ) -> impl IntoView {
-    let addable = Signal::derive(move || {
-        people
-            .get()
+    let typed = RwSignal::new(String::new());
+    let shown = Memo::new(move |_| {
+        let typed = typed.get();
+        let all = people.get();
+        if typed.trim().is_empty() {
+            return all;
+        }
+        let mut found: Vec<(i32, Person)> = all
             .into_iter()
-            .filter(|p| members.with(|m| !m.contains(&p.id)))
-            .map(|p| Choice::new(p.id.to_string(), p.name, ""))
-            .collect::<Vec<_>>()
+            .filter_map(|p| Some((crate::fuzzy::score(&typed, &p.name)?, p)))
+            .collect();
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        found.into_iter().map(|(_, p)| p).collect()
     });
+    let flip = move |id: Uuid| {
+        members.update(|m| {
+            if !m.remove(&id) {
+                m.insert(id);
+            }
+        });
+    };
     view! {
         <Block label="People">
-            <div class="row">
-                <Picker
-                    value=Signal::stored(String::new())
-                    choices=addable
-                    placeholder="Add someone…"
-                    on_change=Callback::new(move |v: String| {
-                        if let Ok(id) = Uuid::parse_str(&v) {
-                            members.update(|m| { m.insert(id); });
+            <input
+                type="text"
+                class="search"
+                placeholder="Search people… (return picks the best match)"
+                prop:value=move || typed.get()
+                on:input=move |ev| typed.set(event_target_value(&ev))
+                on:keydown=move |ev| {
+                    if ev.key() == "Enter" {
+                        ev.prevent_default();
+                        if let Some(best) = shown.with(|s| s.first().map(|p| p.id)) {
+                            flip(best);
+                            typed.set(String::new());
                         }
-                    })
-                />
-            </div>
-            <div class="list scrolling">
-                <Show when=move || members.with(|m| m.is_empty())>
-                    <p class="none">{empty}</p>
-                </Show>
-                {move || people.get().into_iter().filter(|p| members.with(|m| m.contains(&p.id))).map(|p| {
-                    let id = p.id;
-                    view! {
-                        <div class="row line">
-                            <FaceButton id=id name=p.name.clone() size=22 />
-                            <span>{p.name}</span>
-                            <span class="actions-right">
-                                <IconButton kind=IconKind::Close label="Take them out" on_click=Callback::new(move |()| {
-                                    members.update(|m| { m.remove(&id); });
-                                }) />
-                            </span>
-                        </div>
                     }
-                }).collect_view()}
-            </div>
-            <Show when=move || addable.with(Vec::is_empty)>
-                <p class="small warn">"No other users available"</p>
+                }
+            />
+            <ul class="pickcards">
+                <For each=move || shown.get() key=|p| p.id children=move |p| {
+                    let id = p.id;
+                    let on = move || members.with(|m| m.contains(&id));
+                    view! {
+                        <li>
+                            <button
+                                type="button"
+                                class="pickcard"
+                                class:on=on
+                                aria-pressed=move || on().to_string()
+                                on:click=move |_| flip(id)
+                            >
+                                <Face id=id name=p.name.clone() size=30 />
+                                <strong>{p.name.clone()}</strong>
+                            </button>
+                        </li>
+                    }
+                } />
+            </ul>
+            <p class="small">{move || match members.with(HashSet::len) {
+                0 => empty.to_string(),
+                1 => "1 picked".to_string(),
+                n => format!("{n} picked"),
+            }}</p>
+            <Show when=move || shown.with(Vec::is_empty)>
+                <p class="small warn">{move || if people.with(Vec::is_empty) { "No users available" } else { "Nobody matches" }}</p>
             </Show>
         </Block>
     }
