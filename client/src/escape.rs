@@ -1,4 +1,5 @@
-//! The escape key closes whatever was opened last.
+//! The escape key closes whatever was opened last, and the return key is the page's, not the
+//! last button clicked.
 
 // modules {{{
 use std::cell::{Cell, RefCell};
@@ -32,6 +33,35 @@ pub fn listen() {
         let _ = window.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
     }
     on_key.forget();
+}
+
+/// Call once for the whole app. A button clicked with the pointer gives up focus first, so that
+/// return goes to the page and a window that closes has nothing to hand focus back to. In a
+/// window, focus goes to the window, whose keys are its own. A press from the keyboard (detail 0)
+/// keeps focus where it is.
+pub fn release_clicks() {
+    let on_click = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(|ev: web_sys::MouseEvent| {
+        if ev.detail() == 0 {
+            return;
+        }
+        let target = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let clicked = target.and_then(|t| t.closest("button, a").ok().flatten());
+        let Some(clicked) = clicked.and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok()) else {
+            return;
+        };
+        let _ = clicked.blur();
+        let window = clicked.closest(".modal").ok().flatten();
+        if let Some(window) = window.and_then(|w| w.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = window.focus();
+        }
+    });
+    if let Some(window) = web_sys::window() {
+        let callback = on_click.as_ref().unchecked_ref();
+        let _ = window.add_event_listener_with_callback_and_bool("click", callback, true);
+    }
+    on_click.forget();
 }
 
 /// While `active`, escape runs `close` unless something opened later is on top. `active` is

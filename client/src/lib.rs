@@ -47,6 +47,7 @@ use crate::{login::Login, shell::Shell, sync::Sync};
 fn App() -> impl IntoView {
     let sync = Sync::new();
     escape::listen();
+    escape::release_clicks();
     provide_context(sync);
     provide_context(nav::Reveal(RwSignal::new(None)));
     format::provide_preferences();

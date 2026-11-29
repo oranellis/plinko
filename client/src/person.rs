@@ -60,20 +60,6 @@ pub fn use_open_person() -> Callback<Uuid> {
     Callback::new(move |id| open.set(Some(id)))
 }
 
-/// Blurs a clicked opener so focus does not return to it when the window closes, where Enter
-/// would reopen the window. A keyboard press (detail 0) keeps focus.
-pub fn let_go(ev: &web_sys::MouseEvent) {
-    use wasm_bindgen::JsCast;
-    if ev.detail() == 0 {
-        return;
-    }
-    if let Some(button) = ev
-        .current_target()
-        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-    {
-        let _ = button.blur();
-    }
-}
 // }}}
 
 const COLOURS: [&str; 10] = [
@@ -326,7 +312,6 @@ pub fn FaceButton(
             aria-label=label
             on:click=move |ev| {
                 ev.stop_propagation();
-                let_go(&ev);
                 open.run(id);
             }
             on:pointerenter=move |_| hovered.set(Some(id))
@@ -384,7 +369,6 @@ pub fn PersonButton(id: Uuid, #[prop(into)] name: String) -> impl IntoView {
             title=title
             on:click=move |ev| {
                 ev.stop_propagation();
-                let_go(&ev);
                 open.run(id);
             }
         >
@@ -683,8 +667,7 @@ fn Booked(who: Uuid) -> impl IntoView {
                 <p class="small">"Nothing booked in the next two weeks."</p>
             </Show>
             // their tasks on every plan: yours alone, or everyone's split by person
-            <button type="button" class="quiet more-link" on:click=move |ev| {
-                let_go(&ev);
+            <button type="button" class="quiet more-link" on:click=move |_| {
                 let mine = yours();
                 open_view(ViewOptions { mine, split: !mine });
                 navigate(Route::AllPlans);
@@ -727,7 +710,7 @@ fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
                 disabled=move || !editable.get()
                 style=format!("--days:{AHEAD}")
                 title=move || if editable.get() { "Edit the hours" } else { "" }
-                on:click=move |ev| { let_go(&ev); open_popup.run(Popup::Hours(Availability::User(who))); }
+                on:click=move |_| open_popup.run(Popup::Hours(Availability::User(who)))
             >
                 {move || days.get().into_iter().enumerate().map(|(i, (d, hours, rule))| {
                     let weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
