@@ -6,7 +6,6 @@ use leptos::prelude::*;
 use plinko::planner::items::task::Status;
 
 use crate::{
-    format,
     icons::{Icon, IconKind},
     mine::{MyTask, set_status, use_my_tasks},
     nav::{PlanTab, Reveal, Route},
@@ -34,20 +33,22 @@ pub fn Home() -> impl IntoView {
             .unwrap_or_default()
     };
     let mine = use_my_tasks();
+    // what is under way, then what is not started but due by today
+    let due = move |t: &MyTask| matches!(t.status, Status::NotStarted) && t.start <= today();
     let doing = Memo::new(move |_| {
         let mut list: Vec<MyTask> = mine.with(|m| {
             m.iter()
-                .filter(|t| matches!(t.status, Status::InProgress))
+                .filter(|t| matches!(t.status, Status::InProgress) || due(t))
                 .cloned()
                 .collect()
         });
-        list.sort_by_key(|t| (t.end, t.start));
+        list.sort_by_key(|t| (!matches!(t.status, Status::InProgress), t.end, t.start));
         list
     });
     let next = Memo::new(move |_| {
         let mut list: Vec<MyTask> = mine.with(|m| {
             m.iter()
-                .filter(|t| matches!(t.status, Status::NotStarted))
+                .filter(|t| matches!(t.status, Status::NotStarted) && !due(t))
                 .cloned()
                 .collect()
         });
@@ -73,7 +74,7 @@ pub fn Home() -> impl IntoView {
                 <h2>"Work Today"</h2>
                 <Show
                     when=move || doing.with(|d| !d.is_empty())
-                    fallback=|| view! { <p class="small">"Nothing is in progress."</p> }
+                    fallback=|| view! { <p class="small">"Nothing to work on today."</p> }
                 >
                     <ul class="work">
                         <For each=move || doing.get() key=|t| crate::ui::hashed(t) children=move |t| view! { <Row task=t today=today() /> } />
@@ -83,6 +84,21 @@ pub fn Home() -> impl IntoView {
             <section>
                 <h2>"Upcoming Work"</h2>
                 <div class="upcoming-scroll"><div class="upcoming-grid">
+                // a shade over each day you have no hours
+                {move || {
+                    let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
+                    let from = today() + Days::new(1);
+                    let days = sync.tenant.with(|t| {
+                        let user = t.as_ref()?.users().get(&me?)?;
+                        Some(crate::person::hour_days(user.availability(), from, DAYS))
+                    });
+                    days.unwrap_or_default()
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, (_, hours, _))| *hours == 0)
+                        .map(|(i, _)| view! { <span class="offday" aria-hidden="true" style=format!("--col:{i}")></span> })
+                        .collect_view()
+                }}
                 <div class="day-labels" aria-hidden="true">
                     {move || {
                         let today = today();
@@ -105,7 +121,6 @@ pub fn Home() -> impl IntoView {
                 >
                     <ul class="work">
                         <For each=move || next.get() key=|t| crate::ui::hashed(t) children=move |t| {
-                            // late and today's tasks go in tomorrow's column
                             let ahead = (t.start - today()).num_days().clamp(1, DAYS as i64 + 1);
                             view! { <Row task=t today=today() column=(ahead - 1) as usize /> }
                         } />
@@ -171,10 +186,10 @@ fn Row(
                     <strong>{task.name.clone()}</strong>
                     <span class="dates" class:late=late>
                         {format!(
-                            "{} · {} to {}{}",
+                            "{} · {} {}{}",
                             task.plan_name,
-                            format::day(task.start),
-                            format::day(task.end),
+                            task.duration,
+                            if task.duration == 1 { "Day" } else { "Days" },
                             if late { " · overdue" } else { "" },
                         )}
                     </span>

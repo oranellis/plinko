@@ -245,7 +245,11 @@ fn runs(hours: &[u32]) -> Vec<(usize, usize)> {
 }
 
 /// Hours on each day of the weeks shown, and whether a rule starts that day
-fn hour_days(set: &RuleSet<Workload>, from: NaiveDate, count: u64) -> Vec<(NaiveDate, u8, bool)> {
+pub fn hour_days(
+    set: &RuleSet<Workload>,
+    from: NaiveDate,
+    count: u64,
+) -> Vec<(NaiveDate, u8, bool)> {
     let to = from + Days::new(count - 1);
     let calendar = set.calendar(from, to);
     let starts: std::collections::HashSet<NaiveDate> = set
@@ -719,6 +723,7 @@ mod tests {
             status: plinko::planner::items::task::Status::NotStarted,
             start: d(start),
             end: d(end),
+            duration: 0,
             days: Default::default(),
         };
         assert_eq!(span(&task(1, 3), d(2), d(10)), Some((1, 3)));

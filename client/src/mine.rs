@@ -25,6 +25,8 @@ pub struct MyTask {
     pub start: NaiveDate,
     /// Inclusive
     pub end: NaiveDate,
+    /// In working days
+    pub duration: u32,
     /// Hours on each day
     pub days: BTreeMap<NaiveDate, u8>,
 }
@@ -72,6 +74,7 @@ pub fn use_tasks_of(who: Option<Uuid>) -> Memo<Vec<MyTask>> {
                             status: task.persistent_state().status,
                             start: range.start(),
                             end: range.end().pred_opt().unwrap_or(range.start()),
+                            duration: task.duration(),
                             days: days.iter().map(|(d, h)| (*d, h.get())).collect(),
                         });
                     }
