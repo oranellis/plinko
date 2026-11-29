@@ -437,7 +437,6 @@ fn GroupForm(
             .map(|g| g.members.iter().copied().collect::<HashSet<_>>())
             .unwrap_or_default(),
     );
-    let adding = RwSignal::new(String::new());
     let addable = Signal::derive(move || {
         people
             .get()
@@ -492,19 +491,18 @@ fn GroupForm(
                     />
                 </Field>
                 <Block label="People">
+                    // picking someone adds them at once
                     <div class="row">
                         <Picker
-                            value=adding
+                            value=Signal::stored(String::new())
                             choices=addable
                             placeholder="Add someone…"
-                            on_change=Callback::new(move |v: String| adding.set(v))
+                            on_change=Callback::new(move |v: String| {
+                                if let Ok(id) = Uuid::parse_str(&v) {
+                                    members.update(|m| { m.insert(id); });
+                                }
+                            })
                         />
-                        <IconButton kind=IconKind::Plus label="Add to the group" on_click=Callback::new(move |()| {
-                            if let Ok(id) = Uuid::parse_str(&adding.get_untracked()) {
-                                members.update(|m| { m.insert(id); });
-                                adding.set(String::new());
-                            }
-                        }) />
                     </div>
                     <div class="list scrolling">
                         <Show when=move || members.with(|m| m.is_empty())>

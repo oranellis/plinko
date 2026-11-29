@@ -315,7 +315,6 @@ fn People(plan: ShortId) -> impl IntoView {
             })
             .unwrap_or_default()
     });
-    let adding = RwSignal::new(String::new());
     view! {
         <section>
             <h2>"People"</h2>
@@ -344,22 +343,20 @@ fn People(plan: ShortId) -> impl IntoView {
                     </div>
                 }
             } />
+            // picking someone adds them to the plan at once
             <div class="row">
-                <Select
-                    value=adding
-                    options=Signal::derive(move || {
-                        let mut all = vec![(String::new(), "Add someone".to_string())];
-                        all.extend(outside.get());
-                        all
+                <Picker
+                    value=Signal::stored(String::new())
+                    choices=Signal::derive(move || {
+                        outside.get().into_iter().map(|(id, name)| Choice::new(id, name, "")).collect::<Vec<_>>()
                     })
-                    on_change=Callback::new(move |v| adding.set(v))
+                    placeholder="Add someone…"
+                    on_change=Callback::new(move |v: String| {
+                        if let Ok(id) = Uuid::parse_str(&v) {
+                            sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
+                        }
+                    })
                 />
-                <button type="button" on:click=move |_| {
-                    if let Ok(id) = Uuid::parse_str(&adding.get_untracked()) {
-                        sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
-                        adding.set(String::new());
-                    }
-                }>"Add"</button>
             </div>
             <Show when=move || groups.with(|g| !g.is_empty())>
                 <h3>"Groups whose members can be asked for work"</h3>
