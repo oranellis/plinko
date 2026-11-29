@@ -123,7 +123,8 @@ pub fn ContextBar(
             class:fadein=node.is_none()
             style=move || match (docked.get(), at.get()) {
                 (false, Some((left, top))) => {
-                    let shown = near.get();
+                    // while its statuses are open for the keys it shows in full, wherever the pointer is
+                    let shown = if statuses.get() { 1.0 } else { near.get() };
                     let gone = if shown == 0.0 { "pointer-events:none;" } else { "" };
                     format!("left:{left}px;top:{top}px;opacity:{shown};{gone}")
                 }
