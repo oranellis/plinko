@@ -383,7 +383,9 @@ pub fn Gantt(
     });
     // memoised so a pan or a pointer nudge does not recompute it
     let linked = Memo::new(move |_| {
-        let (hovered, picked) = (hover.get(), selected.get());
+        // with several selected, none of them is the one whose links show
+        let several = also.is_some_and(|a| a.with(|a| !a.is_empty()));
+        let (hovered, picked) = (hover.get(), selected.get().filter(|_| !several));
         // with something selected, the chain to the hovered item shows instead
         let chain = match (picked, hovered) {
             (Some(a), Some(b)) if a != b => editing.chain.run((a, b)),
