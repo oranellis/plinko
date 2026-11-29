@@ -410,6 +410,8 @@ fn Workers(
             label="Workers"
             empty="No workers added yet"
             add="Add Worker"
+            add_key='a'
+            label_key='w'
             count=Signal::derive(move || allocations.with(Vec::len))
             on_add=Callback::new(move |()| {
                 let next = allocations.with_untracked(|a| next_worker(use_sync(), plan, a));
@@ -417,7 +419,7 @@ fn Workers(
                     allocations.update(|a| a.push((worker, 4)));
                 }
             })
-            also=("From collection…", "Add everyone in a group, or with some tags, as one worker", Callback::new(move |()| collecting.set(Some(None))))
+            also=("From collection…", 'f', "Add everyone in a group, or with some tags, as one worker", Callback::new(move |()| collecting.set(Some(None))))
             extra=(
                 IconKind::Placeholder,
                 "Add a placeholder, for work nobody is chosen for yet",

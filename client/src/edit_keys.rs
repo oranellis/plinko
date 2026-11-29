@@ -198,7 +198,7 @@ impl EditKeys {
                 }),
                 // open the row's worker list with the cursor in its search
                 'c' => self.open_row.set(self.workers.get_untracked()),
-                'g' => self.collect.set(true),
+                'f' => self.collect.set(true),
                 'w' => self.workers.set(None),
                 _ => return false,
             }

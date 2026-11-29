@@ -64,6 +64,50 @@ pub fn IconButton(
 }
 // }}}
 
+// KeyLabel {{{
+/// Where `key` is in `text`: at the start of a word if it is there, otherwise its first place
+fn key_at(text: &str, key: char) -> Option<usize> {
+    let same = |c: char| c.eq_ignore_ascii_case(&key);
+    let mut first = None;
+    let mut word_start = true;
+    for (i, c) in text.char_indices() {
+        if same(c) {
+            if word_start {
+                return Some(i);
+            }
+            first = first.or(Some(i));
+        }
+        word_start = c == ' ';
+    }
+    first
+}
+
+/// A label with the letter of its key picked out, shifting between blues at a pace and from a
+/// point of its own
+#[component]
+pub fn KeyLabel(#[prop(into)] text: String, key: char) -> impl IntoView {
+    let Some(at) = key_at(&text, key) else {
+        return view! { <span>{text}</span> }.into_any();
+    };
+    let width = text[at..].chars().next().map_or(1, char::len_utf8);
+    let (before, letter, after) = (
+        text[..at].to_string(),
+        text[at..at + width].to_string(),
+        text[at + width..].to_string(),
+    );
+    let pace = 2.5 + js_sys::Math::random() * 1.5;
+    let from = js_sys::Math::random() * pace;
+    view! {
+        <span>
+            {before}
+            <span class="keyletter" style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{letter}</span>
+            {after}
+        </span>
+    }
+    .into_any()
+}
+// }}}
+
 // Modal {{{
 /// A sheet from the bottom on a phone
 #[component]
@@ -451,9 +495,15 @@ pub fn List(
     #[prop(into)] add: String,
     #[prop(into)] count: Signal<usize>,
     on_add: Callback<()>,
-    /// A second add button: its words, title and action
+    /// The key that adds one, picked out in the add button's words
     #[prop(optional)]
-    also: Option<(&'static str, &'static str, Callback<()>)>,
+    add_key: Option<char>,
+    /// The key that puts the keys on the list, picked out in its label
+    #[prop(optional)]
+    label_key: Option<char>,
+    /// A second add button: its words, key, title and action
+    #[prop(optional)]
+    also: Option<(&'static str, char, &'static str, Callback<()>)>,
     /// An icon button beside the add buttons
     #[prop(optional)]
     extra: Option<(IconKind, &'static str, Callback<()>)>,
@@ -461,7 +511,10 @@ pub fn List(
 ) -> impl IntoView {
     view! {
         <div class="field">
-            <span>{label}</span>
+            {match label_key {
+                Some(key) => view! { <KeyLabel text=label.clone() key=key /> }.into_any(),
+                None => view! { <span>{label.clone()}</span> }.into_any(),
+            }}
             <div class="list">
                 <Show when=move || count.get() == 0>
                     <p class="none">{empty.clone()}</p>
@@ -469,9 +522,17 @@ pub fn List(
                 {children()}
             </div>
             <div class="adds">
-                <button type="button" class="add" on:click=move |_| on_add.run(())>{format!("+ {add}")}</button>
-                {also.map(|(words, title, on_click)| view! {
-                    <button type="button" class="add" title=title on:click=move |_| on_click.run(())>{words}</button>
+                <button type="button" class="add" on:click=move |_| on_add.run(())>
+                    "+ "
+                    {match add_key {
+                        Some(key) => view! { <KeyLabel text=add.clone() key=key /> }.into_any(),
+                        None => add.clone().into_any(),
+                    }}
+                </button>
+                {also.map(|(words, key, title, on_click)| view! {
+                    <button type="button" class="add" title=title on:click=move |_| on_click.run(())>
+                        <KeyLabel text=words key=key />
+                    </button>
                 })}
                 {extra.map(|(kind, label, on_click)| view! { <IconButton kind=kind label=label on_click=on_click /> })}
             </div>
@@ -731,5 +792,22 @@ pub fn hashed<T: std::hash::Hash>(item: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     item.hash(&mut hasher);
     hasher.finish()
+}
+// }}}
+
+// tests {{{
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_picked_out_at_the_start_of_a_word_before_anywhere_else() {
+        assert_eq!(key_at("Split by person", 's'), Some(0));
+        assert_eq!(key_at("Split by person", 'p'), Some(9));
+        assert_eq!(key_at("My items", 'i'), Some(3));
+        assert_eq!(key_at("Milestone", 'e'), Some(3));
+        assert_eq!(key_at("Add Worker", 'a'), Some(0));
+        assert_eq!(key_at("Delay", 'x'), None);
+    }
 }
 // }}}

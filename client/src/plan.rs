@@ -1098,24 +1098,25 @@ fn AddMenu(
         }),
     );
     let shown = move || over.get() || pinned.get();
-    let item = move |kind: Kind, icon: IconKind, label: &'static str, title: &'static str| {
-        view! {
-            <button
-                type="button"
-                class="additem"
-                title=title
-                aria-label=title
-                on:click=move |_| {
-                    over.set(false);
-                    pinned.set(false);
-                    on_add.run(kind);
-                }
-            >
-                <Icon kind=icon size=20 />
-                <span>{label}</span>
-            </button>
-        }
-    };
+    let item =
+        move |kind: Kind, icon: IconKind, label: &'static str, key: char, title: &'static str| {
+            view! {
+                <button
+                    type="button"
+                    class="additem"
+                    title=title
+                    aria-label=title
+                    on:click=move |_| {
+                        over.set(false);
+                        pinned.set(false);
+                        on_add.run(kind);
+                    }
+                >
+                    <Icon kind=icon size=20 />
+                    <crate::ui::KeyLabel text=label key=key />
+                </button>
+            }
+        };
     view! {
         // hover opens it for a mouse only: touch sends a hover that nothing ends
         <div
@@ -1136,11 +1137,11 @@ fn AddMenu(
             </button>
             <Show when=shown>
                 <div class="addpop">
-                    {item(Kind::Task, IconKind::AddTask, "Task", "Add task")}
-                    {item(Kind::Milestone, IconKind::AddMilestone, "Milestone", "Add milestone")}
-                    {item(Kind::Group, IconKind::AddGroup, "Group", "Add task group")}
-                    {item(Kind::Buffer, IconKind::AddBuffer, "Buffer", "Add buffer")}
-                    {item(Kind::Delay, IconKind::AddDelay, "Delay", "Add delay")}
+                    {item(Kind::Task, IconKind::AddTask, "Task", 't', "Add task")}
+                    {item(Kind::Milestone, IconKind::AddMilestone, "Milestone", 'm', "Add milestone")}
+                    {item(Kind::Group, IconKind::AddGroup, "Group", 'g', "Add task group")}
+                    {item(Kind::Buffer, IconKind::AddBuffer, "Buffer", 'b', "Add buffer")}
+                    {item(Kind::Delay, IconKind::AddDelay, "Delay", 'd', "Add delay")}
                 </div>
             </Show>
             <Show when=move || pinned.get()>

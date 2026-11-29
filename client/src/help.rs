@@ -176,8 +176,8 @@ const PAGES: &[Page] = &[(
                     (&["←", "→"], "Fewer or more hours a day, as h and l do"),
                     (&["a"], "Add a person, their list open to search"),
                     (
-                        &["g"],
-                        "Add a collection: a group, or everyone, and tags they all have",
+                        &["f"],
+                        "Add from a collection: a group, or everyone, and tags they all have",
                     ),
                     (
                         &["c"],

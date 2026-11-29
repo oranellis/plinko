@@ -191,7 +191,7 @@ pub fn ViewButton(
         ev.prevent_default();
     });
     let toggle = move |label: &'static str,
-                       key: &'static str,
+                       key: char,
                        get: fn(ViewOptions) -> bool,
                        set: fn(&mut ViewOptions, bool)| {
         view! {
@@ -202,8 +202,7 @@ pub fn ViewButton(
                 aria-pressed=move || get(options.get()).to_string()
                 on:click=move |_| flip(get, set)
             >
-                {label}
-                <kbd>{key}</kbd>
+                <crate::ui::KeyLabel text=label key=key />
             </button>
         }
     };
@@ -238,13 +237,12 @@ pub fn ViewButton(
                                 open.set(false);
                             }
                         >
-                            "List view"
-                            <kbd>"l"</kbd>
+                            <crate::ui::KeyLabel text="List view" key='l' />
                         </button>
                         <hr class="viewsep" />
                     })}
-                    {toggle("My items", "m", mine, set_mine)}
-                    {toggle("Split by person", "s", split, set_split)}
+                    {toggle("My items", 'm', mine, set_mine)}
+                    {toggle("Split by person", 's', split, set_split)}
                 </div>
             </Show>
         </div>
