@@ -287,6 +287,17 @@ fn People(plan: ShortId) -> impl IntoView {
         typed.set(String::new());
     };
     let adder = NodeRef::<leptos::html::Div>::new();
+    crate::ui::window_listener("pointerdown", move |ev: web_sys::PointerEvent| {
+        use wasm_bindgen::JsCast;
+        let at = ev.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+        let within = adder
+            .try_get_untracked()
+            .flatten()
+            .is_some_and(|a| a.contains(at.as_ref()));
+        if !within {
+            open.try_set(false);
+        }
+    });
     view! {
         <section>
             <h2>"People"</h2>
@@ -314,11 +325,14 @@ fn People(plan: ShortId) -> impl IntoView {
             <div
                 class="addpeople"
                 node_ref=adder
+                // tabbing away closes it; a click lets go of focus, so it is closed by a press
+                // elsewhere instead
                 on:focusout=move |ev| {
                     use wasm_bindgen::JsCast;
-                    let to = ev.related_target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
-                    // focus also leaves as the page goes
-                    let within = adder.try_get_untracked().flatten().is_some_and(|a| to.is_some_and(|to| a.contains(Some(&to))));
+                    let Some(to) = ev.related_target().and_then(|t| t.dyn_into::<web_sys::Node>().ok()) else {
+                        return;
+                    };
+                    let within = adder.try_get_untracked().flatten().is_some_and(|a| a.contains(Some(&to)));
                     if !within {
                         open.try_set(false);
                     }
@@ -344,9 +358,14 @@ fn People(plan: ShortId) -> impl IntoView {
                     }
                 />
                 <Show when=move || open.get()>
-                    <ul class="personcards">
+                    <ul class="pickcards">
                         <For each=move || offered.get() key=|p| p.clone() children=move |(id, name)| view! {
-                            <li><crate::people::PersonCard id=id name=name on_pick=Callback::new(move |()| add(id)) /></li>
+                            <li>
+                                <button type="button" class="pickcard" title=format!("Add {name} to the plan") on:click=move |_| add(id)>
+                                    <crate::person::Face id=id name=name.clone() size=30 />
+                                    <strong>{name.clone()}</strong>
+                                </button>
+                            </li>
                         } />
                     </ul>
                     <Show when=move || offered.with(Vec::is_empty)>

@@ -744,7 +744,6 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .facetile .untie:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 .addpeople { display: grid; gap: 8px; max-width: 900px; }
 .addpeople input.search { margin: 0; max-width: 360px; }
-.addpeople .personcards { max-height: 420px; overflow-y: auto; }
 
 /* the workers card: a collection's mark where a person's face goes */
 .facebtn.collectionmark { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); }

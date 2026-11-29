@@ -545,22 +545,14 @@ fn remove_tag(sync: crate::sync::Sync, id: Uuid) {
 // }}}
 
 // PersonCard {{{
-/// Opens their card, or with `on_pick` picks them
 #[component]
-pub fn PersonCard(
-    id: Uuid,
-    name: String,
-    #[prop(optional)] on_pick: Option<Callback<()>>,
-) -> impl IntoView {
+fn PersonCard(id: Uuid, name: String) -> impl IntoView {
     let open = use_open_person();
     let load = use_load(id, AHEAD);
     let summary = Memo::new(move |_| load.with(|l| busy(l)));
     let label = name.clone();
     view! {
-        <button type="button" class="personcard" data-user=id.to_string() on:click=move |_| match on_pick {
-            Some(pick) => pick.run(()),
-            None => open.run(id),
-        }>
+        <button type="button" class="personcard" data-user=id.to_string() on:click=move |_| open.run(id)>
             <Face id=id name=label size=36 />
             <strong>{name}</strong>
             <span class="spark" aria-hidden="true">
