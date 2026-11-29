@@ -614,6 +614,16 @@ button.ctx.swap:hover .over { display: grid; }
   .editsheet:has(.contextbar.docked) .workerwin.keys { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .main:has(.editsheet .contextbar.docked) .modestack { display: none; }
 }
+/* with the width for it, the name goes across the top and what the item is to the left of it and
+   its buttons, so the sheet is shorter */
+@media (max-width: 719px) and (min-width: 560px), (max-height: 640px) and (min-width: 560px) and (max-width: 1239px) {
+  .editsheet:has(.contextbar.docked) { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-content: start; }
+  .editsheet .infopanel.docked { display: contents; }
+  .editsheet .infopanel.docked > .namebox { grid-column: 1 / -1; width: auto; margin: 4px 10px 0; }
+  .editsheet .infopanel.docked > .stripfacts { grid-column: 1; align-self: center; padding: 0 8px 0 18px; }
+  .editsheet .contextbar.docked { grid-column: 2; }
+  .editsheet:has(.contextbar.docked) .workerwin { grid-column: 1 / -1; }
+}
 /* the workers list shows three rows, then scrolls */
 .workerwin > .field:first-child .list { max-height: 122px; overflow-y: auto; }
 .infoname { margin: 0; padding: 9px 8px; max-height: 96px; overflow-y: auto; font-size: 20px; line-height: 26px; color: var(--title); overflow-wrap: anywhere; }
