@@ -500,8 +500,9 @@ impl Tenant {
         Ok(())
     }
 
-    /// A task that starts with no one recorded records the people last scheduled for it. This
-    /// goes into the logged update because applying one cannot depend on volatile state.
+    /// A task that starts with no one recorded records the people last scheduled for it, and one
+    /// set back to not started forgets them. This goes into the logged update because applying
+    /// one cannot depend on volatile state.
     pub fn fill_defaults(&self, update: &mut TenantUpdateType) {
         self.fill_defaults_from(self.schedule.as_ref(), update);
     }
@@ -524,6 +525,16 @@ impl Tenant {
             )
         });
         let task = self.plans.get(plan).and_then(|p| p.tasks().get(&patch.id));
+        let unstarted = patch
+            .persistent_state
+            .is_some_and(|s| s.status == Status::NotStarted);
+        if unstarted && task.is_some_and(|t| !t.actual_workers().is_empty()) {
+            patch
+                .actual_workers
+                .get_or_insert_with(Default::default)
+                .clear();
+            return;
+        }
         let unrecorded = task.is_some_and(|t| t.actual_workers().is_empty());
         if !started || !unrecorded || patch.actual_workers.is_some() {
             return;

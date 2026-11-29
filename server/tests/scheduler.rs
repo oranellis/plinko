@@ -796,6 +796,10 @@ fn recorded_workers_replace_the_named_user() {
     world.patch(task, |p| {
         p.actual_workers = Some(HashMap::from([(user(alice), Assignee::User(bob))]));
     });
+    // not started, so who was recorded does not count yet
+    let state = world.solve();
+    assert_eq!(days_of(&state, task, alice), [(d(1), 8)]);
+    world.set_state(task, Status::InProgress, Some(1), None);
     let state = world.solve();
     assert_eq!(days_of(&state, task, bob), [(d(1), 8)]);
     assert!(

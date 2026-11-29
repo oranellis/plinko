@@ -428,8 +428,11 @@ impl Lowering<'_> {
         asked.sort_by_key(|(w, _)| worker_key(w));
         let mut slots = Vec::new();
         let mut fixed_hours: HashMap<RowId, u8> = HashMap::new();
+        // who did the work is only known once it has started; a task set back to not started
+        // can still hold whoever was recorded then
+        let started = !matches!(task.persistent_state().status, Status::NotStarted);
         for (worker, hours) in asked {
-            let recorded = task.actual_workers().get(&worker);
+            let recorded = task.actual_workers().get(&worker).filter(|_| started);
             let candidates: Vec<RowId> = match (recorded, worker) {
                 (Some(who), _) => self.row(*who).into_iter().collect(),
                 (None, Worker::User(user)) => self.row(Assignee::User(user)).into_iter().collect(),

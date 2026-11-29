@@ -627,6 +627,23 @@ fn starting_a_task_records_the_people_last_scheduled_for_it() {
     let mut update = started_update(plan, start(task));
     tenant.fill_defaults(&mut update);
     assert!(recorded_in(&update).is_none());
+
+    // set back to not started, it forgets who was recorded
+    let unstart = task_patch(task, |p| {
+        p.persistent_state = Some(PersistentState {
+            status: Status::NotStarted,
+            actual_start_date: None,
+            actual_end_date: None,
+        });
+    });
+    let mut update = started_update(plan, unstart);
+    tenant.fill_defaults(&mut update);
+    apply(&mut tenant, root, update).unwrap();
+    assert!(
+        tenant.plans()[&plan].tasks()[&task]
+            .actual_workers()
+            .is_empty()
+    );
 }
 // }}}
 
