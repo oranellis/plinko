@@ -393,7 +393,7 @@ ul.work { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
    its day's column and the bar follows it, its text fading out at the right edge */
 :root { --cell: 58px; }
 .upcoming-scroll { overflow-x: auto; max-width: 100%; margin-bottom: -12px; scrollbar-width: thin; }
-.upcoming-grid { position: relative; padding-bottom: 28px; min-width: calc(8 * var(--cell) + 220px); }
+.upcoming-grid { position: relative; padding-top: 8px; padding-bottom: 28px; min-width: calc(8 * var(--cell) + 220px); }
 /* faint lines between the days that fade out below the last row */
 .upcoming-grid::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: calc(8 * var(--cell) - 1px); pointer-events: none;
   background: linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) no-repeat calc(7 * var(--cell) - 3px) 0 / 3px 100%,
@@ -401,7 +401,7 @@ ul.work { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
 .upcoming-grid > * { position: relative; }
 .upcoming-grid > .offday { position: absolute; top: 0; bottom: 0; left: calc(var(--col) * var(--cell)); width: calc(var(--cell) - 1px); pointer-events: none; background: rgba(0, 0, 0, 0.22);
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 55%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 55%, transparent); }
 .day-labels { display: grid; grid-template-columns: repeat(8, var(--cell)); margin: -4px 0 8px 0; font-size: 10px; color: var(--muted); opacity: 0.6; text-align: center; }
 .row-task .fade { display: grid; gap: 2px; overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
 .row-task.upcoming { padding-left: calc(var(--col) * var(--cell) + (var(--cell) - 34px) / 2); }
