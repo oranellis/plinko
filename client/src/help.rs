@@ -34,9 +34,13 @@ const PAGES: &[Page] = &[(
                     (&["/"], "Search the plan"),
                     (
                         &["↑", "↓", "←", "→"],
-                        "Select the item above, below, before or after, or with nothing selected the first",
+                        "Select the nearest item that way, or with nothing selected the first",
                     ),
                     (&["t"], "Jump to today"),
+                    (
+                        &["v"],
+                        "View options: then l list, m my items, s split by person",
+                    ),
                     (
                         &["shift"],
                         "Hold to show the handles of the item the pointer is near",

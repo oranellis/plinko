@@ -174,53 +174,46 @@ pub enum Step {
     Right,
 }
 
-/// The item an arrow key goes to from `from`: along its lane to the one starting next before or
-/// after it, or to the nearest lane above or below with anything in, to what there is nearest
-/// it along the days. A group is in the lane of its name. Only items `allowed` are gone to.
+/// The item an arrow key goes to from `from`: the nearest one that way, counting a lane as two
+/// days so the same lane is preferred but not required. Left and right take what starts before
+/// or after it, up and down what is in a lane above or below; days apart along a lane are none
+/// while the two overlap, and the most days shared breaks a tie. A group is in the lane of its
+/// name. Only items `allowed` are gone to.
 pub fn neighbour(
     placed: &[Placed],
     from: Mark,
     step: Step,
     allowed: impl Fn(Mark) -> bool,
 ) -> Option<Mark> {
+    const LANE_IN_DAYS: i64 = 2;
     let here = placed.iter().find(|p| p.mark == from)?;
-    let others = placed.iter().filter(|p| p.mark != from && allowed(p.mark));
-    match step {
-        Step::Left => others
-            .filter(|p| p.lane == here.lane && p.span.0 < here.span.0)
-            .max_by_key(|p| p.span.0),
-        Step::Right => others
-            .filter(|p| p.lane == here.lane && p.span.0 > here.span.0)
-            .min_by_key(|p| p.span.0),
-        Step::Up | Step::Down => {
-            let down = step == Step::Down;
-            let ahead: Vec<&Placed> = others
-                .filter(|p| {
-                    if down {
-                        p.lane > here.lane
-                    } else {
-                        p.lane < here.lane
-                    }
-                })
-                .collect();
-            let lane = match down {
-                true => ahead.iter().map(|p| p.lane).min(),
-                false => ahead.iter().map(|p| p.lane).max(),
-            }?;
-            // the fewest days apart, then the most days shared
-            let apart = |p: &Placed| {
-                let before = (here.span.0 - p.span.1).num_days().max(0);
-                let after = (p.span.0 - here.span.1).num_days().max(0);
-                let shared = (here.span.1.min(p.span.1) - here.span.0.max(p.span.0)).num_days();
-                (before + after, -shared.max(0), p.span.0)
+    let lanes = |p: &Placed| p.lane as i64 - here.lane as i64;
+    let gap = |p: &Placed| {
+        let before = (here.span.0 - p.span.1).num_days().max(0);
+        let after = (p.span.0 - here.span.1).num_days().max(0);
+        before + after
+    };
+    let shared = |p: &Placed| {
+        (here.span.1.min(p.span.1) - here.span.0.max(p.span.0))
+            .num_days()
+            .max(0)
+    };
+    placed
+        .iter()
+        .filter(|p| p.mark != from && allowed(p.mark))
+        .filter_map(|p| {
+            let along = (p.span.0 - here.span.0).num_days();
+            let distance = match step {
+                Step::Right if along > 0 => along + LANE_IN_DAYS * lanes(p).abs(),
+                Step::Left if along < 0 => -along + LANE_IN_DAYS * lanes(p).abs(),
+                Step::Down if lanes(p) > 0 => LANE_IN_DAYS * lanes(p) + gap(p),
+                Step::Up if lanes(p) < 0 => -LANE_IN_DAYS * lanes(p) + gap(p),
+                _ => return None,
             };
-            ahead
-                .into_iter()
-                .filter(|p| p.lane == lane)
-                .min_by_key(|p| apart(p))
-        }
-    }
-    .map(|p| p.mark)
+            Some(((distance, -shared(p), p.span.0, p.lane), p))
+        })
+        .min_by_key(|(key, _)| *key)
+        .map(|(_, p)| p.mark)
 }
 
 /// Where the arrows start with nothing selected: the top lane's first item
@@ -278,13 +271,14 @@ mod tests {
     }
 
     #[test]
-    fn the_arrows_go_along_the_lane_and_to_the_nearest_in_the_next() {
-        // A (2-4) and D (7-9) share lane 0; B (2-3) and C (5-7) are on lane 1
+    fn the_arrows_go_to_the_nearest_item_that_way_whatever_its_lane() {
+        // A (2-4) and D (8-9) share lane 0; B (2-3), C (5-6) and E (9-10) are on lane 1
         let entries = [
             entry(1, "A", 2, 4),
             entry(2, "B", 2, 3),
-            entry(3, "C", 5, 7),
-            entry(4, "D", 7, 9),
+            entry(3, "C", 5, 6),
+            entry(4, "D", 8, 9),
+            entry(5, "E", 9, 10),
         ];
         let arranged = arrange(&entries);
         let mark = |name: &str| {
@@ -295,20 +289,36 @@ mod tests {
                 .unwrap()
                 .mark
         };
+        let lane = |name: &str| {
+            arranged
+                .placed
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .lane
+        };
+        assert_eq!(
+            (lane("A"), lane("D"), lane("B"), lane("C"), lane("E")),
+            (0, 0, 1, 1, 1)
+        );
         let go = |from: &str, step| neighbour(&arranged.placed, mark(from), step, |_| true);
-        assert_eq!(go("A", Step::Right), Some(mark("D")));
-        assert_eq!(go("D", Step::Left), Some(mark("A")));
+        // three days on and a lane down is nearer than six days on in the same lane
+        assert_eq!(go("A", Step::Right), Some(mark("C")));
+        // nothing further along lane 0, so right goes down a lane
+        assert_eq!(go("D", Step::Right), Some(mark("E")));
+        assert_eq!(go("E", Step::Left), Some(mark("D")));
         assert_eq!(go("A", Step::Left), None);
         assert_eq!(go("A", Step::Up), None);
         // B overlaps A, so it is nearer than C
         assert_eq!(go("A", Step::Down), Some(mark("B")));
-        assert_eq!(go("D", Step::Down), Some(mark("C")));
-        assert_eq!(go("C", Step::Up), Some(mark("D")));
+        // E shares a day with D, C is a day short of it
+        assert_eq!(go("D", Step::Down), Some(mark("E")));
+        assert_eq!(go("C", Step::Up), Some(mark("A")));
         assert_eq!(first(&arranged.placed, |_| true), Some(mark("A")));
-        let not_d = |m: Mark| m != mark("D");
+        let not_c = |m: Mark| m != mark("C");
         assert_eq!(
-            neighbour(&arranged.placed, mark("A"), Step::Right, not_d),
-            None
+            neighbour(&arranged.placed, mark("A"), Step::Right, not_c),
+            Some(mark("D"))
         );
     }
 

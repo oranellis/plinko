@@ -134,7 +134,64 @@ pub fn ViewButton(
 ) -> impl IntoView {
     let open = RwSignal::new(false);
     crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
+    let flip = move |get: fn(ViewOptions) -> bool, set: fn(&mut ViewOptions, bool)| {
+        let mut o = options.get_untracked();
+        let on = !get(o);
+        set(&mut o, on);
+        on_change.run(o);
+    };
+    let mine = |o: ViewOptions| o.mine;
+    let set_mine = |o: &mut ViewOptions, on| {
+        *o = ViewOptions {
+            mine: on,
+            split: o.split && !on,
+        }
+    };
+    let split = |o: ViewOptions| o.split;
+    let set_split = |o: &mut ViewOptions, on| {
+        *o = ViewOptions {
+            split: on,
+            mine: o.mine && !on,
+        }
+    };
+    // v opens it and its letters choose, ahead of the page's own letters
+    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
+        use wasm_bindgen::JsCast;
+        if ev.ctrl_key() || ev.meta_key() || ev.alt_key() || ev.default_prevented() {
+            return;
+        }
+        let target = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let typing = target.is_some_and(|t| {
+            t.closest("input, textarea, select, .modal")
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        let Some(true) = open.try_get_untracked().map(|o| o || ev.key() == "v") else {
+            return;
+        };
+        if typing {
+            return;
+        }
+        match ev.key().as_str() {
+            "v" => open.update(|o| *o = !*o),
+            "l" => match list {
+                Some((listed, set_listed)) => {
+                    set_listed.run(!listed.get_untracked());
+                    open.set(false);
+                }
+                None => return,
+            },
+            "m" => flip(mine, set_mine),
+            "s" => flip(split, set_split),
+            _ => return,
+        }
+        ev.prevent_default();
+    });
     let toggle = move |label: &'static str,
+                       key: &'static str,
                        get: fn(ViewOptions) -> bool,
                        set: fn(&mut ViewOptions, bool)| {
         view! {
@@ -143,14 +200,10 @@ pub fn ViewButton(
                 class="viewopt"
                 class:on=move || get(options.get())
                 aria-pressed=move || get(options.get()).to_string()
-                on:click=move |_| {
-                    let mut o = options.get_untracked();
-                    let on = !get(o);
-                    set(&mut o, on);
-                    on_change.run(o);
-                }
+                on:click=move |_| flip(get, set)
             >
                 {label}
+                <kbd>{key}</kbd>
             </button>
         }
     };
@@ -164,7 +217,7 @@ pub fn ViewButton(
                 class="toolbar-btn"
                 class:active=move || open.get()
                 class:lit=filtered
-                title="View options"
+                title="View options (v)"
                 aria-label="View options"
                 aria-expanded=move || open.get().to_string()
                 on:click=move |_| open.update(|o| *o = !*o)
@@ -186,11 +239,12 @@ pub fn ViewButton(
                             }
                         >
                             "List view"
+                            <kbd>"l"</kbd>
                         </button>
                         <hr class="viewsep" />
                     })}
-                    {toggle("My items", |o| o.mine, |o, on| *o = ViewOptions { mine: on, split: o.split && !on })}
-                    {toggle("Split by person", |o| o.split, |o, on| *o = ViewOptions { split: on, mine: o.mine && !on })}
+                    {toggle("My items", "m", mine, set_mine)}
+                    {toggle("Split by person", "s", split, set_split)}
                 </div>
             </Show>
         </div>

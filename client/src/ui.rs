@@ -620,6 +620,72 @@ pub fn Status() -> impl IntoView {
 
 // window_listener {{{
 /// Removed when the current owner is cleaned up
+/// The arrow keys move focus between the elements `selector` finds, to the nearest one that way
+/// on the screen, a step across counting double; with none of them focused, to the first. Not
+/// while typing or with a window open.
+pub fn arrows_between(selector: &'static str) {
+    use wasm_bindgen::JsCast;
+    window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
+        let (dx, dy) = match ev.key().as_str() {
+            "ArrowLeft" => (-1.0, 0.0),
+            "ArrowRight" => (1.0, 0.0),
+            "ArrowUp" => (0.0, -1.0),
+            "ArrowDown" => (0.0, 1.0),
+            _ => return,
+        };
+        if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+            return;
+        }
+        let target = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let typing = target.is_some_and(|t| {
+            t.closest("input, textarea, select, .modal")
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        if typing || crate::plan::window_open() {
+            return;
+        }
+        let Ok(found) = document().query_selector_all(selector) else {
+            return;
+        };
+        let all: Vec<web_sys::HtmlElement> = (0..found.length())
+            .filter_map(|i| found.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+            .collect();
+        let active = document().active_element();
+        let here = active.as_ref().and_then(|a| {
+            all.iter()
+                .find(|e| a.is_same_node(Some(e)) || e.contains(Some(a)))
+        });
+        let centre = |e: &web_sys::HtmlElement| {
+            let r = e.get_bounding_client_rect();
+            (r.left() + r.width() / 2.0, r.top() + r.height() / 2.0)
+        };
+        let to = match here {
+            None => all.first(),
+            Some(here) => {
+                let (x, y) = centre(here);
+                all.iter()
+                    .filter(|e| !e.is_same_node(Some(here)))
+                    .filter_map(|e| {
+                        let (ex, ey) = centre(e);
+                        let along = (ex - x) * dx + (ey - y) * dy;
+                        let across = ((ex - x) * dy).abs() + ((ey - y) * dx).abs();
+                        (along > 1.0).then_some((along + 2.0 * across, e))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, e)| e)
+            }
+        };
+        if let Some(to) = to {
+            ev.prevent_default();
+            let _ = to.focus();
+        }
+    });
+}
+
 pub fn window_listener<E>(event: &'static str, handler: impl FnMut(E) + 'static)
 where
     E: wasm_bindgen::convert::FromWasmAbi + 'static,

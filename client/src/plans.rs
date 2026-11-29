@@ -156,6 +156,7 @@ pub fn Plans() -> impl IntoView {
         })
     });
     let creating = RwSignal::new(false);
+    crate::ui::arrows_between(".page a.card");
     view! {
         <div class="bar">
             <h1>"Plans"</h1>
