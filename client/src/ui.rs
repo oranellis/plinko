@@ -122,6 +122,11 @@ pub fn Modal(
                 tabindex="-1"
                 node_ref=modal
                 on:click=|ev| ev.stop_propagation()
+                on:keydown=move |ev| {
+                    if let Some(modal) = modal.get_untracked() {
+                        keep_focus_in(&modal, &ev);
+                    }
+                }
             >
                 {(!bare).then(|| view! {
                     <header>
@@ -132,6 +137,49 @@ pub fn Modal(
                 <div class="body">{children()}</div>
             </div>
         </div>
+    }
+}
+// }}}
+
+// keep_focus_in {{{
+/// Tab past either end of a window comes back round to its other end, so the page behind it
+/// never has focus while it is open
+fn keep_focus_in(window: &web_sys::HtmlElement, ev: &web_sys::KeyboardEvent) {
+    use wasm_bindgen::JsCast;
+    if ev.key() != "Tab" || ev.default_prevented() {
+        return;
+    }
+    let Ok(found) = window.query_selector_all(
+        "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), \
+         textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    ) else {
+        return;
+    };
+    let stops: Vec<web_sys::HtmlElement> = (0..found.length())
+        .filter_map(|i| found.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .filter(|e| {
+            let r = e.get_bounding_client_rect();
+            e.tab_index() >= 0 && r.width() > 0.0 && r.height() > 0.0
+        })
+        .filter(|e| !e.is_same_node(Some(window)))
+        .collect();
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+        ev.prevent_default();
+        return;
+    };
+    let active = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.active_element());
+    let on = |e: &web_sys::HtmlElement| active.as_ref().is_some_and(|a| e.is_same_node(Some(a)));
+    let outside = !stops.iter().any(on);
+    let wrap_to = match ev.shift_key() {
+        true if on(first) || outside => Some(last),
+        false if on(last) || outside => Some(first),
+        _ => None,
+    };
+    if let Some(to) = wrap_to {
+        ev.prevent_default();
+        let _ = to.focus();
     }
 }
 // }}}

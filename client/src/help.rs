@@ -281,7 +281,7 @@ fn HelpWindow(on_close: Callback<()>) -> impl IntoView {
                         </button>
                     }).collect_view()}
                 </nav>
-                <div class="helppage">
+                <div class="helppage" tabindex="0">
                     {move || PAGES[page.get()].1.iter().map(|(heading, modes)| view! {
                         <h3>{*heading}</h3>
                         {modes.iter().map(|(shown, mode, keys)| view! {
