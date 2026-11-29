@@ -53,6 +53,7 @@ fn Profile() -> impl IntoView {
             name: (name != old_name && !name.trim().is_empty()).then_some(name),
             email: (email != old_email && !email.trim().is_empty()).then_some(email),
             role: None,
+            tags: None,
         };
         if patch.name.is_some() || patch.email.is_some() {
             sync.send(TenantUpdateType::User(Crud::Update(patch)));

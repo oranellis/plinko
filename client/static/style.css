@@ -706,3 +706,67 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
   .hours .cell.none { width: 6px; }
   .workerwin .list .row { gap: 4px; }
 }
+
+/* groups and tags on the people page: boxes with faces under their names, groups inside their
+   parents, packed into as many columns as fit */
+.board { columns: 280px; column-gap: 12px; }
+.board > .box { break-inside: avoid; margin-bottom: 12px; }
+.box { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.box .box { background: var(--soft); }
+.box > header { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; }
+.box > header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--title); }
+.box > header .actions-right { opacity: 0; transition: opacity 0.15s; }
+.box:hover > header .actions-right, .box > header .actions-right:focus-within { opacity: 1; }
+.box > header button.icon { width: 26px; height: 26px; }
+.box > .faces:empty { display: none; }
+.box > .inner { display: flex; flex-wrap: wrap; gap: 8px; }
+.box > .inner > .box { flex: 1 1 160px; min-width: 0; }
+.faces { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.small.warn { color: #ff9800; }
+
+/* the name of whoever's face the pointer is on, where the chart names what it is on */
+.hovercard { position: fixed; left: 12px; bottom: 12px; z-index: 1200; display: flex; align-items: center; gap: 10px; max-width: min(320px, calc(100vw - 24px)); padding: 8px 14px 8px 8px; background: #181818; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); pointer-events: none; }
+.hovercard > div { display: grid; min-width: 0; }
+.hovercard strong { color: var(--title); overflow-wrap: anywhere; }
+
+/* a person's tags: those they have lit */
+.tagchips .chip { font-size: 12px; padding: 3px 10px; min-height: 0; border: 1px solid transparent; color: var(--muted); }
+.tagchips .chip.on { color: var(--title); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); }
+.tagchips .chip:disabled { opacity: 1; cursor: default; }
+
+/* the plan's people: faces that come off with a cross on hover, and cards to add more */
+.planpeople { gap: 8px; margin-bottom: 10px; }
+.facetile { position: relative; display: inline-flex; }
+.facetile .untie { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; min-height: 0; padding: 0; display: none; place-items: center; font-size: 10px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line); color: var(--text); }
+.facetile:hover .untie, .facetile .untie:focus { display: grid; }
+.facetile .untie:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+.addpeople { display: grid; gap: 8px; max-width: 900px; }
+.addpeople input.search { margin: 0; max-width: 360px; }
+.addpeople .personcards { max-height: 420px; overflow-y: auto; }
+
+/* the workers card: a collection's mark where a person's face goes */
+.facebtn.collectionmark { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); }
+.adds button.add { white-space: nowrap; }
+
+/* the window that picks a collection */
+.collectwin { display: grid; gap: 14px; }
+.collectwin section { display: grid; gap: 6px; min-width: 0; }
+.collectwin h3 { margin: 0; font-size: 12px; color: #999; text-transform: uppercase; letter-spacing: 0.04em; }
+.collectwin input.search { margin: 0; }
+.collectwin .chips { align-items: center; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.collectwin .chips:empty { display: flex; }
+.collectwin .chips input.search { flex: 1; min-width: 140px; border: 0; background: none; padding: 4px; }
+.collectwin .chip { display: inline-flex; align-items: center; min-height: 0; padding: 3px 10px; font-size: 13px; color: var(--title); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); border: 1px solid var(--accent); }
+.collectwin .chip:hover { border-color: var(--danger); }
+.picklist { list-style: none; margin: 0; padding: 4px; max-height: 168px; overflow-y: auto; display: grid; gap: 1px; align-content: start; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.picklist li button { width: 100%; min-height: 0; padding: 6px 8px; text-align: left; font-size: 14px; background: none; color: var(--text); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picklist li button:hover { background: var(--raised); }
+.picklist li button.at { background: var(--raised); box-shadow: inset 3px 0 0 var(--accent); }
+.picklist li button.on { color: var(--title); font-weight: 600; }
+.picklist li button.on::after { content: " ✓"; color: var(--accent-hover); }
+.picklist li.none { padding: 6px 8px; font-size: 13px; color: var(--faint); }
+.matches { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--ok) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.matches.nobody { background: color-mix(in srgb, #ff9800 10%, var(--panel)); border-color: color-mix(in srgb, #ff9800 40%, var(--line)); }
+.matches .faces:empty { display: none; }
+.keyhint { margin: 0; color: var(--faint); }
+.choicebar { display: flex; justify-content: flex-end; gap: 8px; }

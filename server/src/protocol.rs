@@ -76,6 +76,7 @@ impl Created {
         match update {
             TenantUpdateType::User(Crud::Add(new)) => Some(Created::Item(new.id)),
             TenantUpdateType::UserGroup(Crud::Add(new)) => Some(Created::Item(new.id)),
+            TenantUpdateType::Tag(Crud::Add(new)) => Some(Created::Item(new.id)),
             TenantUpdateType::Plan(PlanTenantUpdate::Add(new)) => Some(Created::Plan(new.id)),
             TenantUpdateType::Plan(PlanTenantUpdate::Update(_, inner)) => match &**inner {
                 PlanUpdate::Task(Crud::Add(new)) => Some(Created::Item(new.id)),

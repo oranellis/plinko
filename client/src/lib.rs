@@ -3,6 +3,7 @@ mod api;
 mod availability;
 mod card;
 mod chart_edit;
+mod collection;
 mod context;
 mod data;
 mod datepicker;

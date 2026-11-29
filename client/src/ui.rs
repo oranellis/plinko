@@ -365,7 +365,10 @@ pub fn List(
     #[prop(into)] add: String,
     #[prop(into)] count: Signal<usize>,
     on_add: Callback<()>,
-    /// An icon button beside the add button
+    /// A second add button: its words, title and action
+    #[prop(optional)]
+    also: Option<(&'static str, &'static str, Callback<()>)>,
+    /// An icon button beside the add buttons
     #[prop(optional)]
     extra: Option<(IconKind, &'static str, Callback<()>)>,
     children: Children,
@@ -381,6 +384,9 @@ pub fn List(
             </div>
             <div class="adds">
                 <button type="button" class="add" on:click=move |_| on_add.run(())>{format!("+ {add}")}</button>
+                {also.map(|(words, title, on_click)| view! {
+                    <button type="button" class="add" title=title on:click=move |_| on_click.run(())>{words}</button>
+                })}
                 {extra.map(|(kind, label, on_click)| view! { <IconButton kind=kind label=label on_click=on_click /> })}
             </div>
         </div>

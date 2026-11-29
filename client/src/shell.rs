@@ -156,6 +156,7 @@ pub fn Shell() -> impl IntoView {
             <Toast />
             <Finder />
             <PersonWindowView />
+            <crate::person::HoverCard />
             <crate::popup::PopupView />
             <main class="page">
                 {move || match page.get() {

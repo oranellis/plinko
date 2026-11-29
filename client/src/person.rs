@@ -6,7 +6,10 @@ use leptos::{html, prelude::*};
 use plinko::{
     availability::{rule::DEFAULT_RULE, rule_set::RuleSet, workload::Workload},
     common::crud::Crud,
-    multitenancy::{tenant_update::TenantUpdateType, user::Role},
+    multitenancy::{
+        tenant_update::TenantUpdateType,
+        user::{Role, TenantLoginUserPatch},
+    },
 };
 use uuid::Uuid;
 
@@ -40,9 +43,14 @@ const FACES: [&str; 8] = [
 #[derive(Clone, Copy)]
 pub struct PersonWindow(pub RwSignal<Option<Uuid>>);
 
+/// The person whose face the pointer is on, named in the corner
+#[derive(Clone, Copy)]
+pub struct HoveredPerson(pub RwSignal<Option<Uuid>>);
+
 pub fn provide_person_window() -> RwSignal<Option<Uuid>> {
     let open = RwSignal::new(None);
     provide_context(PersonWindow(open));
+    provide_context(HoveredPerson(RwSignal::new(None)));
     open
 }
 
@@ -292,6 +300,78 @@ pub fn Face(
 }
 // }}}
 
+// FaceButton {{{
+/// Names them in the corner while the pointer is on it, and opens their card
+#[component]
+pub fn FaceButton(
+    id: Uuid,
+    #[prop(into)] name: String,
+    #[prop(default = 28)] size: u32,
+) -> impl IntoView {
+    let open = use_open_person();
+    let hovered = expect_context::<HoveredPerson>().0;
+    let gone = move || {
+        hovered.try_update(|h| {
+            if *h == Some(id) {
+                *h = None;
+            }
+        });
+    };
+    on_cleanup(gone);
+    let label = name.clone();
+    view! {
+        <button
+            type="button"
+            class="facebtn"
+            aria-label=label
+            on:click=move |ev| {
+                ev.stop_propagation();
+                let_go(&ev);
+                open.run(id);
+            }
+            on:pointerenter=move |_| hovered.set(Some(id))
+            on:pointerleave=move |_| gone()
+        >
+            <Face id=id name=name size=size />
+        </button>
+    }
+}
+
+// }}}
+
+// HoverCard {{{
+/// The name of the person whose face the pointer is on, in the bottom left corner
+#[component]
+pub fn HoverCard() -> impl IntoView {
+    let hovered = expect_context::<HoveredPerson>().0;
+    let sync = use_sync();
+    move || {
+        let id = hovered.get()?;
+        let (name, tags) = sync.tenant.with(|t| {
+            let t = t.as_ref()?;
+            let user = t.users().get(&id)?;
+            let mut tags: Vec<String> = user
+                .tags()
+                .iter()
+                .filter_map(|tag| Some(t.tags().get(tag)?.name().to_string()))
+                .collect();
+            tags.sort();
+            Some((user.name().to_string(), tags))
+        })?;
+        Some(view! {
+            <div class="hovercard" aria-hidden="true">
+                <Face id=id name=name.clone() size=32 />
+                <div>
+                    <strong>{name}</strong>
+                    {(!tags.is_empty()).then(|| view! { <span class="small">{tags.join(", ")}</span> })}
+                </div>
+            </div>
+        })
+    }
+}
+
+// }}}
+
 // PersonButton {{{
 #[component]
 pub fn PersonButton(id: Uuid, #[prop(into)] name: String) -> impl IntoView {
@@ -377,6 +457,7 @@ pub fn PersonView(
                 </header>
                 <Booked who=who />
                 <HoursStrip who=who editable=Signal::derive(can_edit) />
+                <TagsPart who=who admin=Signal::derive(admin) />
                 // your own details are in your preferences, so the card at the top of the people
                 // page has nothing to add, and your window points there
                 <Show when=move || can_edit() && !(yours() && on_close.is_none())>
@@ -416,6 +497,77 @@ pub fn PersonView(
             {move || editing.get().map(|mode| view! {
                 <PersonForm which=Some(who) mode=mode on_close=Callback::new(move |()| editing.set(None)) />
             })}
+        </Show>
+    }
+}
+// }}}
+
+// TagsPart {{{
+/// What they can do. An admin gives and takes tags with a click, everyone sees those they have.
+#[component]
+fn TagsPart(who: Uuid, admin: Signal<bool>) -> impl IntoView {
+    let sync = use_sync();
+    let tags = Memo::new(move |_| {
+        sync.tenant
+            .with(|t| {
+                let t = t.as_ref()?;
+                let held = t.users().get(&who)?.tags();
+                let mut all: Vec<(Uuid, String, bool)> = t
+                    .tags()
+                    .iter()
+                    .map(|(id, tag)| (*id, tag.name().to_string(), held.contains(id)))
+                    .collect();
+                all.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+                Some(all)
+            })
+            .unwrap_or_default()
+    });
+    let shown = Memo::new(move |_| {
+        let everything = admin.get();
+        tags.get()
+            .into_iter()
+            .filter(|t| everything || t.2)
+            .collect::<Vec<_>>()
+    });
+    let toggle = move |tag: Uuid| {
+        let next = sync.tenant.with_untracked(|t| {
+            let mut held = t.as_ref()?.users().get(&who)?.tags().clone();
+            if !held.remove(&tag) {
+                held.insert(tag);
+            }
+            Some(held)
+        });
+        let Some(next) = next else { return };
+        let patch = TenantLoginUserPatch {
+            id: who,
+            name: None,
+            email: None,
+            role: None,
+            tags: Some(next),
+        };
+        sync.send(TenantUpdateType::User(Crud::Update(patch)));
+    };
+    view! {
+        <Show when=move || admin.get() || shown.with(|s| !s.is_empty())>
+            <section class="person-part">
+                <div class="person-part-head">
+                    <h3>{move || if admin.get() { "Tags (click to give or take)" } else { "Tags" }}</h3>
+                </div>
+                <div class="chips tagchips">
+                    {move || shown.get().into_iter().map(|(id, name, on)| view! {
+                        <button
+                            type="button"
+                            class="chip"
+                            class:on=on
+                            disabled=move || !admin.get()
+                            on:click=move |_| toggle(id)
+                        >{name}</button>
+                    }).collect_view()}
+                    <Show when=move || shown.with(Vec::is_empty)>
+                        <span class="small">"No tags yet. Make them on the People page."</span>
+                    </Show>
+                </div>
+            </section>
         </Show>
     }
 }

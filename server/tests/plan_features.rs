@@ -400,7 +400,7 @@ fn plan_users_hold_tags_by_id() {
 // record {{{
 fn record(plan: &mut Plan, task: Uuid, workers: &[(Worker, Assignee)]) -> PlinkoResult<()> {
     let patch = TaskPatch {
-        actual_workers: Some(workers.iter().copied().collect()),
+        actual_workers: Some(workers.iter().cloned().collect()),
         ..task_patch(task)
     };
     patch_task(plan, patch)
@@ -413,7 +413,10 @@ fn the_person_who_did_the_work_is_recorded_per_requested_worker() {
     let mut plan = new_plan();
     let task = add_task(&mut plan, Parent::Plan);
     let allocate = |plan: &mut Plan, slots: &[Worker]| {
-        let allocations = slots.iter().map(|w| (*w, Workload::new_const(4))).collect();
+        let allocations = slots
+            .iter()
+            .map(|w| (w.clone(), Workload::new_const(4)))
+            .collect();
         let patch = TaskPatch {
             allocations: Some(allocations),
             ..task_patch(task)
@@ -424,9 +427,9 @@ fn the_person_who_did_the_work_is_recorded_per_requested_worker() {
     let person = Assignee::User(Uuid::new_v4());
 
     // only workers the task asks for can have someone recorded
-    assert!(record(&mut plan, task, &[(slot, person)]).is_err());
-    allocate(&mut plan, &[slot]).unwrap();
-    record(&mut plan, task, &[(slot, person)]).unwrap();
+    assert!(record(&mut plan, task, &[(slot.clone(), person)]).is_err());
+    allocate(&mut plan, std::slice::from_ref(&slot)).unwrap();
+    record(&mut plan, task, &[(slot.clone(), person)]).unwrap();
     assert_eq!(plan.tasks()[&task].actual_workers()[&slot], person);
 
     // the worker cannot be dropped from the task while someone is recorded for it

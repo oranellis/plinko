@@ -11,19 +11,15 @@ use plinko::{
     multitenancy::{
         tenant::Tenant,
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
-        user::{NewTenantLoginUser, Role},
+        user::{NewTenantLoginUser, Role, TenantLoginUserPatch},
     },
     planner::items::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{NewTask, TaskPatch, Worker},
+        task::{Collection, NewTask, TaskPatch, Worker},
     },
-    planner::resources::{
-        tag::NewTag,
-        target::NewTarget,
-        user::{NewPlanUser, PlanUserDataPatch},
-    },
+    planner::resources::{tag::NewTag, target::NewTarget, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler,
 };
@@ -98,6 +94,32 @@ fn main() {
             id
         })
         .collect();
+    // four tags, a person has the one that is their position modulo four
+    let tags: Vec<Uuid> = (0..4)
+        .map(|k| {
+            let id = Uuid::from_u128(u128::MAX - k);
+            let new = NewTag {
+                id,
+                name: format!("Tag {k}"),
+            };
+            apply(&mut tenant, root, TenantUpdateType::Tag(Crud::Add(new)));
+            id
+        })
+        .collect();
+    for (i, person) in people.iter().enumerate() {
+        let patch = TenantLoginUserPatch {
+            id: *person,
+            name: None,
+            email: None,
+            role: None,
+            tags: Some([tags[i % 4]].into()),
+        };
+        apply(
+            &mut tenant,
+            root,
+            TenantUpdateType::User(Crud::Update(patch)),
+        );
+    }
     for _ in 0..plans {
         let plan = ShortId::from_str_checked(&format!("plan{:04}", ids.0)).unwrap();
         ids.0 += 1;
@@ -120,25 +142,9 @@ fn main() {
                 PlanUpdate::User(Crud::Add(NewPlanUser { id: *person })),
             );
         }
-        let tags: Vec<Uuid> = (0..4)
-            .map(|_| {
-                let id = ids.next();
-                send(
-                    &mut tenant,
-                    PlanUpdate::Tag(Crud::Add(NewTag {
-                        id,
-                        name: "Tag".to_string(),
-                    })),
-                );
-                id
-            })
-            .collect();
-        for (i, person) in people.iter().enumerate() {
-            let patch = PlanUserDataPatch {
-                id: *person,
-                tags: Some([tags[i % 4]].into()),
-            };
-            send(&mut tenant, PlanUpdate::User(Crud::Update(patch)));
+        // the ids plan tags took, so tasks keep theirs
+        for _ in 0..4 {
+            ids.next();
         }
         let mut tasks: Vec<Uuid> = Vec::new();
         for i in 0..per_plan {
@@ -157,7 +163,7 @@ fn main() {
                 }
             }
             let worker = match random.below(3) {
-                0 => Worker::Tag(tags[random.below(4) as usize]),
+                0 => Worker::Collection(Collection::new(None, [tags[random.below(4) as usize]])),
                 _ => Worker::User(people[random.below(20) as usize]),
             };
             let hours = Workload::new_const([4, 8][random.below(2) as usize]);

@@ -116,9 +116,14 @@ impl Draft {
             _ => None,
         };
         let mut allocations: Vec<(Worker, u8)> = task
-            .map(|t| t.allocations().iter().map(|(w, h)| (*w, h.get())).collect())
+            .map(|t| {
+                t.allocations()
+                    .iter()
+                    .map(|(w, h)| (w.clone(), h.get()))
+                    .collect()
+            })
             .unwrap_or_default();
-        allocations.sort_by_key(|(w, _)| forms::worker_value(*w));
+        allocations.sort_by_key(|(w, _)| forms::worker_value(w));
         Some(Self {
             node,
             new: false,

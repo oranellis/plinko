@@ -14,6 +14,11 @@ pub struct PlanUserData {
 
 // impl User{{{
 impl PlanUserData {
+    /// Takes its tags, which are the tenant's now
+    pub(crate) fn take_tags(&mut self) -> HashSet<Uuid> {
+        std::mem::take(&mut self.tags)
+    }
+
     pub fn tags(&self) -> &HashSet<Uuid> {
         &self.tags
     }

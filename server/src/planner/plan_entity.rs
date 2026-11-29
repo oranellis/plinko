@@ -104,9 +104,9 @@ macro_rules! plan_item {
 }
 
 plan_item!(Task, Task, NewTask, TaskPatch, tasks,
-    workers: |t: &Task| t.allocations().keys().copied().collect(),
+    workers: |t: &Task| t.allocations().keys().cloned().collect(),
     affinities: |t: &Task| t.affinities().iter().copied().collect(),
-    recorded: |t: &Task| t.actual_workers().keys().copied().collect());
+    recorded: |t: &Task| t.actual_workers().keys().cloned().collect());
 plan_item!(
     Milestone,
     Milestone,

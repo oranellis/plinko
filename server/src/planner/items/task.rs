@@ -40,6 +40,27 @@ pub struct Task {
 
 // impl Task {{{
 impl Task {
+    /// Gives every worker it asks for or has recorded as `f` makes it, and whether any changed
+    pub(crate) fn map_workers(&mut self, f: impl Fn(&Worker) -> Worker) -> bool {
+        let mut changed = false;
+        let mut mapped = |w: &Worker| {
+            let to = f(w);
+            changed |= to != *w;
+            to
+        };
+        self.allocations = self
+            .allocations
+            .iter()
+            .map(|(w, h)| (mapped(w), *h))
+            .collect();
+        self.actual_workers = self
+            .actual_workers
+            .iter()
+            .map(|(w, a)| (mapped(w), *a))
+            .collect();
+        changed
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -140,13 +161,13 @@ impl Patchable<TaskPatch> for Task {
             self.dependencies = PlanNode::merged(d)
         }
         if let Some(a) = patch.allocations {
-            self.allocations = a
+            self.allocations = current(a)
         }
         if let Some(a) = patch.affinities {
             self.affinities = a
         }
         if let Some(w) = patch.actual_workers {
-            self.actual_workers = w
+            self.actual_workers = current(w)
         }
         if let Some(p) = patch.persistent_state {
             self.persistent_state = p
@@ -192,13 +213,49 @@ pub enum Status {
     Dropped,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Worker {
+    /// Read from old data only, and made a collection of the tag when applied
     Tag(Uuid),
     User(Uuid),
+    /// Read from old data only, and made a collection of the group when applied
     UserGroup(Uuid),
     /// Always free, available per the plan's default availability
     Placeholder,
+    Collection(Collection),
+}
+
+/// Anyone in the plan who is in the group, or anyone in the plan without one, and has all the tags
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Collection {
+    pub group: Option<Uuid>,
+    /// Sorted, with no repeats
+    pub tags: Vec<Uuid>,
+}
+
+impl Collection {
+    pub fn new(group: Option<Uuid>, tags: impl IntoIterator<Item = Uuid>) -> Self {
+        let mut tags: Vec<Uuid> = tags.into_iter().collect();
+        tags.sort();
+        tags.dedup();
+        Self { group, tags }
+    }
+}
+
+impl Worker {
+    /// What the old kinds of worker are now
+    pub fn current(self) -> Self {
+        match self {
+            Worker::Tag(tag) => Worker::Collection(Collection::new(None, [tag])),
+            Worker::UserGroup(group) => Worker::Collection(Collection::new(Some(group), [])),
+            Worker::Collection(c) => Worker::Collection(Collection::new(c.group, c.tags)),
+            other => other,
+        }
+    }
+}
+
+fn current<V>(workers: HashMap<Worker, V>) -> HashMap<Worker, V> {
+    workers.into_iter().map(|(w, v)| (w.current(), v)).collect()
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ use plinko::{
     multitenancy::{
         tenant::Tenant,
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
-        user::{NewTenantLoginUser, Role},
+        user::{NewTenantLoginUser, Role, TenantLoginUserPatch},
     },
     planner::items::{
         dependency::PlanNode,
@@ -25,14 +25,11 @@ use plinko::{
         parent::Parent,
         plan_buffer::{NewPlanBuffer, PlanBufferPatch},
         plan_delay::{NewPlanDelay, PlanDelayPatch},
-        task::{Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker},
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
     planner::resources::{
-        affinity::NewAffinity,
-        tag::NewTag,
-        target::NewTarget,
-        user::{NewPlanUser, PlanUserDataPatch},
+        affinity::NewAffinity, tag::NewTag, target::NewTarget, user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler::{
@@ -153,13 +150,18 @@ impl World {
             id,
             name: "Tag".to_string(),
         };
-        self.plan_update(PlanUpdate::Tag(Crud::Add(new)));
+        self.apply(TenantUpdateType::Tag(Crud::Add(new)));
         for user in holders {
-            let patch = PlanUserDataPatch {
+            let mut tags = self.tenant.users()[user].tags().clone();
+            tags.insert(id);
+            let patch = TenantLoginUserPatch {
                 id: *user,
-                tags: Some([id].into()),
+                name: None,
+                email: None,
+                role: None,
+                tags: Some(tags),
             };
-            self.plan_update(PlanUpdate::User(Crud::Update(patch)));
+            self.apply(TenantUpdateType::User(Crud::Update(patch)));
         }
         id
     }
@@ -176,8 +178,10 @@ impl World {
             parent,
         };
         self.plan_update(PlanUpdate::Task(Crud::Add(new)));
-        let allocations: HashMap<Worker, Workload> =
-            who.iter().map(|&(w, hours)| (w, h(hours))).collect();
+        let allocations: HashMap<Worker, Workload> = who
+            .iter()
+            .map(|(w, hours)| (w.clone(), h(*hours)))
+            .collect();
         self.patch(id, |p| {
             p.duration = Some(duration);
             p.allocations = Some(allocations);
@@ -318,6 +322,14 @@ impl World {
 
 fn user(id: Uuid) -> Worker {
     Worker::User(id)
+}
+
+fn tagged(tag: Uuid) -> Worker {
+    Worker::Collection(Collection::new(None, [tag]))
+}
+
+fn grouped(group: Uuid) -> Worker {
+    Worker::Collection(Collection::new(Some(group), []))
 }
 
 fn node(id: Uuid) -> PlanNode {
@@ -760,10 +772,10 @@ fn tags_and_groups_pick_whoever_finishes_first() {
     world.patch(busy, |p| {
         p.time_constraint = Some(TimeConstraint::Fixed(d(1)).into())
     });
-    let by_tag = world.task(1, &[(Worker::Tag(tag), 8)], &[]);
+    let by_tag = world.task(1, &[(tagged(tag), 8)], &[]);
     let state = world.solve();
     assert_eq!(
-        state.tasks[&by_tag].workers[&Worker::Tag(tag)],
+        state.tasks[&by_tag].workers[&tagged(tag)],
         Assignee::User(bob)
     );
     assert_eq!(span(&state, by_tag), (d(1), d(2)));
@@ -777,12 +789,9 @@ fn tags_and_groups_pick_whoever_finishes_first() {
         users: [carol].into(),
     };
     world.apply(TenantUpdateType::UserGroup(Crud::Add(new)));
-    world.plan_update(PlanUpdate::UserGroup(Crud::Add(
-        plinko::planner::resources::user::NewPlanUserGroup { id: group },
-    )));
-    let by_group = world.task(1, &[(Worker::UserGroup(group), 8)], &[]);
+    let by_group = world.task(1, &[(grouped(group), 8)], &[]);
     let state = world.solve();
-    let picked = state.tasks[&by_group].workers[&Worker::UserGroup(group)];
+    let picked = state.tasks[&by_group].workers[&grouped(group)];
     assert_eq!(picked, Assignee::User(carol));
 }
 // }}}
@@ -830,7 +839,7 @@ fn what_cannot_be_scheduled_says_why() {
     let nobody = world.tag(&[]);
     // bob never works
     world.weekly_hours(bob, [0; 7]);
-    let no_one = world.task(1, &[(Worker::Tag(nobody), 8)], &[]);
+    let no_one = world.task(1, &[(tagged(nobody), 8)], &[]);
     let no_time = world.task(1, &[(user(bob), 8)], &[]);
     let behind = world.task(1, &[(user(alice), 8)], &[after(node(no_one))]);
     let first = world.task(1, &[(user(alice), 8)], &[]);
@@ -861,7 +870,7 @@ fn what_is_in_a_group_waits_for_the_group_whatever_else_it_depends_on() {
     let member = world.task_in(Parent::Node(group), 1, &[], &[after(node(early))]);
     let hollow = world.group(&[]);
     let nobody = world.tag(&[]);
-    let stuck = world.task(1, &[(Worker::Tag(nobody), 8)], &[]);
+    let stuck = world.task(1, &[(tagged(nobody), 8)], &[]);
     let inside = world.task_in(Parent::Node(hollow), 1, &[], &[after(node(stuck))]);
     let state = world.solve();
     assert_eq!(span(&state, early), (d(1), d(2)));
@@ -967,7 +976,7 @@ fn empty_groups_last_three_calendar_days_and_groups_of_unscheduled_members_are_u
     let after_empty = world.task(1, &[], &[after(PlanNode::TaskGroup(empty))]);
     let hollow = world.group(&[]);
     let nobody = world.tag(&[]);
-    world.task_in(Parent::Node(hollow), 1, &[(Worker::Tag(nobody), 8)], &[]);
+    world.task_in(Parent::Node(hollow), 1, &[(tagged(nobody), 8)], &[]);
     let state = world.solve();
     // three calendar days from the Sunday before, and the task after it works that Wednesday
     assert_eq!(state.task_groups[&empty].date_range.end(), d(3));
@@ -1050,7 +1059,7 @@ fn build(world: &mut World) -> PlanVolatileState {
     let mut previous = None;
     for i in 0..12u32 {
         let who = if i % 3 == 0 {
-            Worker::Tag(tag)
+            tagged(tag)
         } else {
             user(people[(i % 3) as usize])
         };
@@ -1082,7 +1091,7 @@ fn a_snapshot_of_a_tenant_schedules_the_same() {
     let (alice, bob) = (world.user(), world.user());
     world.weekly_hours(bob, [4, 4, 4, 4, 4, 0, 0]);
     let tag = world.tag(&[alice, bob]);
-    let first = world.task(2, &[(Worker::Tag(tag), 4), (user(alice), 4)], &[]);
+    let first = world.task(2, &[(tagged(tag), 4), (user(alice), 4)], &[]);
     world.patch(first, |p| {
         p.time_constraint = Some(TimeConstraint::Latest(d(9)).into())
     });

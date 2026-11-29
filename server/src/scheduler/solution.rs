@@ -62,7 +62,7 @@ impl Solution {
             };
             let people = work.slots.iter().zip(&placed.rows);
             let people = people.filter_map(|(slot, row)| match table.key(*row) {
-                RowKey::User(user) => Some((slot.worker, user)),
+                RowKey::User(user) => Some((slot.worker.clone(), user)),
                 _ => None,
             });
             let placing = Placing {

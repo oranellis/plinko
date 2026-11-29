@@ -215,7 +215,7 @@ fn hints(net: &Network, table: &Table, overrides: &Overrides) -> Hints {
         hints.after.extend(pairs);
     }
     for ((arc, slot), row) in &overrides.people {
-        let worker = net.arc(*arc).work().map(|w| w.slots[*slot].worker);
+        let worker = net.arc(*arc).work().map(|w| w.slots[*slot].worker.clone());
         if let (Some(worker), RowKey::User(user)) = (worker, table.key(*row)) {
             hints.people.push((item_of(net, *arc), worker, user));
         }

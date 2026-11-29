@@ -33,6 +33,8 @@ pub struct EditKeys {
     /// The workers card row the keys are on, and a row whose worker list should open
     pub workers: RwSignal<Option<usize>>,
     pub open_row: RwSignal<Option<usize>>,
+    /// Opens the window that adds workers by collection
+    pub collect: RwSignal<bool>,
     pub statuses: RwSignal<bool>,
     pub typing: RwSignal<bool>,
     pub searching: RwSignal<bool>,
@@ -179,7 +181,7 @@ impl EditKeys {
                         return true;
                     };
                     self.staff(&|a, at| {
-                        a.push((next, 4));
+                        a.push((next.clone(), 4));
                         *at = a.len() - 1;
                     });
                     self.open_row.set(self.workers.get_untracked());
@@ -196,6 +198,7 @@ impl EditKeys {
                 }),
                 // open the row's worker list with the cursor in its search
                 'c' => self.open_row.set(self.workers.get_untracked()),
+                'g' => self.collect.set(true),
                 'w' => self.workers.set(None),
                 _ => return false,
             }

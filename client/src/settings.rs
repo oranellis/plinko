@@ -1,7 +1,6 @@
 //! A plan's settings page.
 
 // modules {{{
-use std::collections::HashSet;
 
 use leptos::prelude::*;
 use plinko::{
@@ -9,9 +8,8 @@ use plinko::{
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
     planner::resources::{
         affinity::NewAffinity,
-        tag::NewTag,
         target::{NewTarget, TargetPatch},
-        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch},
+        user::NewPlanUser,
     },
     planner::{plan::PlanSchedulerDataPatch, plan_update::PlanUpdate},
 };
@@ -109,7 +107,6 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
             </section>
             <Targets plan=plan />
             <People plan=plan />
-            <Tags plan=plan />
             <Affinities plan=plan />
             <Show when=move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin))>
                 <section>
@@ -247,182 +244,110 @@ fn Targets(plan: ShortId) -> impl IntoView {
 #[component]
 fn People(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
-    let members = Memo::new(move |_| {
+    let named = move |inside: bool| {
         sync.tenant
             .with(|t| {
                 let t = t.as_ref()?;
                 let p = t.plans().get(&plan)?;
-                let mut people: Vec<(Uuid, String, HashSet<Uuid>)> = p
+                let mut people: Vec<(Uuid, String)> = t
                     .users()
                     .iter()
-                    .map(|(id, u)| {
-                        (
-                            *id,
-                            t.users()
-                                .get(id)
-                                .map_or("Someone".to_string(), |u| u.name().to_string()),
-                            u.tags().clone(),
-                        )
-                    })
+                    .filter(|(id, _)| p.users().contains_key(id) == inside)
+                    .map(|(id, u)| (*id, u.name().to_string()))
                     .collect();
                 people.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
                 Some(people)
             })
             .unwrap_or_default()
-    });
-    let tags = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                let mut tags: Vec<(Uuid, String)> = p
-                    .tags()
-                    .iter()
-                    .map(|(id, t)| (*id, t.name().to_string()))
-                    .collect();
-                tags.sort_by(|a, b| a.1.cmp(&b.1));
-                Some(tags)
+    };
+    let members = Memo::new(move |_| named(true));
+    let outside = Memo::new(move |_| named(false));
+    let typed = RwSignal::new(String::new());
+    let open = RwSignal::new(false);
+    crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
+    let offered = Memo::new(move |_| {
+        let typed = typed.get();
+        let mut found: Vec<(i32, (Uuid, String))> = outside
+            .get()
+            .into_iter()
+            .filter_map(|p| {
+                let score = match typed.trim().is_empty() {
+                    true => Some(0),
+                    false => crate::fuzzy::score(&typed, &p.1),
+                };
+                score.map(|score| (score, p))
             })
-            .unwrap_or_default()
+            .collect();
+        // best first, keeping the names in order between equals
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        found.into_iter().map(|(_, p)| p).collect::<Vec<_>>()
     });
-    let outside = Signal::derive(move || {
-        sync.tenant
-            .with(|t| {
-                let t = t.as_ref()?;
-                let p = t.plans().get(&plan)?;
-                let mut out: Vec<(String, String)> = t
-                    .users()
-                    .iter()
-                    .filter(|(id, _)| !p.users().contains_key(id))
-                    .map(|(id, u)| (id.to_string(), u.name().to_string()))
-                    .collect();
-                out.sort_by(|a, b| a.1.cmp(&b.1));
-                Some(out)
-            })
-            .unwrap_or_default()
-    });
-    let groups = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let t = t.as_ref()?;
-                let p = t.plans().get(&plan)?;
-                let mut groups: Vec<(Uuid, String, bool)> = t
-                    .user_groups()
-                    .iter()
-                    .map(|(id, g)| (*id, g.name().to_string(), p.user_groups().contains_key(id)))
-                    .collect();
-                groups.sort_by(|a, b| a.1.cmp(&b.1));
-                Some(groups)
-            })
-            .unwrap_or_default()
-    });
+    let add = move |id: Uuid| {
+        sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
+        typed.set(String::new());
+    };
+    let adder = NodeRef::<leptos::html::Div>::new();
     view! {
         <section>
             <h2>"People"</h2>
-            <For each=move || members.get() key=|m| format!("{m:?}") children=move |(id, name, tagged)| {
-                view! {
-                    <div class="row">
-                        <strong><crate::person::PersonButton id=id name=name /></strong>
-                        {move || tags.get().into_iter().map(|(tag, tag_name)| {
-                            let on = tagged.contains(&tag);
-                            let tagged = tagged.clone();
-                            view! {
-                                <label class="check">
-                                    <input type="checkbox" prop:checked=on on:change=move |ev| {
-                                        let mut next = tagged.clone();
-                                        if event_target_checked(&ev) { next.insert(tag); } else { next.remove(&tag); }
-                                        let patch = PlanUserDataPatch { id, tags: Some(next) };
-                                        sync.plan(plan, PlanUpdate::User(Crud::Update(patch)));
-                                    } />
-                                    {tag_name}
-                                </label>
-                            }
-                        }).collect_view()}
-                        <button type="button" class="plain" aria-label="Remove from the plan" on:click=move |_| {
-                            sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));
-                        }>"✕"</button>
-                    </div>
-                }
-            } />
-            // picking someone adds them to the plan at once
-            <div class="row">
-                <Picker
-                    value=Signal::stored(String::new())
-                    choices=Signal::derive(move || {
-                        outside.get().into_iter().map(|(id, name)| Choice::new(id, name, "")).collect::<Vec<_>>()
-                    })
-                    placeholder="Add someone…"
-                    on_change=Callback::new(move |v: String| {
-                        if let Ok(id) = Uuid::parse_str(&v) {
-                            sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
-                        }
-                    })
-                />
-            </div>
-            <Show when=move || groups.with(|g| !g.is_empty())>
-                <h3>"Groups whose members can be asked for work"</h3>
-                {move || groups.get().into_iter().map(|(id, name, included)| view! {
-                    <label class="check">
-                        <input type="checkbox" prop:checked=included on:change=move |ev| {
-                            let update = if event_target_checked(&ev) {
-                                PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id }))
-                            } else {
-                                PlanUpdate::UserGroup(Crud::Remove(id))
-                            };
-                            sync.plan(plan, update);
-                        } />
-                        {name}
-                    </label>
-                }).collect_view()}
-            </Show>
-        </section>
-    }
-}
-// }}}
-
-// Tags {{{
-#[component]
-fn Tags(plan: ShortId) -> impl IntoView {
-    let sync = use_sync();
-    let tags = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                let mut tags: Vec<(Uuid, String)> = p
-                    .tags()
-                    .iter()
-                    .map(|(id, t)| (*id, t.name().to_string()))
-                    .collect();
-                tags.sort_by(|a, b| a.1.cmp(&b.1));
-                Some(tags)
-            })
-            .unwrap_or_default()
-    });
-    let name = RwSignal::new(String::new());
-    view! {
-        <section>
-            <h2>"Tags"</h2>
-            <p class="small">"Tag people by skill, then ask for \"anyone tagged\" on a task and the scheduler picks."</p>
-            <ul class="items">
-                <For each=move || tags.get() key=|t| t.clone() children=move |(id, tag)| view! {
-                    <li class="row">
-                        <strong>{tag}</strong>
-                        <button type="button" class="plain" aria-label="Remove tag" on:click=move |_| {
-                            sync.plan(plan, PlanUpdate::Tag(Crud::Remove(id)));
-                        }>"✕"</button>
-                    </li>
+            <p class="small">"Who works on this plan. A task can ask for one of them, or for a collection of them by group and tags."</p>
+            <div class="faces planpeople">
+                <For each=move || members.get() key=|m| m.clone() children=move |(id, name)| {
+                    let label = format!("Take {name} off the plan");
+                    view! {
+                        <span class="facetile">
+                            <crate::person::FaceButton id=id name=name size=36 />
+                            <button type="button" class="untie" title=label.clone() aria-label=label on:click=move |_| {
+                                sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));
+                            }>"✕"</button>
+                        </span>
+                    }
                 } />
-            </ul>
-            <form class="row" on:submit=move |ev| {
-                ev.prevent_default();
-                let text = name.get_untracked();
-                if !text.trim().is_empty() {
-                    sync.plan(plan, PlanUpdate::Tag(Crud::Add(NewTag { id: Uuid::nil(), name: text.trim().to_string() })));
-                    name.set(String::new());
+            </div>
+            // the people page's cards are what is offered, fewer as more is typed
+            <div
+                class="addpeople"
+                node_ref=adder
+                on:focusout=move |ev| {
+                    use wasm_bindgen::JsCast;
+                    let to = ev.related_target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+                    // focus also leaves as the page goes
+                    let within = adder.try_get_untracked().flatten().is_some_and(|a| to.is_some_and(|to| a.contains(Some(&to))));
+                    if !within {
+                        open.try_set(false);
+                    }
                 }
-            }>
-                <Text value=name on_input=Callback::new(move |v| name.set(v)) placeholder="Designer" />
-                <button type="submit">"Add Tag"</button>
-            </form>
+            >
+                <input
+                    type="text"
+                    class="search"
+                    placeholder="Add someone to the plan…"
+                    prop:value=move || typed.get()
+                    on:focus=move |_| open.set(true)
+                    on:input=move |ev| {
+                        typed.set(event_target_value(&ev));
+                        open.set(true);
+                    }
+                    on:keydown=move |ev| {
+                        if ev.key() == "Enter" {
+                            ev.prevent_default();
+                            if let Some((id, _)) = offered.with(|o| o.first().cloned()) {
+                                add(id);
+                            }
+                        }
+                    }
+                />
+                <Show when=move || open.get()>
+                    <ul class="personcards">
+                        <For each=move || offered.get() key=|p| p.clone() children=move |(id, name)| view! {
+                            <li><crate::people::PersonCard id=id name=name on_pick=Callback::new(move |()| add(id)) /></li>
+                        } />
+                    </ul>
+                    <Show when=move || offered.with(Vec::is_empty)>
+                        <p class="small warn">{move || if outside.with(Vec::is_empty) { "No other users available" } else { "Nobody else matches" }}</p>
+                    </Show>
+                </Show>
+            </div>
         </section>
     }
 }

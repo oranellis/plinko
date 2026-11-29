@@ -423,7 +423,7 @@ impl Lowering<'_> {
         let mut asked: Vec<(Worker, u8)> = task
             .allocations()
             .iter()
-            .map(|(worker, hours)| (*worker, hours.get()))
+            .map(|(worker, hours)| (worker.clone(), hours.get()))
             .collect();
         asked.sort_by_key(|(w, _)| worker_key(w));
         let mut slots = Vec::new();
@@ -433,11 +433,11 @@ impl Lowering<'_> {
         let started = !matches!(task.persistent_state().status, Status::NotStarted);
         for (worker, hours) in asked {
             let recorded = task.actual_workers().get(&worker).filter(|_| started);
-            let candidates: Vec<RowId> = match (recorded, worker) {
+            let candidates: Vec<RowId> = match (recorded, &worker) {
                 (Some(who), _) => self.row(*who).into_iter().collect(),
-                (None, Worker::User(user)) => self.row(Assignee::User(user)).into_iter().collect(),
+                (None, Worker::User(user)) => self.row(Assignee::User(*user)).into_iter().collect(),
                 (None, Worker::Placeholder) => vec![self.plan_row()],
-                (None, Worker::Tag(_) | Worker::UserGroup(_)) => {
+                (None, Worker::Tag(_) | Worker::UserGroup(_) | Worker::Collection(_)) => {
                     let people = self.eligible(&worker).into_iter();
                     let mut rows: Vec<RowId> =
                         people.filter_map(|u| self.row(Assignee::User(u))).collect();
@@ -479,12 +479,8 @@ impl Lowering<'_> {
 
     fn eligible(&self, worker: &Worker) -> Vec<Uuid> {
         match worker {
-            Worker::Tag(tag) => {
-                let users = self.plan.users().iter();
-                let holders = users.filter(|(_, u)| u.tags().contains(tag));
-                holders.map(|(id, _)| *id).collect()
-            }
-            Worker::UserGroup(group) => self.tenant.group_members(*group).into_iter().collect(),
+            Worker::Collection(c) => self.tenant.collection_members(self.plan, c),
+            Worker::Tag(_) | Worker::UserGroup(_) => self.eligible(&worker.clone().current()),
             Worker::User(_) | Worker::Placeholder => Vec::new(),
         }
     }
@@ -509,12 +505,13 @@ fn items<T: PlanItem>(plan: &Plan) -> Vec<(PlanNode, Item)> {
 }
 
 /// So choices do not depend on map order
-fn worker_key(worker: &Worker) -> (u8, Uuid) {
+fn worker_key(worker: &Worker) -> (u8, Uuid, Vec<Uuid>) {
     match worker {
-        Worker::User(id) => (0, *id),
-        Worker::Tag(id) => (1, *id),
-        Worker::UserGroup(id) => (2, *id),
-        Worker::Placeholder => (3, Uuid::nil()),
+        Worker::User(id) => (0, *id, Vec::new()),
+        Worker::Tag(id) => (1, *id, Vec::new()),
+        Worker::UserGroup(id) => (2, *id, Vec::new()),
+        Worker::Placeholder => (3, Uuid::nil(), Vec::new()),
+        Worker::Collection(c) => (4, c.group.unwrap_or_default(), c.tags.clone()),
     }
 }
 // }}}

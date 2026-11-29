@@ -543,6 +543,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     });
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
+    let collect = RwSignal::new(false);
     let statuses = RwSignal::new(false);
     let keys = EditKeys {
         sync,
@@ -551,6 +552,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         item: bar_of.into(),
         workers,
         open_row,
+        collect,
         statuses,
         typing,
         searching,
@@ -939,7 +941,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
                         let task = staffed.get().filter(|_| tab.get() == PlanTab::Gantt);
-                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row /> })
+                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect /> })
                     }}
                     </div>
                     <Show when=move || tab.get() == PlanTab::Gantt>
@@ -1297,7 +1299,8 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
         // press it again
         let taken = target.is_some_and(|t| {
             let within = |what: &str| t.closest(what).ok().flatten().is_some();
-            within("input, textarea, select, a") || within("button") && !within(".contextbar")
+            within("input, textarea, select, a, .modal")
+                || within("button") && !within(".contextbar")
         });
         if !taken {
             ev.prevent_default();
@@ -1319,8 +1322,9 @@ pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
         let target = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        // a window's keys are its own
         let typing = target.is_some_and(|t| {
-            t.closest("input, textarea, select")
+            t.closest("input, textarea, select, .modal")
                 .ok()
                 .flatten()
                 .is_some()

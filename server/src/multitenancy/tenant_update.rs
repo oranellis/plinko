@@ -7,7 +7,11 @@ use crate::{
         user::{NewTenantLoginUser, TenantLoginUserPatch},
         user_group::{NewTenantUserGroup, TenantUserGroupPatch},
     },
-    planner::{plan::NewPlan, plan_update::PlanUpdate},
+    planner::{
+        plan::NewPlan,
+        plan_update::PlanUpdate,
+        resources::tag::{NewTag, TagPatch},
+    },
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -36,6 +40,8 @@ pub enum TenantUpdateType {
     /// Stars or unstars a plan for the actor
     Favourite(ShortId, bool),
     Plan(PlanTenantUpdate),
+    /// The tenant's tags, which people have and collections ask for
+    Tag(Crud<NewTag, TagPatch>),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,6 +59,7 @@ impl TenantUpdateType {
         match self {
             TenantUpdateType::User(update) => update.assign_id(),
             TenantUpdateType::UserGroup(update) => update.assign_id(),
+            TenantUpdateType::Tag(update) => update.assign_id(),
             TenantUpdateType::Availability(_, update)
             | TenantUpdateType::DefaultSchedule(update) => update.assign_ids(),
             TenantUpdateType::SetToday(_) | TenantUpdateType::Favourite(..) => {}

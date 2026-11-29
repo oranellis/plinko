@@ -17,9 +17,12 @@ use plinko::{
     },
     planner::items::{
         parent::Parent,
-        task::{self, Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{self, Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
-    planner::resources::user::{NewPlanUser, NewPlanUserGroup},
+    planner::resources::{
+        tag::NewTag,
+        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch},
+    },
     planner::{
         plan::{NewPlan, Plan},
         plan_update::PlanUpdate,
@@ -217,6 +220,7 @@ fn only_admins_manage_users_and_groups() {
 
     // members can edit their own profile but not their role
     let patch = |role| TenantLoginUserPatch {
+        tags: None,
         id: alice,
         name: Some("Alice".to_string()),
         email: None,
@@ -265,24 +269,177 @@ fn user_groups_nest_and_include_subgroup_members() {
 }
 // }}}
 
-// group_members_edit_plans_their_group_is_assigned_to {{{
+// collections_ask_for_the_tenants_tags_and_groups {{{
+fn add_tag(tenant: &mut Tenant, actor: Uuid) -> PlinkoResult<Uuid> {
+    let id = Uuid::new_v4();
+    let new = NewTag {
+        id,
+        name: "Tag".to_string(),
+    };
+    apply(tenant, actor, TenantUpdateType::Tag(Crud::Add(new))).map(|()| id)
+}
+
+fn tag_user(tenant: &mut Tenant, actor: Uuid, user: Uuid, tags: &[Uuid]) -> PlinkoResult<()> {
+    let patch = TenantLoginUserPatch {
+        id: user,
+        name: None,
+        email: None,
+        role: None,
+        tags: Some(tags.iter().copied().collect()),
+    };
+    apply(tenant, actor, TenantUpdateType::User(Crud::Update(patch)))
+}
+
+fn ask(
+    tenant: &mut Tenant,
+    root: Uuid,
+    plan: ShortId,
+    task: Uuid,
+    worker: Option<Worker>,
+) -> PlinkoResult<()> {
+    let patch = task_patch(task, |p| {
+        let asked = worker.map(|w| (w, Workload::new_const(4)));
+        p.allocations = Some(asked.into_iter().collect());
+    });
+    plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch)))
+}
+
 #[test]
-fn group_members_edit_plans_their_group_is_assigned_to() {
+fn collections_ask_for_the_tenants_tags_and_groups() {
     let (mut tenant, root) = new_tenant();
-    let alice = add_user(&mut tenant, root, Role::Member);
-    let team = add_group(&mut tenant, root, None, &[alice]).unwrap();
+    let (alice, bob) = (
+        add_user(&mut tenant, root, Role::Member),
+        add_user(&mut tenant, root, Role::Member),
+    );
+    // only admins make tags and give them to people
+    assert!(add_tag(&mut tenant, alice).is_err());
+    let tag = add_tag(&mut tenant, root).unwrap();
+    assert!(tag_user(&mut tenant, alice, alice, &[tag]).is_err());
+    assert!(tag_user(&mut tenant, root, alice, &[Uuid::new_v4()]).is_err());
+    tag_user(&mut tenant, root, alice, &[tag]).unwrap();
+    let team = add_group(&mut tenant, root, None, &[alice, bob]).unwrap();
+
     let plan = add_plan(&mut tenant, root).unwrap();
-    assert!(add_task(&mut tenant, alice, plan).is_err());
+    let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let missing = Collection::new(None, [Uuid::new_v4()]);
+    assert!(
+        ask(
+            &mut tenant,
+            root,
+            plan,
+            task,
+            Some(Worker::Collection(missing))
+        )
+        .is_err()
+    );
+    let tagged = Collection::new(Some(team), [tag]);
+    ask(
+        &mut tenant,
+        root,
+        plan,
+        task,
+        Some(Worker::Collection(tagged.clone())),
+    )
+    .unwrap();
 
-    let assign = PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id: team }));
-    plan_update(&mut tenant, root, plan, assign).unwrap();
-    add_task(&mut tenant, alice, plan).unwrap();
+    // people of the plan, in the group, with every tag
+    let members = |tenant: &Tenant| tenant.collection_members(&tenant.plans()[&plan], &tagged);
+    assert!(members(&tenant).is_empty());
+    for user in [alice, bob] {
+        let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: user }));
+        plan_update(&mut tenant, root, plan, join).unwrap();
+    }
+    assert_eq!(members(&tenant), [alice]);
 
-    // users and groups that plans use cannot be removed from the tenant
-    let remove_group = TenantUpdateType::UserGroup(Crud::Remove(team));
-    assert!(apply(&mut tenant, root, remove_group).is_err());
-    let remove_user = TenantUpdateType::User(Crud::Remove(root));
-    assert!(apply(&mut tenant, root, remove_user).is_err());
+    // what a task asks for stays
+    let remove_tag = || TenantUpdateType::Tag(Crud::Remove(tag));
+    let remove_group = || TenantUpdateType::UserGroup(Crud::Remove(team));
+    assert!(apply(&mut tenant, root, remove_tag()).is_err());
+    assert!(apply(&mut tenant, root, remove_group()).is_err());
+    ask(&mut tenant, root, plan, task, None).unwrap();
+    apply(&mut tenant, root, remove_tag()).unwrap();
+    assert!(tenant.users()[&alice].tags().is_empty());
+    apply(&mut tenant, root, remove_group()).unwrap();
+}
+// }}}
+
+// old_tags_and_groups_become_the_tenants {{{
+#[test]
+fn old_tags_and_groups_become_the_tenants() {
+    let (mut tenant, root) = new_tenant();
+    let (alice, bob) = (
+        add_user(&mut tenant, root, Role::Member),
+        add_user(&mut tenant, root, Role::Member),
+    );
+    let team = add_group(&mut tenant, root, None, &[bob]).unwrap();
+    let (first, second) = (
+        add_plan(&mut tenant, root).unwrap(),
+        add_plan(&mut tenant, root).unwrap(),
+    );
+    // as saved before tags were the tenant's: a tag of the same name in each plan
+    let old = |tenant: &mut Tenant, plan, update| {
+        let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+        let time = DateTime::from_timestamp(0, 0).unwrap();
+        let logged = TenantUpdate {
+            time,
+            actor: root,
+            update_type: update,
+        };
+        tenant.apply_logged(logged).unwrap();
+    };
+    let tags = [Uuid::from_u128(1), Uuid::from_u128(2)];
+    let mut tasks = Vec::new();
+    for (plan, tag) in [first, second].into_iter().zip(tags) {
+        let new = NewTag {
+            id: tag,
+            name: format!(" Design{} ", if tag == tags[0] { "" } else { " " }),
+        };
+        old(&mut tenant, plan, PlanUpdate::Tag(Crud::Add(new)));
+        old(
+            &mut tenant,
+            plan,
+            PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
+        );
+        let tagged = PlanUserDataPatch {
+            id: alice,
+            tags: Some([tag].into()),
+        };
+        old(&mut tenant, plan, PlanUpdate::User(Crud::Update(tagged)));
+        old(
+            &mut tenant,
+            plan,
+            PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id: team })),
+        );
+        let task = add_task_for_placeholder(&mut tenant, root, plan);
+        let patch = task_patch(task, |p| {
+            p.allocations = Some(HashMap::from([
+                (Worker::Tag(tag), Workload::new_const(4)),
+                (Worker::UserGroup(team), Workload::new_const(4)),
+            ]));
+        });
+        old(&mut tenant, plan, PlanUpdate::Task(Crud::Update(patch)));
+        tasks.push((plan, task));
+    }
+
+    assert!(tenant.migrate());
+    assert!(!tenant.migrate());
+    // one tag, kept under the first id
+    assert_eq!(tenant.tags().keys().collect::<Vec<_>>(), [&tags[0]]);
+    assert_eq!(tenant.users()[&alice].tags(), &HashSet::from([tags[0]]));
+    for (plan, task) in tasks {
+        let plan = &tenant.plans()[&plan];
+        assert!(plan.tags().is_empty() && plan.user_groups().is_empty());
+        assert!(plan.users().values().all(|u| u.tags().is_empty()));
+        // whoever the group gave the plan is in it
+        assert!(plan.users().contains_key(&bob));
+        let mut asked: Vec<Worker> = plan.tasks()[&task].allocations().keys().cloned().collect();
+        asked.sort_by_key(|w| format!("{w:?}"));
+        let expected = [
+            Worker::Collection(Collection::new(None, [tags[0]])),
+            Worker::Collection(Collection::new(Some(team), [])),
+        ];
+        assert!(expected.iter().all(|w| asked.contains(w)), "{asked:?}");
+    }
 }
 // }}}
 
@@ -479,6 +636,7 @@ fn the_last_admin_cannot_be_demoted_or_removed() {
             name: None,
             email: None,
             role: Some(role),
+            tags: None,
         }))
     };
     assert!(apply(&mut tenant, root, role(root, Role::Member)).is_err());
@@ -505,6 +663,7 @@ fn no_two_users_have_the_same_email() {
             name: None,
             email: Some(email.to_string()),
             role: None,
+            tags: None,
         }))
     };
     // a member cannot take the admin's email, however it is written
@@ -582,7 +741,7 @@ fn scheduled_for(task: Uuid, plan: ShortId, people: &[(Worker, Assignee)]) -> Te
         )
         .unwrap(),
         assignments: HashMap::new(),
-        workers: people.iter().copied().collect(),
+        workers: people.iter().cloned().collect(),
     };
     let mut plan_state = PlanVolatileState::default();
     plan_state.tasks.insert(task, state);

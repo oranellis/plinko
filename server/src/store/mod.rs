@@ -97,13 +97,24 @@ impl Store {
         self.snapshot(0, tenant)
     }
 
-    /// With no schedule, see `schedule_at` and `scheduler::restore`
+    /// With no schedule, see `schedule_at` and `scheduler::restore`. Old data brought up to date
+    /// is saved as a snapshot, so the next load starts from it.
     pub fn load(&self) -> PlinkoResult<(Tenant, u64)> {
-        self.load_at(u64::MAX)
+        let (mut tenant, seq) = self.replay(u64::MAX)?;
+        if tenant.migrate() {
+            self.snapshot(seq, &tenant)?;
+        }
+        Ok((tenant, seq))
     }
 
     /// Returns the last update number at or before `at`
     pub fn load_at(&self, at: u64) -> PlinkoResult<(Tenant, u64)> {
+        let (mut tenant, seq) = self.replay(at)?;
+        tenant.migrate();
+        Ok((tenant, seq))
+    }
+
+    fn replay(&self, at: u64) -> PlinkoResult<(Tenant, u64)> {
         let at = at.min(i64::MAX as u64);
         let newest = self.db().query_row(
             "SELECT seq, tenant FROM snapshots WHERE seq <= ?1 ORDER BY seq DESC LIMIT 1",

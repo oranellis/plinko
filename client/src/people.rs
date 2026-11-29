@@ -11,6 +11,10 @@ use plinko::{
         user::{NewTenantLoginUser, Role, TenantLoginUserPatch},
         user_group::{NewTenantUserGroup, TenantUserGroupPatch},
     },
+    planner::{
+        items::task::Worker,
+        resources::tag::{NewTag, TagPatch},
+    },
     protocol::Created,
 };
 use uuid::Uuid;
@@ -19,7 +23,9 @@ use crate::{
     api,
     icons::IconKind,
     nav::{Availability, Route},
-    person::{AHEAD, Face, HourCells, PersonView, busy, hours_from, use_load, use_open_person},
+    person::{
+        AHEAD, Face, FaceButton, HourCells, PersonView, busy, hours_from, use_load, use_open_person,
+    },
     popup::{Popup, use_open_popup},
     ui::{
         Actions, Block, Choice, Field, IconButton, Modal, Picker, Select, Text, use_sync, use_today,
@@ -57,7 +63,7 @@ pub enum FormMode {
 pub fn People() -> impl IntoView {
     let sync = use_sync();
     let me = move || sync.me.with(|m| m.as_ref().map(|m| m.id));
-    let admin = move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin));
+    let admin = Signal::derive(move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin)));
     let people = Memo::new(move |_| {
         sync.tenant.with(|t| {
             let mut all: Vec<Person> = t
@@ -109,8 +115,37 @@ pub fn People() -> impl IntoView {
             all
         })
     });
+    let tags = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            let Some(t) = t.as_ref() else {
+                return Vec::new();
+            };
+            let mut all: Vec<Group> = t
+                .tags()
+                .iter()
+                .map(|(id, tag)| {
+                    let mut members: Vec<Uuid> = t
+                        .users()
+                        .iter()
+                        .filter(|(_, u)| u.tags().contains(id))
+                        .map(|(u, _)| *u)
+                        .collect();
+                    members.sort();
+                    Group {
+                        id: *id,
+                        name: tag.name().to_string(),
+                        parent: None,
+                        members,
+                    }
+                })
+                .collect();
+            all.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+            all
+        })
+    });
     let adding = RwSignal::new(false);
     let editing_group = RwSignal::new(None::<Option<Uuid>>);
+    let editing_tag = RwSignal::new(None::<Option<Uuid>>);
     view! {
         <div class="people">
             <h1>"People"</h1>
@@ -118,7 +153,7 @@ pub fn People() -> impl IntoView {
             <section class="everyone">
                 <div class="bar">
                     <h2>"Everyone"</h2>
-                    <Show when=admin>
+                    <Show when=move || admin.get()>
                         <button type="button" class="primary" on:click=move |_| adding.set(true)>"New User"</button>
                     </Show>
                 </div>
@@ -132,45 +167,52 @@ pub fn People() -> impl IntoView {
             <section class="groups">
                 <div class="bar">
                     <h2>"Groups"</h2>
-                    <Show when=admin>
+                    <Show when=move || admin.get()>
                         <button type="button" on:click=move |_| editing_group.set(Some(None))>"New Group"</button>
                     </Show>
                 </div>
+                <p class="small">"Teams, which can sit inside one another. Everyone in a group is also in the groups around it."</p>
                 <Show when=move || groups.with(Vec::is_empty)>
                     <p class="small">"No groups yet."</p>
                 </Show>
-                <ul class="items">
-                    <For each=move || groups.get() key=|g| format!("{g:?}") children=move |g| {
-                        let id = g.id;
-                        let open = use_open_person();
-                        let inside = g.parent.and_then(|p| groups.with_untracked(|all| all.iter().find(|x| x.id == p).map(|x| x.name.clone())));
-                        let faces = g.members.iter().filter_map(|m| {
-                            let name = people.with_untracked(|p| p.iter().find(|p| p.id == *m).map(|p| p.name.clone()))?;
-                            let m = *m;
-                            let title = name.clone();
-                            Some(view! {
-                                <button type="button" class="facebtn" title=title on:click=move |_| open.run(m)>
-                                    <Face id=m name=name size=26 />
-                                </button>
-                            })
-                        }).collect_view();
+                <div class="board">
+                    {move || {
+                        let all = groups.get();
+                        let tops: Vec<Group> = all.iter().filter(|g| g.parent.is_none_or(|p| !all.iter().any(|x| x.id == p))).cloned().collect();
+                        tops.into_iter().map(|g| group_box(g, &all, people, admin, editing_group)).collect_view()
+                    }}
+                </div>
+            </section>
+            <section class="tags">
+                <div class="bar">
+                    <h2>"Tags"</h2>
+                    <Show when=move || admin.get()>
+                        <button type="button" on:click=move |_| editing_tag.set(Some(None))>"New Tag"</button>
+                    </Show>
+                </div>
+                <p class="small">"What people can do. A task can ask for anyone with some tags, from a group or from everyone in its plan."</p>
+                <Show when=move || tags.with(Vec::is_empty)>
+                    <p class="small">"No tags yet."</p>
+                </Show>
+                <div class="board">
+                    <For each=move || tags.get() key=|t| format!("{t:?}") children=move |t| {
+                        let id = t.id;
                         view! {
-                            <li class="row line group">
-                                <strong>{g.name.clone()}</strong>
-                                {inside.map(|i| view! { <span class="small">{format!("in {i}")}</span> })}
-                                <span class="faces">{faces}</span>
-                                <Show when=admin>
-                                    <span class="actions-right">
-                                        <IconButton kind=IconKind::Pencil label="Edit" on_click=Callback::new(move |()| editing_group.set(Some(Some(id)))) />
-                                        <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
-                                            sync.send(TenantUpdateType::UserGroup(Crud::Remove(id)));
-                                        }) />
-                                    </span>
-                                </Show>
-                            </li>
+                            <div class="box">
+                                <header>
+                                    <strong title=t.name.clone()>{t.name.clone()}</strong>
+                                    <Show when=move || admin.get()>
+                                        <span class="actions-right">
+                                            <IconButton kind=IconKind::Pencil label="Edit" on_click=Callback::new(move |()| editing_tag.set(Some(Some(id)))) />
+                                            <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| remove_tag(sync, id)) />
+                                        </span>
+                                    </Show>
+                                </header>
+                                {faces(&t.members, people)}
+                            </div>
                         }
                     } />
-                </ul>
+                </div>
             </section>
         </div>
         <Show when=move || adding.get()>
@@ -179,19 +221,107 @@ pub fn People() -> impl IntoView {
         {move || editing_group.get().map(|which| view! {
             <GroupForm which=which people=people groups=groups on_close=Callback::new(move |_| editing_group.set(None)) />
         })}
+        {move || editing_tag.get().map(|which| view! {
+            <TagForm which=which people=people tags=tags on_close=Callback::new(move |_| editing_tag.set(None)) />
+        })}
+    }
+}
+// }}}
+
+// group_box {{{
+/// A group with its people under its name, and its subgroups inside it
+fn group_box(
+    group: Group,
+    all: &[Group],
+    people: Memo<Vec<Person>>,
+    admin: Signal<bool>,
+    editing: RwSignal<Option<Option<Uuid>>>,
+) -> AnyView {
+    let sync = use_sync();
+    let id = group.id;
+    let inner: Vec<AnyView> = all
+        .iter()
+        .filter(|g| g.parent == Some(id))
+        .map(|g| group_box(g.clone(), all, people, admin, editing))
+        .collect();
+    view! {
+        <div class="box">
+            <header>
+                <strong title=group.name.clone()>{group.name.clone()}</strong>
+                <Show when=move || admin.get()>
+                    <span class="actions-right">
+                        <IconButton kind=IconKind::Pencil label="Edit" on_click=Callback::new(move |()| editing.set(Some(Some(id)))) />
+                        <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
+                            sync.send(TenantUpdateType::UserGroup(Crud::Remove(id)));
+                        }) />
+                    </span>
+                </Show>
+            </header>
+            {faces(&group.members, people)}
+            {(!inner.is_empty()).then(|| view! { <div class="inner">{inner}</div> })}
+        </div>
+    }
+    .into_any()
+}
+
+fn faces(members: &[Uuid], people: Memo<Vec<Person>>) -> impl IntoView + use<> {
+    let shown: Vec<(Uuid, String)> = people.with_untracked(|p| {
+        members
+            .iter()
+            .filter_map(|m| Some((*m, p.iter().find(|p| p.id == *m)?.name.clone())))
+            .collect()
+    });
+    view! {
+        <div class="faces">
+            {shown.into_iter().map(|(id, name)| view! { <FaceButton id=id name=name size=30 /> }).collect_view()}
+        </div>
+    }
+}
+
+/// Unless a task asks for it, which the server refuses too
+fn remove_tag(sync: crate::sync::Sync, id: Uuid) {
+    let asked = sync.tenant.with_untracked(|t| {
+        t.as_ref().map_or(0, |t| {
+            t.plans()
+                .values()
+                .flat_map(|p| p.tasks().values())
+                .filter(|task| {
+                    task.allocations()
+                        .keys()
+                        .any(|w| matches!(w, Worker::Collection(c) if c.tags.contains(&id)))
+                })
+                .count()
+        })
+    });
+    match asked {
+        0 => sync.send(TenantUpdateType::Tag(Crud::Remove(id))),
+        1 => sync
+            .notice
+            .set(Some("A task asks for this tag, so it stays".to_string())),
+        n => sync
+            .notice
+            .set(Some(format!("{n} tasks ask for this tag, so it stays"))),
     }
 }
 // }}}
 
 // PersonCard {{{
+/// Opens their card, or with `on_pick` picks them
 #[component]
-fn PersonCard(id: Uuid, name: String) -> impl IntoView {
+pub fn PersonCard(
+    id: Uuid,
+    name: String,
+    #[prop(optional)] on_pick: Option<Callback<()>>,
+) -> impl IntoView {
     let open = use_open_person();
     let load = use_load(id, AHEAD);
     let summary = Memo::new(move |_| load.with(|l| busy(l)));
     let label = name.clone();
     view! {
-        <button type="button" class="personcard" on:click=move |_| open.run(id)>
+        <button type="button" class="personcard" on:click=move |_| match on_pick {
+            Some(pick) => pick.run(()),
+            None => open.run(id),
+        }>
             <Face id=id name=label size=36 />
             <strong>{name}</strong>
             <span class="spark" aria-hidden="true">
@@ -324,6 +454,7 @@ pub fn PersonForm(which: Option<Uuid>, mode: FormMode, on_close: Callback<()>) -
                         name: (*old_name != name.get_untracked()).then(|| name.get_untracked()),
                         email: (*old_email != email.get_untracked()).then(|| email.get_untracked()),
                         role: (can_promote && *old_admin != admin.get_untracked()).then_some(role),
+                        tags: None,
                     };
                     sync.send(TenantUpdateType::User(Crud::Update(patch)));
                 }
@@ -437,14 +568,6 @@ fn GroupForm(
             .map(|g| g.members.iter().copied().collect::<HashSet<_>>())
             .unwrap_or_default(),
     );
-    let addable = Signal::derive(move || {
-        people
-            .get()
-            .into_iter()
-            .filter(|p| members.with(|m| !m.contains(&p.id)))
-            .map(|p| Choice::new(p.id.to_string(), p.name, ""))
-            .collect::<Vec<_>>()
-    });
     let parents = Signal::derive(move || {
         let mut all = vec![(String::new(), "No parent group".to_string())];
         all.extend(
@@ -490,39 +613,155 @@ fn GroupForm(
                         on_change=Callback::new(move |v: String| parent.set(Uuid::parse_str(&v).ok()))
                     />
                 </Field>
-                <Block label="People">
-                    // picking someone adds them at once
-                    <div class="row">
-                        <Picker
-                            value=Signal::stored(String::new())
-                            choices=addable
-                            placeholder="Add someone…"
-                            on_change=Callback::new(move |v: String| {
-                                if let Ok(id) = Uuid::parse_str(&v) {
-                                    members.update(|m| { m.insert(id); });
-                                }
-                            })
-                        />
-                    </div>
-                    <div class="list scrolling">
-                        <Show when=move || members.with(|m| m.is_empty())>
-                            <p class="none">"Nobody is in this group yet"</p>
-                        </Show>
-                        {move || people.get().into_iter().filter(|p| members.with(|m| m.contains(&p.id))).map(|p| {
-                            let id = p.id;
-                            view! {
-                                <div class="row line">
-                                    <span>{p.name}</span>
-                                    <span class="actions-right">
-                                        <IconButton kind=IconKind::Close label="Remove from the group" on_click=Callback::new(move |()| {
-                                            members.update(|m| { m.remove(&id); });
-                                        }) />
-                                    </span>
-                                </div>
-                            }
-                        }).collect_view()}
-                    </div>
-                </Block>
+                <Members people=people members=members empty="Nobody is in this group yet" />
+                <Actions on_cancel=on_close />
+            </form>
+        </Modal>
+    }
+}
+// }}}
+
+// Members {{{
+/// Who is in a group or has a tag: picking someone adds them at once
+#[component]
+fn Members(
+    people: Memo<Vec<Person>>,
+    members: RwSignal<HashSet<Uuid>>,
+    empty: &'static str,
+) -> impl IntoView {
+    let addable = Signal::derive(move || {
+        people
+            .get()
+            .into_iter()
+            .filter(|p| members.with(|m| !m.contains(&p.id)))
+            .map(|p| Choice::new(p.id.to_string(), p.name, ""))
+            .collect::<Vec<_>>()
+    });
+    view! {
+        <Block label="People">
+            <div class="row">
+                <Picker
+                    value=Signal::stored(String::new())
+                    choices=addable
+                    placeholder="Add someone…"
+                    on_change=Callback::new(move |v: String| {
+                        if let Ok(id) = Uuid::parse_str(&v) {
+                            members.update(|m| { m.insert(id); });
+                        }
+                    })
+                />
+            </div>
+            <div class="list scrolling">
+                <Show when=move || members.with(|m| m.is_empty())>
+                    <p class="none">{empty}</p>
+                </Show>
+                {move || people.get().into_iter().filter(|p| members.with(|m| m.contains(&p.id))).map(|p| {
+                    let id = p.id;
+                    view! {
+                        <div class="row line">
+                            <FaceButton id=id name=p.name.clone() size=22 />
+                            <span>{p.name}</span>
+                            <span class="actions-right">
+                                <IconButton kind=IconKind::Close label="Take them out" on_click=Callback::new(move |()| {
+                                    members.update(|m| { m.remove(&id); });
+                                }) />
+                            </span>
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
+            <Show when=move || addable.with(Vec::is_empty)>
+                <p class="small warn">"No other users available"</p>
+            </Show>
+        </Block>
+    }
+}
+// }}}
+
+// TagForm {{{
+#[component]
+fn TagForm(
+    which: Option<Uuid>,
+    people: Memo<Vec<Person>>,
+    tags: Memo<Vec<Group>>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let sync = use_sync();
+    let existing =
+        which.and_then(|id| tags.with_untracked(|t| t.iter().find(|t| t.id == id).cloned()));
+    let name = RwSignal::new(
+        existing
+            .as_ref()
+            .map(|t| t.name.clone())
+            .unwrap_or_default(),
+    );
+    let had: HashSet<Uuid> = existing
+        .as_ref()
+        .map(|t| t.members.iter().copied().collect())
+        .unwrap_or_default();
+    let members = RwSignal::new(had.clone());
+    // each person whose tags change, with the tag given or taken; the window may have closed
+    let give = move |tag: Uuid, had: &HashSet<Uuid>, now: &HashSet<Uuid>| {
+        let changed = now.symmetric_difference(had).copied().collect::<Vec<_>>();
+        for user in changed {
+            let tags = sync.tenant.with_untracked(|t| {
+                let mut tags = t.as_ref()?.users().get(&user)?.tags().clone();
+                if now.contains(&user) {
+                    tags.insert(tag);
+                } else {
+                    tags.remove(&tag);
+                }
+                Some(tags)
+            });
+            let Some(tags) = tags else { continue };
+            let patch = TenantLoginUserPatch {
+                id: user,
+                name: None,
+                email: None,
+                role: None,
+                tags: Some(tags),
+            };
+            sync.send(TenantUpdateType::User(Crud::Update(patch)));
+        }
+    };
+    let save = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let typed = name.get_untracked().trim().to_string();
+        if typed.is_empty() {
+            return;
+        }
+        let now = members.get_untracked();
+        match &existing {
+            Some(old) => {
+                if old.name != typed {
+                    let patch = TagPatch {
+                        id: old.id,
+                        name: Some(typed),
+                    };
+                    sync.send(TenantUpdateType::Tag(Crud::Update(patch)));
+                }
+                give(old.id, &had, &now);
+            }
+            None => {
+                let new = NewTag {
+                    id: Uuid::nil(),
+                    name: typed,
+                };
+                let none = HashSet::new();
+                sync.send_then(TenantUpdateType::Tag(Crud::Add(new)), move |made| {
+                    if let Some(Created::Item(tag)) = made {
+                        give(tag, &none, &now);
+                    }
+                });
+            }
+        }
+        on_close.run(());
+    };
+    view! {
+        <Modal title=if which.is_some() { "Edit Tag" } else { "New Tag" } on_close=on_close>
+            <form class="form" on:submit=save>
+                <Field label="Name"><Text value=name on_input=Callback::new(move |v| name.set(v)) placeholder="Designer" /></Field>
+                <Members people=people members=members empty="Nobody has this tag yet" />
                 <Actions on_cancel=on_close />
             </form>
         </Modal>

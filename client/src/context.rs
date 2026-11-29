@@ -342,24 +342,7 @@ fn Facts(plan: ShortId, of: Signal<Option<Draft>>) -> impl IntoView {
                         Worker::User(id) => Some(*id),
                         _ => None,
                     };
-                    let name = match worker {
-                        Worker::Placeholder => "Placeholder".to_string(),
-                        Worker::User(id) => t
-                            .users()
-                            .get(id)
-                            .map_or("Someone", |u| u.name())
-                            .to_string(),
-                        Worker::Tag(id) => p
-                            .tags()
-                            .get(id)
-                            .map_or("A tag", |tag| tag.name())
-                            .to_string(),
-                        Worker::UserGroup(id) => t
-                            .user_groups()
-                            .get(id)
-                            .map_or("A group", |g| g.name())
-                            .to_string(),
-                    };
+                    let name = crate::forms::worker_label(t, worker);
                     (person, name, *hours)
                 })
                 .collect();

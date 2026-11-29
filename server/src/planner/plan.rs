@@ -1,7 +1,7 @@
 // modules{{{
 use crate::helpers::double_option;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use crate::{
         parent::Parent,
         plan_buffer::PlanBuffer,
         plan_delay::PlanDelay,
-        task::{Assignee, Task, Worker},
+        task::{Assignee, Collection, Task, Worker},
         task_group::TaskGroup,
     },
     planner::resources::{
@@ -33,6 +33,13 @@ use crate::{
     traits::{entity::Entity, patch::Patchable},
 };
 // }}}
+
+/// See `Plan::take_old_people`
+pub(crate) struct OldPeople {
+    pub tags: Vec<Tag>,
+    pub tagged: Vec<(Uuid, HashSet<Uuid>)>,
+    pub groups: Vec<Uuid>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -75,6 +82,41 @@ impl From<NewPlan> for Plan {
 }
 
 impl Plan {
+    /// Takes what the plan kept before tags were the tenant's and groups were asked for by
+    /// collection: its tags, who had which, and the groups it took people from
+    pub(crate) fn take_old_people(&mut self) -> OldPeople {
+        let mut tags: Vec<Tag> = self.tags.drain().map(|(_, t)| t).collect();
+        tags.sort_by_key(|t| *t.id());
+        let mut groups: Vec<Uuid> = self.user_groups.drain().map(|(id, _)| id).collect();
+        groups.sort();
+        let tagged = self
+            .users
+            .iter_mut()
+            .map(|(id, u)| (*id, u.take_tags()))
+            .filter(|(_, t)| !t.is_empty())
+            .collect();
+        OldPeople {
+            tags,
+            tagged,
+            groups,
+        }
+    }
+
+    pub(crate) fn add_users(&mut self, ids: impl IntoIterator<Item = Uuid>) {
+        for id in ids {
+            self.users.entry(id).or_default();
+        }
+    }
+
+    /// Every task's workers as `f` makes them, and whether any changed
+    pub(crate) fn map_workers(&mut self, f: impl Fn(&Worker) -> Worker) -> bool {
+        let mut changed = false;
+        for task in self.tasks.values_mut() {
+            changed |= task.map_workers(&f);
+        }
+        changed
+    }
+
     pub fn id(&self) -> &ShortId {
         &self.id
     }
@@ -164,7 +206,8 @@ impl Plan {
             Worker::Tag(id) => (id, self.tags.contains_key(id)),
             Worker::User(id) => (id, self.users.contains_key(id)),
             Worker::UserGroup(id) => (id, self.user_groups.contains_key(id)),
-            Worker::Placeholder => return Ok(()),
+            // its group and tags are the tenant's, checked there
+            Worker::Placeholder | Worker::Collection(_) => return Ok(()),
         };
         exists
             .then_some(())
@@ -254,6 +297,15 @@ impl Plan {
         self.tasks
             .values()
             .any(|t| t.allocations().contains_key(&worker))
+    }
+
+    /// A task asks for a collection that `matches`
+    pub(crate) fn collection_in_use(&self, matches: impl Fn(&Collection) -> bool) -> bool {
+        self.tasks.values().any(|t| {
+            t.allocations()
+                .keys()
+                .any(|w| matches!(w, Worker::Collection(c) if matches(c)))
+        })
     }
 
     /// Updates dropping the dependencies that `update` made redundant

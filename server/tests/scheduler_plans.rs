@@ -96,20 +96,23 @@ impl Plans {
         id
     }
 
-    /// A tag in the plan held by the people
-    fn tag(&mut self, plan: ShortId, holders: &[Uuid]) -> Uuid {
+    /// A tag of the tenant's held by the people
+    fn tag(&mut self, holders: &[Uuid]) -> Uuid {
         let id = Uuid::new_v4();
         let new = plinko::planner::resources::tag::NewTag {
             id,
             name: "Tag".to_string(),
         };
-        self.update(plan, PlanUpdate::Tag(Crud::Add(new)));
+        self.apply(TenantUpdateType::Tag(Crud::Add(new)));
         for user in holders {
-            let patch = plinko::planner::resources::user::PlanUserDataPatch {
+            let patch = plinko::multitenancy::user::TenantLoginUserPatch {
                 id: *user,
+                name: None,
+                email: None,
+                role: None,
                 tags: Some([id].into()),
             };
-            self.update(plan, PlanUpdate::User(Crud::Update(patch)));
+            self.apply(TenantUpdateType::User(Crud::Update(patch)));
         }
         id
     }
@@ -450,10 +453,10 @@ fn repair_moves_tag_work_off_a_bottleneck_a_bump_cannot_help() {
     let mut plans = Plans::new();
     let tagged = plans.empty();
     let (alice, bob) = (plans.person(tagged), plans.person(tagged));
-    let tag = plans.tag(tagged, &[alice, bob]);
+    let tag = plans.tag(&[alice, bob]);
     let (low, high) = (alice.min(bob), alice.max(bob));
     // a dated task comes before any target chain, and the tie goes to the lower id
-    let held = plans.task_for(tagged, 2, Worker::Tag(tag), &[]);
+    let held = plans.task_for(tagged, 2, tag_worker(tag), &[]);
     fixed(&mut plans, tagged, held, day(2024, 1, 1));
     let waiting = plans.empty();
     plans.update(
@@ -465,7 +468,11 @@ fn repair_moves_tag_work_off_a_bottleneck_a_bump_cannot_help() {
     plans.target(waiting, end);
     let state = plans.solve();
     assert_eq!(first_day(&state, waiting, wait), day(2024, 1, 1));
-    let worker = state.plans[&tagged].tasks[&held].workers[&Worker::Tag(tag)];
+    let worker = state.plans[&tagged].tasks[&held].workers[&tag_worker(tag)];
     assert_eq!(worker, Assignee::User(high));
 }
 // }}}
+
+fn tag_worker(tag: Uuid) -> Worker {
+    Worker::Collection(plinko::planner::items::task::Collection::new(None, [tag]))
+}

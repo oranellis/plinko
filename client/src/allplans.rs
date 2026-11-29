@@ -122,6 +122,7 @@ pub fn AllPlans() -> impl IntoView {
     let statuses = RwSignal::new(false);
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
+    let collect = RwSignal::new(false);
     let data_of = RwSignal::new(None::<PlanNode>);
     let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
@@ -297,6 +298,7 @@ pub fn AllPlans() -> impl IntoView {
         item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
         workers,
         open_row,
+        collect,
         statuses,
         typing,
         searching,
@@ -573,7 +575,7 @@ pub fn AllPlans() -> impl IntoView {
                         />
                     })}
                     {move || target.get().filter(|_| staffed.get().is_some()).map(|(plan, _)| view! {
-                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row />
+                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect />
                     })}
                     </div>
                     <ModeStack modes=Signal::derive(move || {

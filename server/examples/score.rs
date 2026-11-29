@@ -13,19 +13,15 @@ use plinko::{
     multitenancy::{
         tenant::Tenant,
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
-        user::{NewTenantLoginUser, Role},
+        user::{NewTenantLoginUser, Role, TenantLoginUserPatch},
     },
     planner::items::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{NewTask, TaskPatch, Worker},
+        task::{Collection, NewTask, TaskPatch, Worker},
     },
-    planner::resources::{
-        tag::NewTag,
-        target::NewTarget,
-        user::{NewPlanUser, PlanUserDataPatch},
-    },
+    planner::resources::{tag::NewTag, target::NewTarget, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler,
 };
@@ -99,6 +95,32 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
         .collect();
     let mut made = Vec::new();
     let mut all_tags: Vec<Vec<Uuid>> = Vec::new();
+    // four tags, a person has the one that is their position modulo four
+    let tags: Vec<Uuid> = (0..4)
+        .map(|k| {
+            let tag = Uuid::from_u128(u128::MAX - k);
+            let new = NewTag {
+                id: tag,
+                name: format!("Tag {k}"),
+            };
+            apply(&mut tenant, root, TenantUpdateType::Tag(Crud::Add(new)));
+            tag
+        })
+        .collect();
+    for (i, person) in people.iter().enumerate() {
+        let patch = TenantLoginUserPatch {
+            id: *person,
+            name: None,
+            email: None,
+            role: None,
+            tags: Some([tags[i % 4]].into()),
+        };
+        apply(
+            &mut tenant,
+            root,
+            TenantUpdateType::User(Crud::Update(patch)),
+        );
+    }
     for p in 0..plans {
         let plan = ShortId::from_str_checked(&format!("s{seed:02}p{p:04}")).unwrap();
         let new = NewPlan {
@@ -123,23 +145,9 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
                 PlanUpdate::User(Crud::Add(NewPlanUser { id: *person })),
             );
         }
-        let tags: Vec<Uuid> = (0..4)
-            .map(|_| {
-                let tag = id();
-                let new = NewTag {
-                    id: tag,
-                    name: "Tag".to_string(),
-                };
-                send(&mut tenant, PlanUpdate::Tag(Crud::Add(new)));
-                tag
-            })
-            .collect();
-        for (i, person) in people.iter().enumerate() {
-            let patch = PlanUserDataPatch {
-                id: *person,
-                tags: Some([tags[i % 4]].into()),
-            };
-            send(&mut tenant, PlanUpdate::User(Crud::Update(patch)));
+        // the ids plan tags took, so the rest keep theirs
+        for _ in 0..4 {
+            id();
         }
         // the nodes so far, layer by layer, for what comes next to wait on
         let mut nodes: Vec<PlanNode> = Vec::new();
@@ -173,7 +181,7 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
                 }
             }
             let worker = match random.below(4) {
-                0 => Worker::Tag(tags[random.below(4) as usize]),
+                0 => Worker::Collection(Collection::new(None, [tags[random.below(4) as usize]])),
                 _ => Worker::User(people[random.below(12) as usize]),
             };
             let hours = Workload::new_const([4, 8][random.below(2) as usize]);
@@ -237,7 +245,7 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
         };
         send(&mut tenant, PlanUpdate::Target(Crud::Add(new)));
         made.push((plan, tasks));
-        all_tags.push(tags);
+        all_tags.push(tags.clone());
     }
     Made {
         tenant,
@@ -270,8 +278,8 @@ fn export(world: &Made, state: &plinko::scheduler::state::TenantVolatileState, p
             let (worker, hours) = t.allocations().iter().next().unwrap();
             let who = match worker {
                 Worker::User(u) => format!("\"user\":{}", person(u)),
-                Worker::Tag(tag) => {
-                    let index = world.tags[p].iter().position(|g| g == tag).unwrap();
+                Worker::Collection(c) => {
+                    let index = world.tags[p].iter().position(|g| *g == c.tags[0]).unwrap();
                     format!("\"tag\":{index},\"plan\":{p}")
                 }
                 _ => unreachable!(),

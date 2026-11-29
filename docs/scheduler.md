@@ -17,7 +17,7 @@ people work across plans. `scheduler::schedule` does it for a tenant and keeps t
 
 Read from `Tenant`: people's availability (`Tenant::calendar`, cached by `refresh_calendars`), each
 plan's default availability (`Tenant::plan_calendar`, used for its placeholder, its buffers and
-tasks nobody works), group members, plan users and tags, the plan items, targets, priorities, and
+tasks nobody works), group members, plan users and the tags each person has, the plan items, targets, priorities, and
 `Tenant::today()`.
 
 Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
@@ -51,8 +51,10 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
 ## 3. Node semantics
 
 - **Tasks:** every worker has their hours on each of `duration` days. `Worker::User` is that
-  person, `Tag` any plan user holding the tag, `UserGroup` any member of the group or the groups
-  below it, `Placeholder` unlimited on the plan's default availability. A day counts when every
+  person, `Collection` any plan user in its group (or the groups below it), or any plan user
+  without a group, who has every one of its tags (`Tenant::collection_members`), `Placeholder`
+  unlimited on the plan's default availability. The old `Tag` and `UserGroup` workers are read as
+  collections. A day counts when every
   worker has their hours on their own calendar and every affinity allows it. A task nobody works
   takes working days of the plan's default availability.
 - **Statuses:** not started is scheduled. In progress starts on its actual start whatever it
@@ -75,7 +77,7 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
 - **Time constraints:** an earliest date holds the item back. An earliest last day holds the work
   itself back, for a group its last members (those nothing else in it depends on). Latest and
   fixed dates are hard dates: missing one is a violation.
-- **Unscheduled reasons:** `Dropped`, `NoEligibleWorkers` (a tag or group resolves to nobody),
+- **Unscheduled reasons:** `Dropped`, `NoEligibleWorkers` (a collection resolves to nobody),
   `NoCapacity` (no days within the furthest horizon, or one person asked for more than 8 hours),
   `DependsOnUnscheduled` (it lists dependencies and none of them is scheduled, or its group has
   not started), `NoScheduledMembers`. An item with one dependency scheduled and another not is
@@ -119,7 +121,7 @@ come from `bound.rs`: a pass where nobody runs out of hours gives the earliest e
 (`prioritise`). A target and a plan's end are due at their earliest. Priority is in days: a plan's
 and a target's are taken off the due date.
 
-A tag or group slot goes to whoever ends the work soonest, the person less asked for by other work
+A collection slot goes to whoever ends the work soonest, the person less asked for by other work
 where two end together, never someone already on it.
 
 ## 6. Objective

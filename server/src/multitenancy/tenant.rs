@@ -19,10 +19,10 @@ use crate::{
         user_group::TenantUserGroup,
     },
     planner::{
-        items::task::{Assignee, Status},
-        plan::Plan,
+        items::task::{Assignee, Collection, Status, Worker},
+        plan::{OldPeople, Plan},
         plan_update::PlanUpdate,
-        resources::user::NewPlanUser,
+        resources::{tag::Tag, user::NewPlanUser},
     },
     scheduler::{self, Hints, state::TenantVolatileState},
     traits::entity::Entity,
@@ -46,6 +46,8 @@ pub struct Tenant {
     today: NaiveDate,
     pub(super) users: HashMap<Uuid, TenantLoginUser>,
     pub(super) user_groups: HashMap<Uuid, TenantUserGroup>,
+    #[serde(default)]
+    pub(super) tags: HashMap<Uuid, Tag>,
     #[serde(skip)]
     volatile: HashMap<Uuid, TenantUserVolatileState>,
     #[serde(skip)]
@@ -88,6 +90,7 @@ impl Tenant {
             today,
             users,
             user_groups: HashMap::new(),
+            tags: HashMap::new(),
             volatile: HashMap::new(),
             plan_calendars: HashMap::new(),
             schedule: None,
@@ -121,6 +124,10 @@ impl Tenant {
 
     pub fn user_groups(&self) -> &HashMap<Uuid, TenantUserGroup> {
         &self.user_groups
+    }
+
+    pub fn tags(&self) -> &HashMap<Uuid, Tag> {
+        &self.tags
     }
 
     pub fn plans(&self) -> &HashMap<ShortId, Plan> {
@@ -181,8 +188,8 @@ impl Tenant {
             == Role::Admin;
         match u.update_type {
             TenantUpdateType::User(update) => {
-                let own_profile =
-                    matches!(&update, Crud::Update(p) if p.id == u.actor && p.role.is_none());
+                let own_profile = matches!(&update, Crud::Update(p)
+                    if p.id == u.actor && p.role.is_none() && p.tags.is_none());
                 allow(is_admin || own_profile, u.actor)?;
                 allow(
                     !matches!(&update, Crud::Remove(id) if *id == u.actor),
@@ -203,6 +210,20 @@ impl Tenant {
             TenantUpdateType::UserGroup(update) => {
                 allow(is_admin, u.actor)?;
                 TenantUserGroup::apply_crud(self, update)
+            }
+            TenantUpdateType::Tag(update) => {
+                allow(is_admin, u.actor)?;
+                let removed = match &update {
+                    Crud::Remove(id) => Some(*id),
+                    _ => None,
+                };
+                <Tag as Entity<Tenant>>::apply_crud(self, update)?;
+                if let Some(id) = removed {
+                    for user in self.users.values_mut() {
+                        user.tags.remove(&id);
+                    }
+                }
+                Ok(())
             }
             TenantUpdateType::Availability(user, update) => {
                 allow(is_admin || user == u.actor, u.actor)?;
@@ -415,6 +436,7 @@ impl Tenant {
             today: self.today,
             users,
             user_groups: self.user_groups.clone(),
+            tags: self.tags.clone(),
             volatile: HashMap::new(),
             plan_calendars: HashMap::new(),
             schedule: None,
@@ -433,6 +455,10 @@ impl Tenant {
     /// Plans only know ids, so users and groups added to one must exist in the tenant
     fn ensure_plan_refs_exist(&self, update: &PlanUpdate) -> PlinkoResult<()> {
         let missing = match update {
+            // tags and the groups a plan took people from are the tenant's now
+            PlanUpdate::Tag(_) | PlanUpdate::UserGroup(_) if !self.logged => {
+                return Err(PlinkoError::Forbidden(Uuid::nil()));
+            }
             PlanUpdate::User(Crud::Add(new)) => {
                 Some(new.id).filter(|id| !self.users.contains_key(id))
             }
@@ -441,12 +467,29 @@ impl Tenant {
             }
             PlanUpdate::Task(Crud::Update(patch)) => {
                 let recorded = patch.actual_workers.iter().flat_map(|w| w.values());
-                recorded
+                let missing_person = recorded
                     .filter_map(|who| match who {
                         Assignee::User(id) if !self.users.contains_key(id) => Some(*id),
                         _ => None,
                     })
-                    .next()
+                    .next();
+                // what a collection asks for is the tenant's, and old kinds of worker are not
+                // sent any more
+                let workers = patch.allocations.iter().flat_map(|a| a.keys());
+                let missing_collection = workers
+                    .filter(|_| !self.logged)
+                    .filter_map(|w| match w {
+                        Worker::Collection(c) => c
+                            .group
+                            .filter(|g| !self.user_groups.contains_key(g))
+                            .or_else(|| {
+                                c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()
+                            }),
+                        Worker::Tag(id) | Worker::UserGroup(id) => Some(*id),
+                        Worker::User(_) | Worker::Placeholder => None,
+                    })
+                    .next();
+                missing_person.or(missing_collection)
             }
             _ => None,
         };
@@ -587,6 +630,81 @@ impl Tenant {
     }
 
     /// Includes the members of groups below it
+    /// Moves what plans kept before tags were the tenant's and groups were asked for by
+    /// collection. Tags of the same name are one, under the lowest id. People a plan took
+    /// through a group join the plan, so the same people can still be asked. Tag and group
+    /// workers become collections. Returns whether anything changed.
+    pub fn migrate(&mut self) -> bool {
+        let mut names: HashMap<String, Uuid> = self
+            .tags
+            .values()
+            .map(|t| (t.name().trim().to_lowercase(), *t.id()))
+            .collect();
+        let mut renamed: HashMap<Uuid, Uuid> = HashMap::new();
+        let mut ids: Vec<ShortId> = self.plans.keys().copied().collect();
+        ids.sort();
+        let olds: Vec<(ShortId, OldPeople)> = ids
+            .iter()
+            .filter_map(|id| Some((*id, self.plans.get_mut(id)?.take_old_people())))
+            .collect();
+        let mut tags: Vec<&Tag> = olds.iter().flat_map(|(_, old)| &old.tags).collect();
+        tags.sort_by_key(|t| *t.id());
+        let mut changed = !tags.is_empty();
+        for tag in tags {
+            let key = tag.name().trim().to_lowercase();
+            let kept = *names.entry(key).or_insert(*tag.id());
+            renamed.insert(*tag.id(), kept);
+            self.tags.entry(kept).or_insert_with(|| tag.clone());
+        }
+        for (id, old) in olds {
+            for (user, tags) in old.tagged {
+                changed = true;
+                if let Some(user) = self.users.get_mut(&user) {
+                    user.tags
+                        .extend(tags.iter().map(|t| *renamed.get(t).unwrap_or(t)));
+                }
+            }
+            let joining: HashSet<Uuid> = old
+                .groups
+                .iter()
+                .flat_map(|g| self.group_members(*g))
+                .filter(|u| self.users.contains_key(u))
+                .collect();
+            changed |= !old.groups.is_empty();
+            if let Some(plan) = self.plans.get_mut(&id) {
+                plan.add_users(joining);
+            }
+        }
+        let current = |w: &Worker| match w.clone().current() {
+            Worker::Collection(c) => {
+                let mapped = c.tags.iter().map(|t| *renamed.get(t).unwrap_or(t));
+                Worker::Collection(Collection::new(c.group, mapped))
+            }
+            other => other,
+        };
+        for plan in self.plans.values_mut() {
+            changed |= plan.map_workers(current);
+        }
+        changed
+    }
+
+    /// People in `plan` that `collection` takes in
+    pub fn collection_members(&self, plan: &Plan, collection: &Collection) -> Vec<Uuid> {
+        let in_group = collection.group.map(|g| self.group_members(g));
+        let mut members: Vec<Uuid> = plan
+            .users()
+            .keys()
+            .filter(|id| in_group.as_ref().is_none_or(|g| g.contains(id)))
+            .filter(|id| {
+                let tags = self.users.get(id).map(|u| u.tags());
+                tags.is_some_and(|tags| collection.tags.iter().all(|t| tags.contains(t)))
+            })
+            .copied()
+            .collect();
+        members.sort();
+        members
+    }
+
     pub fn group_members(&self, group: Uuid) -> HashSet<Uuid> {
         let mut members = HashSet::new();
         let mut pending = vec![group];

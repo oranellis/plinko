@@ -166,8 +166,15 @@ const PAGES: &[Page] = &[(
                 &[
                     (&["↑", "↓"], "Move along them, as k and j do"),
                     (&["←", "→"], "Fewer or more hours a day, as h and l do"),
-                    (&["a"], "Add one, its list open to search"),
-                    (&["c"], "Change who the marked one is, from its list"),
+                    (&["a"], "Add a person, their list open to search"),
+                    (
+                        &["g"],
+                        "Add a collection: a group, or everyone, and tags they all have",
+                    ),
+                    (
+                        &["c"],
+                        "Change who the marked one is, from its list or window",
+                    ),
                     (&["p"], "Add a placeholder"),
                     (&["delete"], "Take the marked one away, as backspace does"),
                     (&["w"], "Leave them, as escape does"),
@@ -182,6 +189,21 @@ const PAGES: &[Page] = &[(
                         &["enter"],
                         "Select it and show it, or while picking, pick it",
                     ),
+                    (&["escape"], "Close it"),
+                ],
+            ),
+            (
+                None,
+                "Adding a collection",
+                &[
+                    (&["↑", "↓"], "Move down the groups or the tags"),
+                    (
+                        &["enter"],
+                        "Pick the group or the best tag; with no tag typed, use the collection",
+                    ),
+                    (&["tab"], "Go between the groups and the tags"),
+                    (&["backspace"], "With no tag typed, drop the last tag"),
+                    (&["ctrl", "enter"], "Use the collection"),
                     (&["escape"], "Close it"),
                 ],
             ),

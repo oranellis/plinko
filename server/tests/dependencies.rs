@@ -1,16 +1,12 @@
 // modules {{{
-use std::collections::HashMap;
-
 use plinko::{
-    availability::workload::Workload,
     common::{crud::Crud, error::PlinkoResult, short_id::ShortId},
     planner::items::{
         dependency::PlanNode,
         parent::Parent,
-        task::{NewTask, TaskPatch, Worker},
+        task::{NewTask, TaskPatch},
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
-    planner::resources::tag::NewTag,
     planner::{plan::*, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
@@ -186,36 +182,6 @@ fn referenced_items_cannot_be_removed() {
     assert!(remove_task(&mut plan, a).is_err());
     set_task_deps(&mut plan, b, &[]).unwrap();
     remove_task(&mut plan, a).unwrap();
-}
-// }}}
-
-// allocated_tags_must_exist_and_cannot_be_removed {{{
-#[test]
-fn allocated_tags_must_exist_and_cannot_be_removed() {
-    let mut plan = new_plan();
-    let task = add_task(&mut plan, Parent::Plan);
-    let tag = Uuid::new_v4();
-    let allocate = |plan: &mut Plan, workers: HashMap<Worker, Workload>| {
-        let patch = TaskPatch {
-            allocations: Some(workers),
-            ..task_patch(task)
-        };
-        plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
-    };
-    let tagged = HashMap::from([(Worker::Tag(tag), Workload::new_const(1))]);
-    assert!(allocate(&mut plan, tagged.clone()).is_err());
-
-    let new = NewTag {
-        id: tag,
-        name: "Tag".to_string(),
-    };
-    plan.apply_update(PlanUpdate::Tag(Crud::Add(new))).unwrap();
-    allocate(&mut plan, tagged).unwrap();
-    let remove = PlanUpdate::Tag(Crud::Remove(tag));
-    assert!(plan.apply_update(remove).is_err());
-    allocate(&mut plan, HashMap::new()).unwrap();
-    let remove = PlanUpdate::Tag(Crud::Remove(tag));
-    plan.apply_update(remove).unwrap();
 }
 // }}}
 

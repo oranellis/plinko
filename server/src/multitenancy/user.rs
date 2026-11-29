@@ -22,6 +22,9 @@ pub struct TenantLoginUser {
     pub(super) availability: RuleSet<Workload>,
     #[serde(default)]
     pub(super) favourites: HashSet<ShortId>,
+    /// The tenant's tags this person has
+    #[serde(default)]
+    pub(super) tags: HashSet<Uuid>,
 }
 
 // impl TenantLoginUser{{{
@@ -34,6 +37,7 @@ impl From<NewTenantLoginUser> for TenantLoginUser {
             role: new.role,
             availability: RuleSet::default(),
             favourites: HashSet::new(),
+            tags: HashSet::new(),
         }
     }
 }
@@ -47,7 +51,12 @@ impl TenantLoginUser {
             role,
             availability: RuleSet::default(),
             favourites: HashSet::new(),
+            tags: HashSet::new(),
         }
+    }
+
+    pub fn tags(&self) -> &HashSet<Uuid> {
+        &self.tags
     }
 
     pub fn id(&self) -> &Uuid {
@@ -92,6 +101,9 @@ impl Patchable<TenantLoginUserPatch> for TenantLoginUser {
         if let Some(r) = patch.role {
             self.role = r;
         }
+        if let Some(t) = patch.tags {
+            self.tags = t;
+        }
         Ok(())
     }
 }
@@ -125,5 +137,7 @@ pub struct TenantLoginUserPatch {
     pub name: Option<String>,
     pub email: Option<String>,
     pub role: Option<Role>,
+    #[serde(default)]
+    pub tags: Option<HashSet<Uuid>>,
 }
 // }}}

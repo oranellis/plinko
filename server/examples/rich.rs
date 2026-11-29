@@ -25,20 +25,17 @@ use plinko::{
     multitenancy::{
         tenant::Tenant,
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
-        user::{NewTenantLoginUser, Role},
+        user::{NewTenantLoginUser, Role, TenantLoginUserPatch},
         user_group::NewTenantUserGroup,
     },
     planner::items::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{Assignee, NewTask, TaskPatch, Worker},
+        task::{Assignee, Collection, NewTask, TaskPatch, Worker},
     },
     planner::resources::{
-        affinity::NewAffinity,
-        tag::NewTag,
-        target::NewTarget,
-        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch},
+        affinity::NewAffinity, tag::NewTag, target::NewTarget, user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler,
@@ -206,6 +203,32 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
         [false, true, true, true, false],
         [false, true, true, true, true],
     ];
+    // the same tags in every plan, as they are the tenant's
+    let tags: Vec<Uuid> = (0..TAGS)
+        .map(|k| {
+            let tag = Uuid::from_u128(u128::MAX - k as u128);
+            let new = NewTag {
+                id: tag,
+                name: format!("Tag {k}"),
+            };
+            apply(&mut tenant, root, TenantUpdateType::Tag(Crud::Add(new)));
+            tag
+        })
+        .collect();
+    for (i, person) in people.iter().enumerate() {
+        let patch = TenantLoginUserPatch {
+            id: *person,
+            name: None,
+            email: None,
+            role: None,
+            tags: Some(tags_of(i).into_iter().map(|t| tags[t]).collect()),
+        };
+        apply(
+            &mut tenant,
+            root,
+            TenantUpdateType::User(Crud::Update(patch)),
+        );
+    }
     let mut plan_ids = Vec::new();
     let mut tasks = Vec::new();
     let mut milestones = Vec::new();
@@ -234,29 +257,9 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 PlanUpdate::User(Crud::Add(NewPlanUser { id: *person })),
             );
         }
-        for group in &groups {
-            send(
-                &mut tenant,
-                PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id: *group })),
-            );
-        }
-        let tags: Vec<Uuid> = (0..TAGS)
-            .map(|_| {
-                let tag = id();
-                let new = NewTag {
-                    id: tag,
-                    name: "Tag".to_string(),
-                };
-                send(&mut tenant, PlanUpdate::Tag(Crud::Add(new)));
-                tag
-            })
-            .collect();
-        for (i, person) in people.iter().enumerate() {
-            let patch = PlanUserDataPatch {
-                id: *person,
-                tags: Some(tags_of(i).into_iter().map(|t| tags[t]).collect()),
-            };
-            send(&mut tenant, PlanUpdate::User(Crud::Update(patch)));
+        // the ids plan tags took, so the rest keep theirs
+        for _ in 0..TAGS {
+            id();
         }
         let affinities: Vec<Uuid> = masks
             .iter()
@@ -331,12 +334,14 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                     let members = (0..opts.people)
                         .filter(|i| tags_of(*i).contains(&tag))
                         .collect();
-                    (Worker::Tag(tags[tag]), members, false)
+                    let collection = Collection::new(None, [tags[tag]]);
+                    (Worker::Collection(collection), members, false)
                 }
                 _ => {
                     let g = random.below(4) as usize;
                     let members = (0..opts.people).filter(|i| group_of(*i) == g).collect();
-                    (Worker::UserGroup(groups[g]), members, false)
+                    let collection = Collection::new(Some(groups[g]), []);
+                    (Worker::Collection(collection), members, false)
                 }
             };
             let hours = if part_time {
@@ -347,10 +352,10 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
             let affinity = (random.below(100) < 12).then(|| random.below(3) as usize);
             let days = 1 + random.below(6) as u32;
             let allowed = affinity.map_or([true; 5], |a| masks[a]);
-            let mut allocations = HashMap::from([(worker, Workload::new_const(hours))]);
+            let mut allocations = HashMap::from([(worker.clone(), Workload::new_const(hours))]);
             let mut recorded = HashMap::new();
             if let Some(person) = pins.get(&task) {
-                recorded.insert(worker, Assignee::User(people[*person]));
+                recorded.insert(worker.clone(), Assignee::User(people[*person]));
             }
             if matches!(worker, Worker::User(_)) {
                 recorded.clear();
@@ -762,7 +767,7 @@ fn incremental(world: &Made, opts: &Opts, count: usize, since: NaiveDate) {
             0 => patch.duration = Some(1 + random.below(6) as u32),
             1 => {
                 patch.allocations = Some(HashMap::from([(
-                    t.worker,
+                    t.worker.clone(),
                     Workload::new_const([4, 8][random.below(2) as usize]),
                 )]))
             }
