@@ -182,6 +182,12 @@ pub fn AllPlans() -> impl IntoView {
         target.set(None);
     });
     let on_save = Callback::new(move |()| {
+        if let (Some((plan, _)), Some(d)) = (target.get_untracked(), draft.get_untracked())
+            && !editor::staffable(sync, plan, &d)
+        {
+            sync.notice.set(Some(editor::UNSTAFFABLE.to_string()));
+            return;
+        }
         if let (Some((plan, _)), Some(mut edited)) = (target.get_untracked(), draft.get_untracked())
         {
             // keep others' concurrent changes; apply only what was changed here

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     common::dates::NodeEnd,
+    common::matching::distinct,
     multitenancy::tenant::Tenant,
     planner::{
         items::{
@@ -426,8 +427,7 @@ impl Lowering<'_> {
             .map(|(worker, hours)| (worker.clone(), hours.get()))
             .collect();
         asked.sort_by_key(|(w, _)| worker_key(w));
-        let mut slots = Vec::new();
-        let mut fixed_hours: HashMap<RowId, u8> = HashMap::new();
+        let mut slots: Vec<Slot> = Vec::new();
         // who did the work is only known once it has started; a task set back to not started
         // can still hold whoever was recorded then
         let started = !matches!(task.persistent_state().status, Status::NotStarted);
@@ -445,22 +445,29 @@ impl Lowering<'_> {
                     rows
                 }
             };
-            match candidates.as_slice() {
-                [] => return Err(UnscheduledReason::NoEligibleWorkers),
-                [one] => {
-                    let total = fixed_hours.entry(*one).or_insert(0);
-                    *total += hours;
-                    if *total > 8 {
-                        return Err(UnscheduledReason::NoCapacity);
-                    }
-                }
-                _ => {}
+            if candidates.is_empty() {
+                return Err(UnscheduledReason::NoEligibleWorkers);
             }
             slots.push(Slot {
                 worker,
                 hours,
                 candidates,
             });
+        }
+        // a person works a task once, so each worker needs someone of their own
+        let people: Vec<Vec<RowId>> = slots
+            .iter()
+            .map(|s| {
+                s.candidates
+                    .iter()
+                    .copied()
+                    .filter(|r| self.table.claimable(*r))
+                    .collect()
+            })
+            .filter(|c: &Vec<RowId>| !c.is_empty())
+            .collect();
+        if !distinct(&people) {
+            return Err(UnscheduledReason::NotEnoughPeople);
         }
         Ok(slots)
     }

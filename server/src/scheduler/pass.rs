@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::{
+    common::matching::distinct,
     scheduler::state::UnscheduledReason,
     scheduler::{
         arc::{ArcId, ArcKind, Buffer, Progress, Work},
@@ -449,23 +450,40 @@ impl Pass {
         if let Some(kept) = rules.people.and_then(|p| p[id.0 as usize].as_ref()) {
             return Ok(kept.rows.clone());
         }
-        let single = |i: &usize| work.slots[*i].candidates.len() == 1;
         let mut order: Vec<usize> = (0..work.slots.len()).collect();
         order.sort_by_key(|i| (work.slots[*i].candidates.len(), *i));
         let mut chosen: Vec<(usize, RowId)> = Vec::new();
         for i in order {
             let slot = &work.slots[i];
-            let used =
-                |row: &RowId| ctx.table.claimable(*row) && chosen.iter().any(|c| c.1 == *row);
+            // a person takes one worker's place on a task, and only if the workers not yet
+            // chosen can still each have someone else
+            let open = |row: &RowId| {
+                if !ctx.table.claimable(*row) {
+                    return true;
+                }
+                if chosen.iter().any(|c| c.1 == *row) {
+                    return false;
+                }
+                let taken = |r: &RowId| *r == *row || chosen.iter().any(|c| c.1 == *r);
+                let rest: Vec<Vec<RowId>> = (0..work.slots.len())
+                    .filter(|j| *j != i && !chosen.iter().any(|c| c.0 == *j))
+                    .map(|j| work.slots[j].candidates.iter().copied())
+                    .map(|c| c.filter(|r| ctx.table.claimable(*r)).collect::<Vec<_>>())
+                    .filter(|c| !c.is_empty())
+                    .map(|c| c.into_iter().filter(|r| !taken(r)).collect())
+                    .collect();
+                distinct(&rest)
+            };
             let named = rules.overrides.and_then(|o| o.people.get(&(id, i)));
             let row = match (
-                single(&i),
-                named.filter(|row| slot.candidates.contains(row)),
+                &slot.candidates[..],
+                named.filter(|row| slot.candidates.contains(row) && open(row)),
             ) {
-                (true, _) => slot.candidates[0],
-                (false, Some(row)) => *row,
-                (false, None) => {
-                    let free = slot.candidates.iter().filter(|row| !used(row));
+                ([only], _) if open(only) => *only,
+                ([_], _) => return Err(Reason::NotEnoughPeople),
+                (_, Some(row)) => *row,
+                (_, None) => {
+                    let free = slot.candidates.iter().filter(|row| open(row));
                     let mut ends: Vec<(Day, u64, RowId)> = Vec::new();
                     let mut more_days_would_help = false;
                     for row in free {

@@ -458,6 +458,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         go(tab.get_untracked(), None);
     });
     let on_save = Callback::new(move |()| {
+        let staffed =
+            draft.with_untracked(|d| d.as_ref().is_none_or(|d| editor::staffable(sync, plan, d)));
+        if !staffed {
+            sync.notice.set(Some(editor::UNSTAFFABLE.to_string()));
+            return;
+        }
         if let Some(mut draft) = draft.get_untracked() {
             // keep others' concurrent changes; apply only what was changed here
             let was = pristine.get_value();

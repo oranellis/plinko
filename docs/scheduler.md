@@ -78,7 +78,8 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
   itself back, for a group its last members (those nothing else in it depends on). Latest and
   fixed dates are hard dates: missing one is a violation.
 - **Unscheduled reasons:** `Dropped`, `NoEligibleWorkers` (a collection resolves to nobody),
-  `NoCapacity` (no days within the furthest horizon, or one person asked for more than 8 hours),
+  `NoCapacity` (no days within the furthest horizon), `NotEnoughPeople` (its workers cannot
+  each have a different person, see below),
   `DependsOnUnscheduled` (it lists dependencies and none of them is scheduled, or its group has
   not started), `NoScheduledMembers`. An item with one dependency scheduled and another not is
   placed after the one that is. Its group having started does not count as a dependency that is
@@ -121,8 +122,12 @@ come from `bound.rs`: a pass where nobody runs out of hours gives the earliest e
 (`prioritise`). A target and a plan's end are due at their earliest. Priority is in days: a plan's
 and a target's are taken off the due date.
 
-A collection slot goes to whoever ends the work soonest, the person less asked for by other work
-where two end together, never someone already on it.
+Nobody works a task twice: every worker but the placeholder has a person of their own. A task
+whose workers cannot all have different people (`common::matching::distinct` over each worker's
+candidates) is unscheduled as `NotEnoughPeople`, and saving workers like that is refused. A
+collection slot goes to whoever ends the work soonest, the person less asked for by other work
+where two end together, never someone already on it, and only if the workers still to be chosen
+can each have someone else.
 
 ## 6. Objective
 

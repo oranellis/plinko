@@ -21,6 +21,8 @@ pub enum PlinkoError {
     EmailTaken(String),
     OutOfRange(String),
     UnknownWorkerSlot(Uuid),
+    /// A task's workers need more different people than they can be filled by
+    NotEnoughPeople(Uuid),
     InvalidDuration,
     Forbidden(Uuid),
     ItemExists(Uuid),
@@ -59,6 +61,10 @@ impl std::fmt::Display for PlinkoError {
                 )
             }
             PlinkoError::InvalidDuration => write!(f, "a duration must be at least 1 day"),
+            PlinkoError::NotEnoughPeople(_) => write!(
+                f,
+                "its workers need more different people than they can be filled by"
+            ),
             PlinkoError::LastAdmin => write!(f, "the tenant must keep an admin"),
             PlinkoError::EmailTaken(email) => write!(f, "someone already has the email {}", email),
             PlinkoError::OutOfRange(why) => write!(f, "{}", why),

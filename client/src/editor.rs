@@ -208,6 +208,33 @@ pub fn remove_item(sync: Sync, plan: ShortId, node: PlanNode) {
 }
 // }}}
 
+// staffable {{{
+pub const UNSTAFFABLE: &str =
+    "Nobody works a task twice, and these workers can't each have someone of their own";
+
+/// Whether the draft's workers can each have a different person, as saving them needs; workers
+/// left as they were are not checked again
+pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
+    let PlanNode::Task(id) = draft.node else {
+        return true;
+    };
+    sync.tenant.with_untracked(|t| {
+        let Some((t, p)) = t.as_ref().and_then(|t| Some((t, t.plans().get(&plan)?))) else {
+            return true;
+        };
+        let asked: Vec<&Worker> = draft.allocations.iter().map(|(w, _)| w).collect();
+        let saved = p.tasks().get(&id).map(|task| {
+            let mut was: Vec<&Worker> = task.allocations().keys().collect();
+            let mut now = asked.clone();
+            was.sort_by_key(|w| forms::worker_value(w));
+            now.sort_by_key(|w| forms::worker_value(w));
+            was == now
+        });
+        saved == Some(true) && !draft.new || t.staffable(p, asked)
+    })
+}
+// }}}
+
 // WorkersWindow {{{
 /// The draft task's workers, hours and affinities
 #[component]
@@ -320,6 +347,15 @@ fn Workers(
     let sync = use_sync();
     // the collection window, for a new row or the row it changes
     let collecting = RwSignal::new(None::<Option<usize>>);
+    let staffed = Memo::new(move |_| {
+        let asked = allocations.get();
+        sync.tenant.with(|t| {
+            let Some((t, p)) = t.as_ref().and_then(|t| Some((t, t.plans().get(&plan)?))) else {
+                return true;
+            };
+            t.staffable(p, asked.iter().map(|(w, _)| w))
+        })
+    });
     Effect::new(move |_| {
         if collect.get() {
             collect.set(false);
@@ -513,6 +549,9 @@ fn Workers(
                 }
             } />
         </List>
+        <Show when=move || !staffed.get()>
+            <p class="small warn">{UNSTAFFABLE}</p>
+        </Show>
         {move || collecting.get().map(|row| {
             let start = row.and_then(|i| allocations.with_untracked(|a| match a.get(i) {
                 Some((Worker::Collection(c), _)) => Some(c.clone()),

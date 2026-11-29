@@ -333,23 +333,17 @@ fn collections_ask_for_the_tenants_tags_and_groups() {
         .is_err()
     );
     let tagged = Collection::new(Some(team), [tag]);
-    ask(
-        &mut tenant,
-        root,
-        plan,
-        task,
-        Some(Worker::Collection(tagged.clone())),
-    )
-    .unwrap();
-
-    // people of the plan, in the group, with every tag
+    // people of the plan, in the group, with every tag; with nobody it cannot be asked for
     let members = |tenant: &Tenant| tenant.collection_members(&tenant.plans()[&plan], &tagged);
     assert!(members(&tenant).is_empty());
+    let asked = Some(Worker::Collection(tagged.clone()));
+    assert!(ask(&mut tenant, root, plan, task, asked.clone()).is_err());
     for user in [alice, bob] {
         let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: user }));
         plan_update(&mut tenant, root, plan, join).unwrap();
     }
     assert_eq!(members(&tenant), [alice]);
+    ask(&mut tenant, root, plan, task, asked).unwrap();
 
     // what a task asks for stays
     let remove_tag = || TenantUpdateType::Tag(Crud::Remove(tag));
@@ -360,6 +354,43 @@ fn collections_ask_for_the_tenants_tags_and_groups() {
     apply(&mut tenant, root, remove_tag()).unwrap();
     assert!(tenant.users()[&alice].tags().is_empty());
     apply(&mut tenant, root, remove_group()).unwrap();
+}
+// }}}
+
+// workers_that_need_one_person_twice_are_not_saved {{{
+#[test]
+fn workers_that_need_one_person_twice_are_not_saved() {
+    let (mut tenant, root) = new_tenant();
+    let alice = add_user(&mut tenant, root, Role::Member);
+    let tag = add_tag(&mut tenant, root).unwrap();
+    tag_user(&mut tenant, root, alice, &[tag]).unwrap();
+    let plan = add_plan(&mut tenant, root).unwrap();
+    let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: alice }));
+    plan_update(&mut tenant, root, plan, join).unwrap();
+    let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let staff = |tenant: &mut Tenant, workers: Vec<Worker>| {
+        let patch = task_patch(task, |p| {
+            p.allocations = Some(
+                workers
+                    .into_iter()
+                    .map(|w| (w, Workload::new_const(4)))
+                    .collect(),
+            );
+        });
+        plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch)))
+    };
+    let tagged = Worker::Collection(Collection::new(None, [tag]));
+    // alice by name and a tag only she has
+    assert!(staff(&mut tenant, vec![Worker::User(alice), tagged.clone()]).is_err());
+    // the placeholder is nobody, so it never takes a person
+    staff(&mut tenant, vec![Worker::User(alice), Worker::Placeholder]).unwrap();
+    staff(&mut tenant, vec![tagged.clone(), Worker::Placeholder]).unwrap();
+    // with someone else to have the tag, both can be filled
+    let bob = add_user(&mut tenant, root, Role::Member);
+    tag_user(&mut tenant, root, bob, &[tag]).unwrap();
+    let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: bob }));
+    plan_update(&mut tenant, root, plan, join).unwrap();
+    staff(&mut tenant, vec![Worker::User(alice), tagged]).unwrap();
 }
 // }}}
 

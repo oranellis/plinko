@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     availability::{calendar::Calendar, rule_set::RuleSet, workload::Workload},
+    common::matching::distinct,
     common::{
         crud::Crud,
         dates::TimeConstraint,
@@ -291,6 +292,7 @@ impl Tenant {
             PlanTenantUpdate::Update(id, update) => {
                 self.authorize_plan(actor, is_admin, &id)?;
                 self.ensure_plan_refs_exist(&update)?;
+                self.ensure_staffable(&id, &update)?;
                 let mut update = *update;
                 self.set_status_dates(&id, &mut update);
                 self.check_ranges(&update)?;
@@ -453,6 +455,23 @@ impl Tenant {
     }
 
     /// Plans only know ids, so users and groups added to one must exist in the tenant
+    /// New workers must each be able to have someone of their own, checked against the people
+    /// as they are now; later changes leave the task unscheduled instead
+    fn ensure_staffable(&self, plan: &ShortId, update: &PlanUpdate) -> PlinkoResult<()> {
+        let PlanUpdate::Task(Crud::Update(patch)) = update else {
+            return Ok(());
+        };
+        let (Some(asked), Some(plan), false) =
+            (&patch.allocations, self.plans.get(plan), self.logged)
+        else {
+            return Ok(());
+        };
+        match self.staffable(plan, asked.keys()) {
+            true => Ok(()),
+            false => Err(PlinkoError::NotEnoughPeople(patch.id)),
+        }
+    }
+
     fn ensure_plan_refs_exist(&self, update: &PlanUpdate) -> PlinkoResult<()> {
         let missing = match update {
             // tags and the groups a plan took people from are the tenant's now
@@ -686,6 +705,25 @@ impl Tenant {
             changed |= plan.map_workers(current);
         }
         changed
+    }
+
+    /// Whether each of `workers` can have someone of their own in `plan`, as nobody works a
+    /// task twice. The placeholder is not a person.
+    pub fn staffable<'a>(
+        &self,
+        plan: &Plan,
+        workers: impl IntoIterator<Item = &'a Worker>,
+    ) -> bool {
+        let people: Vec<Vec<Uuid>> = workers
+            .into_iter()
+            .filter_map(|w| match w.clone().current() {
+                Worker::Placeholder => None,
+                Worker::User(id) => Some(vec![id]),
+                Worker::Collection(c) => Some(self.collection_members(plan, &c)),
+                Worker::Tag(_) | Worker::UserGroup(_) => Some(Vec::new()),
+            })
+            .collect();
+        distinct(&people)
     }
 
     /// People in `plan` that `collection` takes in

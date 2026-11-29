@@ -762,6 +762,33 @@ fn tasks_off_the_target_chain_never_delay_it() {
 }
 // }}}
 
+// nobody_works_a_task_twice {{{
+#[test]
+fn nobody_works_a_task_twice() {
+    let mut world = World::new();
+    // workers nobody can fill are refused when saved now, but can still come about
+    world.saved = true;
+    let (alice, bob) = (world.user(), world.user());
+    let only_alice = world.tag(&[alice]);
+    let either = world.tag(&[alice, bob]);
+    // alice by name and a tag only she has: two people needed, one to be had
+    let twice = world.task(1, &[(user(alice), 4), (tagged(only_alice), 4)], &[]);
+    // the tag both have goes to bob, alice being named
+    let shared = world.task(1, &[(user(alice), 4), (tagged(either), 4)], &[]);
+    // the wider tag gives way to the narrower one, whichever is chosen first
+    let wide = world.task(1, &[(tagged(either), 4), (tagged(only_alice), 4)], &[]);
+    let state = world.solve();
+    assert_eq!(
+        state.unscheduled[&node(twice)],
+        UnscheduledReason::NotEnoughPeople
+    );
+    let who = |task: Uuid, worker: Worker| state.tasks[&task].workers[&worker];
+    assert_eq!(who(shared, tagged(either)), Assignee::User(bob));
+    assert_eq!(who(wide, tagged(only_alice)), Assignee::User(alice));
+    assert_eq!(who(wide, tagged(either)), Assignee::User(bob));
+}
+// }}}
+
 // tags_and_groups_pick_whoever_finishes_first {{{
 #[test]
 fn tags_and_groups_pick_whoever_finishes_first() {
@@ -835,6 +862,8 @@ fn a_task_that_depends_on_nothing_starts_with_the_plan() {
 #[test]
 fn what_cannot_be_scheduled_says_why() {
     let mut world = World::new();
+    // workers nobody can fill are refused when saved now, but can still come about
+    world.saved = true;
     let (alice, bob) = (world.user(), world.user());
     let nobody = world.tag(&[]);
     // bob never works
@@ -863,6 +892,8 @@ fn what_cannot_be_scheduled_says_why() {
 #[test]
 fn what_is_in_a_group_waits_for_the_group_whatever_else_it_depends_on() {
     let mut world = World::new();
+    // workers nobody can fill are refused when saved now, but can still come about
+    world.saved = true;
     let early = world.task(1, &[], &[]);
     let late = world.task(5, &[], &[]);
     let group = world.group(&[after(node(late))]);
@@ -972,6 +1003,8 @@ fn groups_cover_their_members_and_start_them_together() {
 #[test]
 fn empty_groups_last_three_calendar_days_and_groups_of_unscheduled_members_are_unscheduled() {
     let mut world = World::new();
+    // workers nobody can fill are refused when saved now, but can still come about
+    world.saved = true;
     let empty = world.group(&[]);
     let after_empty = world.task(1, &[], &[after(PlanNode::TaskGroup(empty))]);
     let hollow = world.group(&[]);

@@ -118,6 +118,9 @@ pub enum UnscheduledReason {
     NoScheduledMembers,
     /// The workers exist but lack availability or allowed days within the horizon
     NoCapacity,
+    /// Its workers need more different people than they can be filled by, as nobody works one
+    /// task twice
+    NotEnoughPeople,
 }
 
 /// The item was pushed to the closest date it could take

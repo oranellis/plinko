@@ -274,6 +274,9 @@ pub fn reason(reason: UnscheduledReason) -> &'static str {
         UnscheduledReason::NoScheduledMembers => "Nothing in the group could be scheduled",
         UnscheduledReason::NoEligibleWorkers => "Nobody is eligible for the work",
         UnscheduledReason::NoCapacity => "The people available cannot fit the work",
+        UnscheduledReason::NotEnoughPeople => {
+            "Its workers need more different people than can fill them"
+        }
     }
 }
 
