@@ -150,7 +150,12 @@ pub fn People() -> impl IntoView {
     view! {
         <div class="people">
             <h1>"People"</h1>
-            {move || me().map(|me| view! { <section class="me"><PersonView who=me /></section> })}
+            // dragged by its empty space, your card is you
+            {move || me().map(|me| view! {
+                <section class="me" on:pointerdown=move |ev| grab_self(&ev, me, held, admin)>
+                    <PersonView who=me />
+                </section>
+            })}
             <section class="everyone">
                 <div class="bar">
                     <h2>"Everyone"</h2>
@@ -284,6 +289,40 @@ fn grab(ev: &web_sys::PointerEvent, held: RwSignal<Option<Held>>, admin: Signal<
     held.set(Some(Held {
         user,
         from,
+        start: at,
+        at,
+        moved: false,
+    }));
+}
+
+/// A press on nothing in particular on your own card takes hold of you
+fn grab_self(
+    ev: &web_sys::PointerEvent,
+    me: Uuid,
+    held: RwSignal<Option<Held>>,
+    admin: Signal<bool>,
+) {
+    use wasm_bindgen::JsCast;
+    if !admin.get_untracked() || ev.button() != 0 || ev.pointer_type() == "touch" {
+        return;
+    }
+    let target = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+    let on_something = target.is_some_and(|t| {
+        t.closest("button, a, input, select, textarea, canvas, [data-user]")
+            .ok()
+            .flatten()
+            .is_some()
+    });
+    if on_something {
+        return;
+    }
+    ev.prevent_default();
+    let at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+    held.set(Some(Held {
+        user: me,
+        from: None,
         start: at,
         at,
         moved: false,
