@@ -326,6 +326,32 @@ fn Workers(
     let named = worker_options(plan);
     let open_person = crate::person::use_open_person();
     let sync = use_sync();
+    // the list shows three rows and scrolls, so the row the keys are on is scrolled to
+    Effect::new(move |_| {
+        if cursor.get().is_none() {
+            return;
+        }
+        request_animation_frame(|| {
+            let row = document()
+                .query_selector(".workerwin .row.cursor")
+                .ok()
+                .flatten();
+            let list = row.as_ref().and_then(|r| r.closest(".list").ok().flatten());
+            let (Some(row), Some(list)) = (row, list) else {
+                return;
+            };
+            let (r, l) = (
+                row.get_bounding_client_rect(),
+                list.get_bounding_client_rect(),
+            );
+            let top = f64::from(list.scroll_top());
+            if r.top() < l.top() {
+                list.set_scroll_top((top - (l.top() - r.top()) - 6.0) as i32);
+            } else if r.bottom() > l.bottom() {
+                list.set_scroll_top((top + (r.bottom() - l.bottom()) + 6.0) as i32);
+            }
+        });
+    });
     // clear the request once the row's list has had time to see it
     Effect::new(move |_| {
         if open_row.get().is_some() {

@@ -899,6 +899,17 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         PlanTab::List => view! { <List rows=rows on_open=on_open on_toggle=on_toggle /> }.into_any(),
                         PlanTab::Settings => view! { <PlanSettings plan=plan /> }.into_any(),
                     }}
+                    // the editor's parts, which become one sheet at the bottom when there is no
+                    // room for them apart
+                    <div class="editsheet">
+                    <Show when=move || tab.get() == PlanTab::Gantt>
+                        <InfoPanel
+                            plan=plan
+                            draft=draft
+                            looked=Signal::derive(move || hovered.get().or_else(|| chosen.get()))
+                            on_save=on_save
+                        />
+                    </Show>
                     {move || {
                         // rebuilt only for another item, so it slides when docked
                         let plan_node = bar_of.get().filter(|_| !making.get());
@@ -930,6 +941,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         let task = staffed.get().filter(|_| tab.get() == PlanTab::Gantt);
                         task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row /> })
                     }}
+                    </div>
                     <Show when=move || tab.get() == PlanTab::Gantt>
                         <ModeStack modes=Signal::derive(move || {
                             let mut modes = Vec::new();
@@ -960,12 +972,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         <card::Hint
                             draft=draft
                             note=Signal::derive(move || moving.get().map(|(_, how)| how.hint()))
-                        />
-                        <InfoPanel
-                            plan=plan
-                            draft=draft
-                            looked=Signal::derive(move || hovered.get().or_else(|| chosen.get()))
-                            on_save=on_save
                         />
                     </Show>
                 </div>

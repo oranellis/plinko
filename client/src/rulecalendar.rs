@@ -531,7 +531,8 @@ pub fn RuleCalendar<V: Value>(
                     </div>
                 </div>
             </div>
-            <aside class="rulepane">
+            // a rule being made or changed takes the place of the list
+            <aside class="rulepane" class:editing=move || editing.with(Option::is_some)>
                     <div class="rule-editor">
                         {move || match editing.get() {
                             None => view! {
@@ -698,8 +699,10 @@ fn RuleForm(
                 </Show>
                 {move || if draft.holiday() {
                     view! {
-                        {day_button("First day", Picking::Start, draft.start)}
-                        {day_button("Last day", Picking::Last, draft.last)}
+                        <div class="dayrange">
+                            {day_button("First day", Picking::Start, draft.start)}
+                            {day_button("Last day", Picking::Last, draft.last)}
+                        </div>
                     }.into_any()
                 } else {
                     day_button("Starts", Picking::Start, draft.start).into_any()

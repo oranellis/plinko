@@ -536,6 +536,21 @@ pub fn AllPlans() -> impl IntoView {
                         hovered=hovered
                         readonly=true
                     />
+                    // the editor's parts, which become one sheet at the bottom when there is no
+                    // room for them apart
+                    <div class="editsheet">
+                    {move || plan_of_look.get().map(|plan: ShortId| {
+                        let edited = target.get().is_some_and(|(p, _)| p == plan);
+                        let panel_draft = if edited { draft } else { RwSignal::new(None::<Draft>) };
+                        view! {
+                            <InfoPanel
+                                plan=plan
+                                draft=panel_draft
+                                looked=Signal::derive(move || looked_plan.get().map(|(_, n)| n))
+                                on_save=on_save
+                            />
+                        }
+                    })}
                     // made again for each item, as these are for one plan; the same one docks so
                     // it slides
                     {move || bar_item.get().map(|(plan, node)| view! {
@@ -557,6 +572,10 @@ pub fn AllPlans() -> impl IntoView {
                             on_delete=on_delete
                         />
                     })}
+                    {move || target.get().filter(|_| staffed.get().is_some()).map(|(plan, _)| view! {
+                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row />
+                    })}
+                    </div>
                     <ModeStack modes=Signal::derive(move || {
                         let mut modes = Vec::new();
                         if target.with(Option::is_some) {
@@ -572,21 +591,6 @@ pub fn AllPlans() -> impl IntoView {
                         modes
                     }) />
                     <card::Hint draft=draft note=Signal::derive(|| None) />
-                    {move || target.get().filter(|_| staffed.get().is_some()).map(|(plan, _)| view! {
-                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row />
-                    })}
-                    {move || plan_of_look.get().map(|plan: ShortId| {
-                        let edited = target.get().is_some_and(|(p, _)| p == plan);
-                        let panel_draft = if edited { draft } else { RwSignal::new(None::<Draft>) };
-                        view! {
-                            <InfoPanel
-                                plan=plan
-                                draft=panel_draft
-                                looked=Signal::derive(move || looked_plan.get().map(|(_, n)| n))
-                                on_save=on_save
-                            />
-                        }
-                    })}
                 </div>
                 {move || target.get().zip(data_of.get()).map(|((plan, _), node)| view! {
                     <DataWindow plan=plan node=node on_close=Callback::new(move |()| data_of.set(None)) />
