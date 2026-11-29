@@ -791,3 +791,10 @@ main.page:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   .keyletter { animation: none; }
 }
+
+/* the everyone list shows three rows of cards, then scrolls */
+.everyone .personcards { max-height: calc(3 * 149px + 2 * 10px); overflow-y: auto; }
+/* a person dragged into a group: their face under the pointer, and the group it would join lit */
+.dragface { position: fixed; z-index: 1300; pointer-events: none; transform: translate(-50%, -50%); filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); }
+.box.droptarget { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.box .box.droptarget { background: color-mix(in srgb, var(--accent) 14%, var(--soft)); }

@@ -146,6 +146,7 @@ pub fn People() -> impl IntoView {
     let adding = RwSignal::new(false);
     let editing_group = RwSignal::new(None::<Option<Uuid>>);
     let editing_tag = RwSignal::new(None::<Option<Uuid>>);
+    let (held, over) = drag_into_groups(admin);
     view! {
         <div class="people">
             <h1>"People"</h1>
@@ -157,7 +158,7 @@ pub fn People() -> impl IntoView {
                         <button type="button" class="primary" on:click=move |_| adding.set(true)>"New User"</button>
                     </Show>
                 </div>
-                <ul class="personcards">
+                <ul class="personcards" on:pointerdown=move |ev| grab(&ev, held, admin)>
                     <For each=move || others.get() key=|p| (p.id, p.name.clone()) children=move |p| view! {
                         <li><PersonCard id=p.id name=p.name /></li>
                     } />
@@ -175,11 +176,11 @@ pub fn People() -> impl IntoView {
                 <Show when=move || groups.with(Vec::is_empty)>
                     <p class="small">"No groups yet."</p>
                 </Show>
-                <div class="board">
+                <div class="board" on:pointerdown=move |ev| grab(&ev, held, admin)>
                     {move || {
                         let all = groups.get();
                         let tops: Vec<Group> = all.iter().filter(|g| g.parent.is_none_or(|p| !all.iter().any(|x| x.id == p))).cloned().collect();
-                        tops.into_iter().map(|g| group_box(g, &all, people, admin, editing_group)).collect_view()
+                        tops.into_iter().map(|g| group_box(g, &all, people, admin, editing_group, over)).collect_view()
                     }}
                 </div>
             </section>
@@ -217,6 +218,15 @@ pub fn People() -> impl IntoView {
                 </div>
             </section>
         </div>
+        // the face of whoever is dragged, under the pointer
+        {move || held.get().filter(|h| h.moved).map(|h| {
+            let name = people.with_untracked(|p| p.iter().find(|p| p.id == h.user).map(|p| p.name.clone())).unwrap_or_default();
+            view! {
+                <div class="dragface" style=format!("left:{}px;top:{}px", h.at.0, h.at.1)>
+                    <Face id=h.user name=name size=40 />
+                </div>
+            }
+        })}
         <Show when=move || adding.get()>
             <PersonForm which=None mode=FormMode::New on_close=Callback::new(move |()| adding.set(false)) />
         </Show>
@@ -230,6 +240,137 @@ pub fn People() -> impl IntoView {
 }
 // }}}
 
+// dragging people into groups {{{
+/// Someone pressed on, and once moved far enough, dragged
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Held {
+    user: Uuid,
+    /// The group whose box they were taken from
+    from: Option<Uuid>,
+    start: (f64, f64),
+    at: (f64, f64),
+    moved: bool,
+}
+
+/// How far the pointer goes before a press is a drag, so a click still opens the person
+const DRAG_FROM: f64 = 6.0;
+
+/// A press on a person's card or face, for an admin with a mouse or pen
+fn grab(ev: &web_sys::PointerEvent, held: RwSignal<Option<Held>>, admin: Signal<bool>) {
+    use wasm_bindgen::JsCast;
+    if !admin.get_untracked() || ev.button() != 0 || ev.pointer_type() == "touch" {
+        return;
+    }
+    let target = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+    let Some(person) = target.and_then(|t| t.closest("[data-user]").ok().flatten()) else {
+        return;
+    };
+    let Some(user) = person
+        .get_attribute("data-user")
+        .and_then(|u| Uuid::parse_str(&u).ok())
+    else {
+        return;
+    };
+    let from = person
+        .closest(".box[data-group]")
+        .ok()
+        .flatten()
+        .and_then(|b| Uuid::parse_str(&b.get_attribute("data-group")?).ok());
+    // no text is selected while dragging
+    ev.prevent_default();
+    let at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+    held.set(Some(Held {
+        user,
+        from,
+        start: at,
+        at,
+        moved: false,
+    }));
+}
+
+/// The group whose box is under the point, the innermost of nested ones
+fn group_at(x: f64, y: f64) -> Option<Uuid> {
+    let under = document().element_from_point(x as f32, y as f32)?;
+    let group = under.closest(".box[data-group]").ok().flatten()?;
+    Uuid::parse_str(&group.get_attribute("data-group")?).ok()
+}
+
+/// Dropped on a group they join it, and taken from a group they leave it, unless dropped back
+/// on it; from one group onto another they move
+fn regroup(sync: crate::sync::Sync, user: Uuid, from: Option<Uuid>, to: Option<Uuid>) {
+    if from == to {
+        return;
+    }
+    let change = |group: Uuid, joins: bool| {
+        let users = sync.tenant.with_untracked(|t| {
+            let mut users = t.as_ref()?.user_groups().get(&group)?.users().clone();
+            let changed = if joins {
+                users.insert(user)
+            } else {
+                users.remove(&user)
+            };
+            changed.then_some(users)
+        });
+        if let Some(users) = users {
+            let patch = TenantUserGroupPatch {
+                id: group,
+                name: None,
+                parent: None,
+                users: Some(users),
+            };
+            sync.send(TenantUpdateType::UserGroup(Crud::Update(patch)));
+        }
+    };
+    if let Some(to) = to {
+        change(to, true);
+    }
+    if let Some(from) = from {
+        change(from, false);
+    }
+}
+
+/// The page's drag of people into and out of groups: who is held, and the group they are over
+fn drag_into_groups(admin: Signal<bool>) -> (RwSignal<Option<Held>>, RwSignal<Option<Uuid>>) {
+    let sync = use_sync();
+    let held = RwSignal::new(None::<Held>);
+    let over = RwSignal::new(None::<Uuid>);
+    // the click a drag ends with is not a click on the person
+    let dropped = StoredValue::new(false);
+    crate::ui::window_listener("pointermove", move |ev: web_sys::PointerEvent| {
+        let Some(mut h) = held.get_untracked() else {
+            return;
+        };
+        h.at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+        h.moved |= (h.at.0 - h.start.0).hypot(h.at.1 - h.start.1) > DRAG_FROM;
+        held.set(Some(h));
+        if h.moved {
+            over.set(group_at(h.at.0, h.at.1));
+        }
+    });
+    crate::ui::window_listener("pointerup", move |_: web_sys::PointerEvent| {
+        let Some(h) = held.get_untracked() else {
+            return;
+        };
+        held.set(None);
+        over.set(None);
+        if h.moved && admin.get_untracked() {
+            dropped.set_value(true);
+            regroup(sync, h.user, h.from, group_at(h.at.0, h.at.1));
+        }
+    });
+    crate::ui::window_capture("click", move |ev: web_sys::MouseEvent| {
+        if dropped.get_value() {
+            dropped.set_value(false);
+            ev.prevent_default();
+            ev.stop_propagation();
+        }
+    });
+    (held, over)
+}
+// }}}
+
 // group_box {{{
 /// A group with its people under its name, and its subgroups inside it
 fn group_box(
@@ -238,18 +379,27 @@ fn group_box(
     people: Memo<Vec<Person>>,
     admin: Signal<bool>,
     editing: RwSignal<Option<Option<Uuid>>>,
+    over: RwSignal<Option<Uuid>>,
 ) -> AnyView {
     let sync = use_sync();
     let id = group.id;
     let inner: Vec<AnyView> = all
         .iter()
         .filter(|g| g.parent == Some(id))
-        .map(|g| group_box(g.clone(), all, people, admin, editing))
+        .map(|g| group_box(g.clone(), all, people, admin, editing, over))
         .collect();
     let edit = Callback::new(move |()| editing.set(Some(Some(id))));
     let remove = Callback::new(move |()| sync.send(TenantUpdateType::UserGroup(Crud::Remove(id))));
     view! {
-        <div class="box" tabindex="0" role="group" aria-label=group.name.clone() on:keydown=move |ev| box_keys(&ev, admin.get_untracked(), edit, remove)>
+        <div
+            class="box"
+            class:droptarget=move || over.get() == Some(id)
+            data-group=id.to_string()
+            tabindex="0"
+            role="group"
+            aria-label=group.name.clone()
+            on:keydown=move |ev| box_keys(&ev, admin.get_untracked(), edit, remove)
+        >
             <header>
                 <strong title=group.name.clone()>{group.name.clone()}</strong>
                 <Show when=move || admin.get()>
@@ -370,7 +520,7 @@ pub fn PersonCard(
     let summary = Memo::new(move |_| load.with(|l| busy(l)));
     let label = name.clone();
     view! {
-        <button type="button" class="personcard" on:click=move |_| match on_pick {
+        <button type="button" class="personcard" data-user=id.to_string() on:click=move |_| match on_pick {
             Some(pick) => pick.run(()),
             None => open.run(id),
         }>

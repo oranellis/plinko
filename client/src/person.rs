@@ -317,6 +317,7 @@ pub fn FaceButton(
             class="facebtn"
             aria-label=label
             class:still=still
+            data-user=id.to_string()
             tabindex=if still || untabbed { "-1" } else { "0" }
             on:click=move |ev| {
                 ev.stop_propagation();
