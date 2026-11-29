@@ -555,6 +555,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
+    let affine = RwSignal::new(false);
     let statuses = RwSignal::new(false);
     let keys = EditKeys {
         sync,
@@ -564,6 +565,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         workers,
         open_row,
         collect,
+        affine,
         statuses,
         typing,
         searching,
@@ -985,7 +987,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
                         let task = staffed.get().filter(|_| tab.get() == PlanTab::Gantt);
-                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect /> })
+                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine /> })
                     }}
                     </div>
                     <Show when=move || tab.get() == PlanTab::Gantt>

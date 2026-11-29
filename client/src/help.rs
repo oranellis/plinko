@@ -183,6 +183,10 @@ const PAGES: &[Page] = &[(
                         &["c"],
                         "Change who the marked one is, from its list or window",
                     ),
+                    (
+                        &["t"],
+                        "Put the keys on the task's affinities: type to search, ↑ ↓ to move, ← off, → on, escape back",
+                    ),
                     (&["p"], "Add a placeholder"),
                     (&["delete"], "Take the marked one away, as backspace does"),
                     (&["w"], "Leave them, as escape does"),

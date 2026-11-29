@@ -427,14 +427,65 @@ pub fn Picker(
 // }}}
 
 // Hours {{{
+// Toggle {{{
+/// On or off, flipped by a click anywhere on it, or by space, return or the arrows
+#[component]
+pub fn Toggle(
+    #[prop(into)] on: Signal<bool>,
+    on_change: Callback<bool>,
+    #[prop(into)] label: String,
+    /// Left out of the tab order, for a list the arrows move through
+    #[prop(optional)]
+    untabbed: bool,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class="toggle"
+            class:on=move || on.get()
+            role="switch"
+            aria-checked=move || on.get().to_string()
+            aria-label=label.clone()
+            title=label
+            tabindex=untabbed.then_some("-1")
+            on:click=move |_| on_change.run(!on.get_untracked())
+            on:keydown=move |ev| {
+                let to = match ev.key().as_str() {
+                    "ArrowLeft" => Some(false),
+                    "ArrowRight" => Some(true),
+                    _ => None,
+                };
+                if let Some(to) = to {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    on_change.run(to);
+                }
+            }
+        >
+            <span class="knob"></span>
+        </button>
+    }
+}
+// }}}
+
 /// A level out of `max`: a thin cell for zero, then one cell per step, lit from the left. One
-/// tab stop, whose arrows, home and end, or a digit, set it.
+/// tab stop, whose arrows, home and end, or a digit, set it. With a `max` of one it is a toggle.
 #[component]
 pub fn Hours(
     #[prop(into)] value: Signal<i64>,
     on_change: Callback<u8>,
     #[prop(default = 8)] max: u8,
 ) -> impl IntoView {
+    if max == 1 {
+        return view! {
+            <Toggle
+                on=Signal::derive(move || value.get() > 0)
+                on_change=Callback::new(move |on: bool| on_change.run(u8::from(on)))
+                label="Allowed"
+            />
+        }
+        .into_any();
+    }
     let on_key = move |ev: web_sys::KeyboardEvent| {
         let now = value.get_untracked().clamp(0, i64::from(max)) as u8;
         let key = ev.key();
@@ -488,6 +539,7 @@ pub fn Hours(
             <span class="small">{move || format!("{}/{max}", value.get())}</span>
         </div>
     }
+    .into_any()
 }
 // }}}
 

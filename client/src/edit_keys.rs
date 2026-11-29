@@ -35,6 +35,8 @@ pub struct EditKeys {
     pub open_row: RwSignal<Option<usize>>,
     /// Opens the window that adds workers by collection
     pub collect: RwSignal<bool>,
+    /// The keys on the task's affinities, within the workers
+    pub affine: RwSignal<bool>,
     pub statuses: RwSignal<bool>,
     pub typing: RwSignal<bool>,
     pub searching: RwSignal<bool>,
@@ -199,6 +201,7 @@ impl EditKeys {
                 // open the row's worker list with the cursor in its search
                 'c' => self.open_row.set(self.workers.get_untracked()),
                 'f' => self.collect.set(true),
+                't' => self.affine.set(true),
                 'w' => self.workers.set(None),
                 _ => return false,
             }

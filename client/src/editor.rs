@@ -26,7 +26,7 @@ use crate::{
     forms,
     icons::{Icon, IconKind},
     sync::Sync,
-    ui::{Block, Choice, Hours, List, Picker, use_sync},
+    ui::{Choice, Hours, List, Picker, use_sync},
 };
 // }}}
 
@@ -247,6 +247,8 @@ pub fn WorkersWindow(
     open_row: RwSignal<Option<usize>>,
     /// Set to open the window that adds workers by collection
     collect: RwSignal<bool>,
+    /// Whether the keys are on the affinities
+    affine: RwSignal<bool>,
 ) -> impl IntoView {
     let start = draft.get_untracked();
     let allocations = RwSignal::new(
@@ -280,7 +282,7 @@ pub fn WorkersWindow(
     view! {
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
             <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect />
-            <Affinities plan=plan chosen=affinities />
+            <Affinities plan=plan chosen=affinities keys=affine workers=cursor />
         </div>
     }
 }
@@ -572,8 +574,16 @@ fn Workers(
     }
 }
 
+/// The task's affinities, each on or off, with a search over them. `t` from the workers puts the
+/// keys here, on the search: the arrows go up and down the list, left turns one off and right on,
+/// and escape gives the keys back to the workers.
 #[component]
-fn Affinities(plan: ShortId, chosen: RwSignal<HashSet<Uuid>>) -> impl IntoView {
+fn Affinities(
+    plan: ShortId,
+    chosen: RwSignal<HashSet<Uuid>>,
+    keys: RwSignal<bool>,
+    workers: RwSignal<Option<usize>>,
+) -> impl IntoView {
     let all = Signal::derive(move || {
         read(plan, |p| {
             let mut all: Vec<(Uuid, String)> = p
@@ -586,30 +596,141 @@ fn Affinities(plan: ShortId, chosen: RwSignal<HashSet<Uuid>>) -> impl IntoView {
         })
         .unwrap_or_default()
     });
+    let typed = RwSignal::new(String::new());
+    let at = RwSignal::new(0usize);
+    let shown = Memo::new(move |_| {
+        let typed = typed.get();
+        let all = all.get();
+        if typed.trim().is_empty() {
+            return all;
+        }
+        let mut found: Vec<(i32, (Uuid, String))> = all
+            .into_iter()
+            .filter_map(|a| Some((crate::fuzzy::score(&typed, &a.1)?, a)))
+            .collect();
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        found.into_iter().map(|(_, a)| a).collect()
+    });
+    let search = NodeRef::<leptos::html::Input>::new();
+    let list = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        if keys.get() {
+            at.set(0);
+            if let Some(input) = search.get_untracked() {
+                let _ = input.focus();
+            }
+        }
+    });
+    // leaving the workers leaves these too
+    Effect::new(move |_| {
+        if workers.get().is_none() {
+            keys.set(false);
+        }
+    });
+    crate::escape::on_escape(
+        move || keys.get(),
+        Callback::new(move |()| {
+            keys.set(false);
+            if let Some(input) = search.get_untracked() {
+                let _ = input.blur();
+            }
+        }),
+    );
+    let set = move |id: Uuid, on: bool| {
+        chosen.update(|c| {
+            if on {
+                c.insert(id);
+            } else {
+                c.remove(&id);
+            }
+        })
+    };
+    // the marked row stays in view as the arrows move through three at a time
+    let reveal = move || {
+        request_animation_frame(move || {
+            let Some(list) = list.get_untracked() else {
+                return;
+            };
+            let row = list.query_selector(".row.cursor").ok().flatten();
+            let Some(row) = row else {
+                return;
+            };
+            let (r, l) = (
+                row.get_bounding_client_rect(),
+                list.get_bounding_client_rect(),
+            );
+            let top = list.scroll_top();
+            if r.top() < l.top() {
+                list.set_scroll_top(top - (l.top() - r.top()).ceil() as i32);
+            } else if r.bottom() > l.bottom() {
+                list.set_scroll_top(top + (r.bottom() - l.bottom()).ceil() as i32);
+            }
+        });
+    };
+    let on_key = move |ev: web_sys::KeyboardEvent| {
+        if !keys.get_untracked() {
+            return;
+        }
+        let count = shown.with(Vec::len);
+        let here = shown.with(|s| s.get(at.get_untracked()).map(|a| a.0));
+        match ev.key().as_str() {
+            "ArrowDown" => at.update(|i| *i = (*i + 1).min(count.saturating_sub(1))),
+            "ArrowUp" => at.update(|i| *i = i.saturating_sub(1)),
+            "ArrowLeft" | "ArrowRight" => {
+                if let Some(id) = here {
+                    set(id, ev.key() == "ArrowRight");
+                }
+            }
+            "Enter" => {
+                if let Some(id) = here {
+                    set(id, !chosen.with_untracked(|c| c.contains(&id)));
+                }
+            }
+            _ => return,
+        }
+        ev.prevent_default();
+        ev.stop_propagation();
+        reveal();
+    };
     view! {
         <Show when=move || all.with(|a| !a.is_empty())>
-            <Block label="Task Affinity" hint="Limits the task to the days an affinity allows, which are set in the plan settings. With none ticked it can be worked on any day."><div class="list">
-                {move || {
-                    all.get()
-                        .into_iter()
-                        .map(|(id, name)| {
-                            view! {
-                                <label class="check">
-                                    <input
-                                        type="checkbox"
-                                        prop:checked=move || chosen.with(|c| c.contains(&id))
-                                        on:change=move |ev| {
-                                            let on = event_target_checked(&ev);
-                                            chosen.update(|c| { if on { c.insert(id); } else { c.remove(&id); } });
-                                        }
-                                    />
-                                    {name}
-                                </label>
-                            }
-                        })
-                        .collect_view()
-                }}
-            </div></Block>
+            <div class="field affinities" class:keys=move || keys.get()>
+                <span title="Limits the task to the days an affinity allows, which are set in the plan settings. With none on, it can be worked on any day.">
+                    <crate::ui::KeyLabel
+                        text="Task Affinity"
+                        key='t'
+                        lit=Signal::derive(move || workers.get().is_some() && !keys.get())
+                    />
+                </span>
+                <input
+                    type="text"
+                    class="search"
+                    placeholder="Search affinities…"
+                    node_ref=search
+                    prop:value=move || typed.get()
+                    on:input=move |ev| {
+                        typed.set(event_target_value(&ev));
+                        at.set(0);
+                    }
+                    on:focus=move |_| keys.set(true)
+                    on:blur=move |_| keys.set(false)
+                    on:keydown=on_key
+                />
+                <div class="list affinitylist" node_ref=list>
+                    {move || shown.get().into_iter().enumerate().map(|(i, (id, name))| {
+                        let on = Signal::derive(move || chosen.with(|c| c.contains(&id)));
+                        view! {
+                            <div class="row" class:cursor=move || keys.get() && at.get() == i>
+                                <crate::ui::Toggle on=on on_change=Callback::new(move |to| set(id, to)) label=name.clone() untabbed=true />
+                                <span>{name}</span>
+                            </div>
+                        }
+                    }).collect_view()}
+                    <Show when=move || shown.with(Vec::is_empty)>
+                        <p class="none">"No affinity matches"</p>
+                    </Show>
+                </div>
+            </div>
         </Show>
     }
 }

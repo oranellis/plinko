@@ -21,7 +21,9 @@ use crate::{
     icons::{Icon, IconKind},
     model::{self, node_name},
     nav::{Availability, Route, navigate},
-    ui::{Choice, Field, Modal, Number, Picker, Select, Text, use_sync, window_listener},
+    ui::{
+        Choice, Field, IconButton, Modal, Number, Picker, Select, Text, use_sync, window_listener,
+    },
 };
 // }}}
 
@@ -398,21 +400,22 @@ fn Affinities(plan: ShortId) -> impl IntoView {
     });
     let name = RwSignal::new(String::new());
     let editing = RwSignal::new(None::<Uuid>);
+    // how many tasks each is on
+    let used = move |id: Uuid| {
+        sync.tenant.with(|t| {
+            let p = t.as_ref().and_then(|t| t.plans().get(&plan));
+            p.map_or(0, |p| {
+                p.tasks()
+                    .values()
+                    .filter(|task| task.affinities().contains(&id))
+                    .count()
+            })
+        })
+    };
     view! {
         <section>
             <h2>"Days work may be done on"</h2>
             <p class="small">"Link a task to one of these and it is only worked on the days the calendar allows."</p>
-            <For each=move || all.get() key=|a| a.clone() children=move |(id, label)| {
-                view! {
-                    <div class="row">
-                        <strong>{label}</strong>
-                        <button type="button" on:click=move |_| editing.set(Some(id))>"Edit calendar"</button>
-                        <button type="button" class="plain" aria-label="Remove" on:click=move |_| {
-                            sync.plan(plan, PlanUpdate::Affinity(Crud::Remove(id)));
-                        }>"✕"</button>
-                    </div>
-                }
-            } />
             <form class="row" on:submit=move |ev| {
                 ev.prevent_default();
                 let text = name.get_untracked();
@@ -424,6 +427,28 @@ fn Affinities(plan: ShortId) -> impl IntoView {
                 <Text value=name on_input=Callback::new(move |v| name.set(v)) placeholder="Client meeting days" />
                 <button type="submit">"Add"</button>
             </form>
+            <div class="board affinityboard">
+                <For each=move || all.get() key=|a| a.clone() children=move |(id, label)| {
+                    view! {
+                        <div class="box">
+                            <header>
+                                <strong title=label.clone()>{label.clone()}</strong>
+                                <span class="actions-right">
+                                    <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
+                                        sync.plan(plan, PlanUpdate::Affinity(Crud::Remove(id)));
+                                    }) />
+                                </span>
+                            </header>
+                            <span class="small">{move || match used(id) {
+                                0 => "No task uses it".to_string(),
+                                1 => "1 task uses it".to_string(),
+                                n => format!("{n} tasks use it"),
+                            }}</span>
+                            <button type="button" class="quiet" on:click=move |_| editing.set(Some(id))>"Edit calendar ›"</button>
+                        </div>
+                    }
+                } />
+            </div>
         </section>
                {move || editing.get().map(|id| view! {
             <AffinityWindow plan=plan affinity=id on_close=Callback::new(move |()| editing.set(None)) />
