@@ -48,6 +48,7 @@ fn App() -> impl IntoView {
     let sync = Sync::new();
     escape::listen();
     escape::release_clicks();
+    escape::reveal_on_touch();
     provide_context(sync);
     provide_context(nav::Reveal(RwSignal::new(None)));
     format::provide_preferences();

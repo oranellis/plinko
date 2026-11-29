@@ -819,3 +819,13 @@ button.toggle:hover { border-color: var(--muted); }
 .affinitylist .row { min-height: 30px; align-items: center; gap: 10px; }
 .affinities.keys .affinitylist { border-color: var(--accent); }
 .affinityboard .box > button.quiet { justify-self: start; padding-left: 0; }
+
+/* touch has no hover: a tap reveals what a hover would, and a hover a tap leaves behind does not */
+.statusswitch.revealed .statuscol { position: fixed; left: var(--fx, auto); top: var(--fy, auto); z-index: 30; }
+html .statusswitch.revealed .statuscol .st:not(.next) { display: grid; }
+html.touching .statusswitch:hover:not(.revealed):not(.open) .st:not(.next) { display: none; }
+html.touching .statusswitch:hover:not(.revealed):not(.open) .statuscol { position: absolute; left: 0; top: 0; }
+.box > header .actions-right.revealed { opacity: 1; }
+html.touching .box:hover > header .actions-right:not(.revealed):not(:focus-within) { opacity: 0; }
+.facetile .untie.revealed { opacity: 1; }
+html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 0; }
