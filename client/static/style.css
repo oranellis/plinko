@@ -584,6 +584,8 @@ button.ctx.swap:hover .over { display: grid; }
 /* 120px off the bottom for the status list, lower as the chart gets short but under the header */
 /* the panel and the bar make one box of the same height, the bar's card and buttons in its middle */
 .contextbar.docked { left: calc(50% - 30px); top: calc(100% - 170px - clamp(8px, calc(100% - 234px), 120px)); width: 330px; height: 170px; flex-direction: column; align-items: stretch; justify-content: center; gap: 12px; border-left: 0; border-radius: 0 8px 8px 0; background-color: #181818; transition: left 0.3s ease, top 0.3s ease, background-color 0.3s ease; }
+/* over the workers, so the columns of its switches open over them */
+.contextbar.docked { z-index: 22; }
 /* the shadow goes round the two as one: neither casts one on the other */
 .infopanel.docked { clip-path: inset(-400px 0 -400px -400px); }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
@@ -600,20 +602,14 @@ button.ctx.swap:hover .over { display: grid; }
   .contextbar.docked { left: 400px; }
   .workerwin { top: 64px; bottom: auto; left: 742px; right: 12px; width: auto; max-width: none; max-height: calc(100% - 72px); }
 }
-/* with no room for the workers on their own, the editor is one sheet over the bottom of the chart
-   that scrolls: the statuses along the top, then the item and its buttons, then the workers */
+/* with no room for the workers on their own, the editor is one sheet over the bottom half of the
+   chart at most, that scrolls: what the item is, then the item and its buttons, then the workers */
 @media (max-width: 719px), (max-height: 640px) and (max-width: 1239px) {
-  .editsheet:has(.contextbar.docked) { position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; max-height: calc(100% - 96px); overflow-y: auto; display: flex; flex-direction: column; background: #181818; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.5); }
-  .editsheet .infopanel.docked { display: none; }
-  .editsheet .contextbar.docked { position: relative; left: auto; top: auto; width: auto; height: auto; flex: none; padding: 60px 8px 8px; border: 0; border-radius: 0; box-shadow: none; clip-path: none; background-image: none; transition: none; }
+  .editsheet:has(.contextbar.docked) { position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; background: #181818; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.5); }
+  .editsheet .infopanel.docked { position: static; width: auto; height: auto; flex: none; padding: 4px 10px 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; clip-path: none; background-image: none; transition: none; }
+  .editsheet .contextbar.docked { position: relative; z-index: 22; left: auto; top: auto; width: auto; height: auto; flex: none; padding: 4px 8px 8px; gap: 8px; border: 0; border-radius: 0; box-shadow: none; clip-path: none; background-image: none; transition: none; }
   .editsheet .contextbar.docked::before { display: none; }
   .editsheet .contextbar.docked .stripstage { min-height: 76px; }
-  .editsheet .contextbar.docked .statusswitch:not(.editswitch) { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); }
-  /* the statuses, and save, leave and delete, all show side by side */
-  .editsheet .contextbar.docked .statusswitch { width: auto; }
-  .editsheet .contextbar.docked .statuscol { position: static; display: flex; gap: 4px; }
-  .editsheet .contextbar.docked .statusswitch .st:not(.next) { display: grid; }
-  .editsheet .contextbar.docked .stripbuttons { justify-content: center; }
   .editsheet:has(.contextbar.docked) .workerwin { position: static; width: auto; max-width: none; max-height: none; overflow: visible; flex: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
   .editsheet:has(.contextbar.docked) .workerwin.keys { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .main:has(.editsheet .contextbar.docked) .modestack { display: none; }
@@ -632,7 +628,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .statusswitch .st:hover { border-color: var(--c); color: var(--c); background: #181818; }
 .statusswitch .st.current { background: color-mix(in srgb, var(--c) 18%, #181818); }
 .statusswitch:not(:hover):not(.open) .st:not(.next) { display: none; }
-.statusswitch:hover .statuscol, .statusswitch.open .statuscol { top: var(--shift); }
+/* open, the column is placed on the screen, so no scrolling box it is in cuts it off */
+.statusswitch:hover .statuscol, .statusswitch.open .statuscol { position: fixed; left: var(--fx, auto); top: var(--fy, auto); z-index: 30; }
 
 /* the card over the bottom of the chart for the item being created or edited: its shape, with a
    circle each side for what it waits for and what waits for it, a grip for its group and a bar

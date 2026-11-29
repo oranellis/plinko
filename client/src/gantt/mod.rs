@@ -345,7 +345,7 @@ pub fn Gantt(
             let (wide, high) = size.get_untracked();
             let reach = shift::HOLD_BUTTON * 1.5;
             let x = (view.cell.x + view.cell.w / 2.0).clamp(reach, (wide - reach).max(reach));
-            let y = (layout::HEADER_HEIGHT + high) / 2.0;
+            let y = free_middle(canvas.get_untracked(), x, reach, high);
             for (i, way) in [Held::Earliest, Held::Fixed, Held::Latest]
                 .into_iter()
                 .enumerate()
@@ -1391,5 +1391,41 @@ fn fade_item(flash: Flash, mark: Mark, rgb: &'static str) {
         );
     }
     fade(flash, mark, rgb, 1.0);
+}
+// }}}
+
+// free_middle {{{
+/// The middle of the tallest stretch of the chart under the header, at `x` give or take `reach`,
+/// that the editor's cards do not cover
+fn free_middle(canvas: Option<web_sys::HtmlCanvasElement>, x: f64, reach: f64, high: f64) -> f64 {
+    let top = layout::HEADER_HEIGHT;
+    let fallback = (top + high) / 2.0;
+    let Some(canvas) = canvas else {
+        return fallback;
+    };
+    let origin = canvas.get_bounding_client_rect();
+    let cards = ".contextbar.docked, .infopanel.docked, .workerwin, .editsheet";
+    let Ok(found) = document().query_selector_all(cards) else {
+        return fallback;
+    };
+    let mut covered: Vec<(f64, f64)> = (0..found.length())
+        .filter_map(|i| found.item(i)?.dyn_into::<web_sys::Element>().ok())
+        .map(|el| el.get_bounding_client_rect())
+        .filter(|r| r.height() > 0.0)
+        .filter(|r| r.left() - origin.left() < x + reach && r.right() - origin.left() > x - reach)
+        .map(|r| (r.top() - origin.top(), r.bottom() - origin.top()))
+        .collect();
+    covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut best, mut from) = ((top, top), top);
+    for (start, end) in covered.into_iter().chain([(high, high)]) {
+        if start - from > best.1 - best.0 {
+            best = (from, start.min(high));
+        }
+        from = from.max(end);
+    }
+    if best.1 - best.0 < shift::HOLD_BUTTON {
+        return fallback;
+    }
+    (best.0 + best.1) / 2.0
 }
 // }}}

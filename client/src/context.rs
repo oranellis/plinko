@@ -245,6 +245,10 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl In
             );
         }
     };
+    // another width wraps it onto another number of lines
+    crate::ui::window_listener("resize", move |_: web_sys::Event| {
+        request_animation_frame(fit)
+    });
     // a new item's name is selected at once; any later would select what was typed since
     let was = draft.with_untracked(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default());
     request_animation_frame(move || {
@@ -478,8 +482,20 @@ pub fn EditSwitch(
             </button>
         }
     };
+    let switch = NodeRef::<leptos::html::Div>::new();
+    let place = RwSignal::new(String::new());
+    let count = if on_delete.is_some() { 3 } else { 2 };
     view! {
-        <div class="statusswitch editswitch fadein">
+        <div
+            class="statusswitch editswitch fadein"
+            node_ref=switch
+            style=move || place.get()
+            on:pointerenter=move |_| {
+                if let Some(el) = switch.get_untracked() {
+                    place.set(column_place(&el, count, 0));
+                }
+            }
+        >
             <div class="statuscol">
                 {option("Save", "next save", IconKind::Tick, on_save)}
                 {option("Cancel", "cancel", IconKind::Close, on_cancel)}
@@ -487,6 +503,36 @@ pub fn EditSwitch(
             </div>
         </div>
     }
+}
+// }}}
+
+// column_place {{{
+/// Where a switch's column of `count` buttons goes on the screen, the `at`th over the switch,
+/// moved a button at a time to stay under the chart's header and above its bottom
+fn column_place(el: &web_sys::Element, count: usize, at: usize) -> String {
+    const STEP: f64 = 40.0;
+    let own = el.get_bounding_client_rect();
+    let (top, bottom) = el
+        .closest(".main")
+        .ok()
+        .flatten()
+        .map_or((0.0, f64::MAX), |m| {
+            let r = m.get_bounding_client_rect();
+            (
+                r.top() + crate::gantt::layout::HEADER_HEIGHT + 4.0,
+                r.bottom() - 4.0,
+            )
+        });
+    let tall = count as f64 * STEP;
+    let lowest = ((bottom - tall - own.top()) / STEP).floor();
+    let highest = ((top - own.top()) / STEP).ceil();
+    // the switch's own spot stays covered where it can, and the header wins over the bottom
+    let steps = (-(at as f64))
+        .min(lowest)
+        .max(highest)
+        .clamp(-(count as f64 - 1.0), 0.0);
+    let steps = steps.max(highest);
+    format!("--fx:{}px;--fy:{}px", own.left(), own.top() + steps * STEP)
 }
 // }}}
 
@@ -511,25 +557,13 @@ fn StatusSwitch(
             })
             .unwrap_or_default()
     });
-    // how far the column rises past where it would sit, so it ends above the chart's bottom
     let switch = NodeRef::<leptos::html::Div>::new();
-    let lift = RwSignal::new(0i32);
+    let place = RwSignal::new(String::new());
     let measure = move || {
-        let Some(el) = switch.get_untracked() else {
-            return;
-        };
-        let bottom = el
-            .closest(".main")
-            .ok()
-            .flatten()
-            .map_or(f64::MAX, |m| m.get_bounding_client_rect().bottom());
-        let room = bottom - el.get_bounding_client_rect().bottom() - 4.0;
-        let below = (STATUSES.len() - 1 - position(next(status.get_untracked()))) as f64 * 40.0;
-        let short = (below - room).max(0.0);
-        lift.set(
-            ((short / 40.0).ceil() as i32 * 40)
-                .min(position(next(status.get_untracked())) as i32 * 40 + below as i32),
-        );
+        if let Some(el) = switch.get_untracked() {
+            let at = position(next(status.get_untracked()));
+            place.set(column_place(&el, STATUSES.len(), at));
+        }
     };
     Effect::new(move |_| {
         if open.get() {
@@ -542,7 +576,7 @@ fn StatusSwitch(
             class:open=move || open.get()
             node_ref=switch
             on:pointerenter=move |_| measure()
-            style=move || format!("--shift:{}px", -(position(next(status.get())) as i32) * 40 - lift.get())
+            style=move || place.get()
         >
             <div class="statuscol">
                 {STATUSES
