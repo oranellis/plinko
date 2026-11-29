@@ -65,24 +65,62 @@ struct Trial {
 
 // search {{{
 /// Places everything, then in rounds tries contested choices the other way and missed hard
-/// dates as more pressing, keeping the best of a round if it is better. Starts from the last
-/// search's overrides if they still help.
+/// dates as more pressing, keeping the best of a round if it is better. With the last search's
+/// overrides it searches from them as well as from nothing, so what it found before cannot keep
+/// it from a better schedule, and keeps the better of the two, the one from nothing if they tie.
 pub fn search(ctx: &Context, earliest: &Pass, hints: Overrides) -> Found {
-    let stop = Instant::now() + TIME_LIMIT;
+    let begun = Instant::now();
     let contended = ctx.net.arc_ids().filter(|a| ctx.contended(*a)).count();
     let budget = BUDGET * contended;
     let plain = trial(ctx, earliest, Overrides::default(), None);
     let mut spent = plain.cost;
-    let mut base = plain;
-    if hints != Overrides::default() {
+    let best = if hints == Overrides::default() {
+        improve(ctx, earliest, plain, &mut spent, budget, begun + TIME_LIMIT)
+    } else {
         let hinted = trial(ctx, earliest, hints, None);
         spent += hinted.cost;
-        if hinted.score.objective < base.score.objective {
-            base = hinted;
+        // each has half of what is left, and the second whatever the first did not use
+        let half = spent + budget.saturating_sub(spent) / 2;
+        let from_plain = improve(
+            ctx,
+            earliest,
+            plain,
+            &mut spent,
+            half,
+            begun + TIME_LIMIT / 2,
+        );
+        let from_hints = improve(
+            ctx,
+            earliest,
+            hinted,
+            &mut spent,
+            budget,
+            begun + TIME_LIMIT,
+        );
+        if from_hints.score.objective < from_plain.score.objective {
+            from_hints
+        } else {
+            from_plain
         }
+    };
+    Found {
+        pass: best.best,
+        score: best.score,
+        overrides: best.overrides,
     }
+}
+
+/// Rounds of moves from `base` until `spent` reaches `budget` or the time is up
+fn improve(
+    ctx: &Context,
+    earliest: &Pass,
+    mut base: Trial,
+    spent: &mut usize,
+    budget: usize,
+    stop: Instant,
+) -> Trial {
     let mut tried: HashSet<Flip> = HashSet::new();
-    while spent < budget && Instant::now() < stop {
+    while *spent < budget && Instant::now() < stop {
         // missed dates made more pressing is one thing to try, flips are the rest
         let sooner = sooner(ctx, &base);
         let flips: Vec<Flip> = flips(ctx, &base)
@@ -114,17 +152,13 @@ pub fn search(ctx: &Context, earliest: &Pass, hints: Overrides) -> Found {
                 .map(|r| r.join().expect("a schedule does not panic"))
                 .collect()
         });
-        spent += trials.iter().map(|t| t.cost).sum::<usize>();
+        *spent += trials.iter().map(|t| t.cost).sum::<usize>();
         let better = trials.into_iter().min_by_key(|t| t.score.objective);
         if let Some(better) = better.filter(|t| t.score.objective < base.score.objective) {
             base = better;
         }
     }
-    Found {
-        pass: base.best,
-        score: base.score,
-        overrides: base.overrides,
-    }
+    base
 }
 // }}}
 

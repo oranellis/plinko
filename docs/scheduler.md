@@ -149,7 +149,11 @@ kept. A try that differs from the last by one flip starts from a snapshot of it.
 
 A search may place 30 arcs for each arc that takes people's hours, and stops after 1 second
 whatever is left. Only the second can make two runs differ. What a search kept comes back as
-`Hints`, which the next search starts from if they still help.
+`Hints`. The next search runs from them as well as from nothing, each with half of what is left
+and the second with whatever the first did not use, and keeps the better result, the one from
+nothing on a tie. Starting only from the hints could keep a schedule that no single flip improves
+on although a search from nothing finds a better one, so the order chosen under one priority
+stayed after the priority was put back.
 
 ## 8. Solutions and storage
 
