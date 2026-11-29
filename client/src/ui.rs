@@ -83,9 +83,13 @@ fn key_at(text: &str, key: char) -> Option<usize> {
 }
 
 /// A label with the letter of its key picked out, shifting between blues at a pace and from a
-/// point of its own
+/// point of its own while `lit`, which is while the key does something
 #[component]
-pub fn KeyLabel(#[prop(into)] text: String, key: char) -> impl IntoView {
+pub fn KeyLabel(
+    #[prop(into)] text: String,
+    key: char,
+    #[prop(optional, into)] lit: Option<Signal<bool>>,
+) -> impl IntoView {
     let Some(at) = key_at(&text, key) else {
         return view! { <span>{text}</span> }.into_any();
     };
@@ -100,7 +104,7 @@ pub fn KeyLabel(#[prop(into)] text: String, key: char) -> impl IntoView {
     view! {
         <span>
             {before}
-            <span class="keyletter" style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{letter}</span>
+            <span class="keyletter" class:idle=move || lit.is_some_and(|l| !l.get()) style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{letter}</span>
             {after}
         </span>
     }
@@ -501,6 +505,9 @@ pub fn List(
     /// The key that puts the keys on the list, picked out in its label
     #[prop(optional)]
     label_key: Option<char>,
+    /// While the add buttons' keys do something, when that is not always
+    #[prop(optional, into)]
+    keys_lit: Option<Signal<bool>>,
     /// A second add button: its words, key, title and action
     #[prop(optional)]
     also: Option<(&'static str, char, &'static str, Callback<()>)>,
@@ -525,13 +532,13 @@ pub fn List(
                 <button type="button" class="add" on:click=move |_| on_add.run(())>
                     "+ "
                     {match add_key {
-                        Some(key) => view! { <KeyLabel text=add.clone() key=key /> }.into_any(),
+                        Some(key) => view! { <KeyLabel text=add.clone() key=key lit=keys_lit.unwrap_or(Signal::stored(true)) /> }.into_any(),
                         None => add.clone().into_any(),
                     }}
                 </button>
                 {also.map(|(words, key, title, on_click)| view! {
                     <button type="button" class="add" title=title on:click=move |_| on_click.run(())>
-                        <KeyLabel text=words key=key />
+                        <KeyLabel text=words key=key lit=keys_lit.unwrap_or(Signal::stored(true)) />
                     </button>
                 })}
                 {extra.map(|(kind, label, on_click)| view! { <IconButton kind=kind label=label on_click=on_click /> })}

@@ -157,7 +157,8 @@ pub fn ViewButton(
     // v opens it and its letters choose, ahead of the page's own letters
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
         use wasm_bindgen::JsCast;
-        if ev.ctrl_key() || ev.meta_key() || ev.alt_key() || ev.default_prevented() {
+        let modifier = matches!(ev.key().as_str(), "Shift" | "Control" | "Alt" | "Meta");
+        if ev.ctrl_key() || ev.meta_key() || ev.alt_key() || ev.default_prevented() || modifier {
             return;
         }
         let target = ev
@@ -182,12 +183,20 @@ pub fn ViewButton(
                     set_listed.run(!listed.get_untracked());
                     open.set(false);
                 }
-                None => return,
+                None => {
+                    open.set(false);
+                    return;
+                }
             },
             "m" => flip(mine, set_mine),
             "s" => flip(split, set_split),
-            _ => return,
+            // any other key closes it and goes on to the page
+            _ => {
+                open.set(false);
+                return;
+            }
         }
+        open.set(ev.key() == "v" && open.get_untracked());
         ev.prevent_default();
     });
     let toggle = move |label: &'static str,

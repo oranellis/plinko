@@ -412,6 +412,7 @@ fn Workers(
             add="Add Worker"
             add_key='a'
             label_key='w'
+            keys_lit=Signal::derive(move || cursor.get().is_some())
             count=Signal::derive(move || allocations.with(Vec::len))
             on_add=Callback::new(move |()| {
                 let next = allocations.with_untracked(|a| next_worker(use_sync(), plan, a));

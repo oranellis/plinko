@@ -1098,6 +1098,8 @@ fn AddMenu(
         }),
     );
     let shown = move || over.get() || pinned.get();
+    // the letters choose only once it is opened by key or click, not by hover
+    let keyed = Signal::derive(move || pinned.get());
     let item =
         move |kind: Kind, icon: IconKind, label: &'static str, key: char, title: &'static str| {
             view! {
@@ -1113,7 +1115,7 @@ fn AddMenu(
                     }
                 >
                     <Icon kind=icon size=20 />
-                    <crate::ui::KeyLabel text=label key=key />
+                    <crate::ui::KeyLabel text=label key=key lit=keyed />
                 </button>
             }
         };
