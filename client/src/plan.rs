@@ -1270,6 +1270,7 @@ pub fn staged_of(d: &Draft) -> Staged {
         days,
         pin: d.pin(),
         daying: d.pick == Some(Pick::Day),
+        grouping: d.pick == Some(Pick::Group),
         aim: d.aim,
         pick: match d.pick {
             Some(Pick::Before) => Some(false),

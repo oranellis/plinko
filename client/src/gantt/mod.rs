@@ -53,6 +53,8 @@ pub struct Staged {
     pub pin: Option<Pin>,
     /// Whether the held day is being picked
     pub daying: bool,
+    /// Whether its group is being picked
+    pub grouping: bool,
     /// While picking, the day it would go on, moved by the pointer or the keys
     pub aim: Option<chrono::NaiveDate>,
     /// The dot that clicks on other items answer to: true for the right
@@ -495,10 +497,12 @@ pub fn Gantt(
         // the edited item keeps its handles; shift shows those of the item near the pointer
         let pinned = staged.as_ref().and_then(|s| s.item);
         let live = gripped_by_page.and_then(|h| h.get());
+        let moved = moving.and_then(|m| m.get());
         let gripped = near
             .filter(|_| editing_shift)
             .or(live.map(|l| l.0))
-            .or(pinned);
+            .or(pinned)
+            .or(moved.map(|m| m.0));
         let Some(canvas) = canvas.get() else {
             return;
         };
@@ -719,12 +723,10 @@ pub fn Gantt(
                 shift::paint_preview(ctx, origin, vp.bar(from, to, lane), &label);
             }
         }
-        let moved = moving.and_then(|m| m.get());
-        if let Some(((_, start, end), rect)) = moved.and_then(|m| Some((m, rect_of(m.0)?))) {
-            shift::paint_moving(ctx, rect, start, end);
-        }
         if editing_shift || gripped.is_some() {
-            let shifted = editing_shift && near.is_some() || live.is_some();
+            // the ends the keys move are handles too, even on an item only selected
+            let moving_it = moved.filter(|m| Some(m.0) == gripped);
+            let shifted = editing_shift && near.is_some() || live.is_some() || moving_it.is_some();
             let handles = gripped
                 .map(|node| handles_of(node, shifted))
                 .unwrap_or_default();
@@ -869,6 +871,17 @@ pub fn Gantt(
                     picked: live
                         .and_then(|l| l.1)
                         .or(staged.as_ref().and_then(|s| s.pick)),
+                    active: {
+                        let mut active = Vec::new();
+                        if let Some((_, start, end)) = moving_it {
+                            active.extend(start.then_some(Handle::Start));
+                            active.extend(end.then_some(Handle::Resize));
+                        }
+                        if staged.as_ref().is_some_and(|s| s.grouping) {
+                            active.push(Handle::Move);
+                        }
+                        active
+                    },
                 },
             );
         }

@@ -210,6 +210,9 @@ pub struct Overlay {
     /// Which edge's dot clicks on items answer to: true for the right
     pub picked: Option<bool>,
     pub pin: Option<Pin>,
+    /// Handles in use from the keys or the card, shown blue: the ends being moved, and the group
+    /// grip while a group is picked
+    pub active: Vec<Handle>,
 }
 
 pub enum DragView {
@@ -359,18 +362,23 @@ pub fn paint(ctx: &Pen, overlay: &Overlay) {
     hold_bar(ctx, &hold_buttons);
     for (handle, (x, y)) in &overlay.handles.list {
         let lit = overlay.handles.at(overlay.pointer.0, overlay.pointer.1) == Some(*handle);
+        let tone = match (overlay.active.contains(handle), lit) {
+            (true, _) => COLOUR,
+            (false, true) => LIT,
+            (false, false) => DIM,
+        };
         if dragging {
             continue;
         }
         ctx.set_line_width(2.0);
         ctx.begin_path();
         match handle {
-            Handle::Resize | Handle::Start => slot(ctx, *x, *y, lit),
+            Handle::Resize | Handle::Start => slot(ctx, *x, *y, tone),
             Handle::Hold(held) => {
                 let active = overlay.pin.map(|p| p.held) == Some(*held);
                 hold_button(ctx, *x, *y, *held, active, lit);
             }
-            Handle::Move => grip(ctx, *x, *y, lit),
+            Handle::Move => grip(ctx, *x, *y, tone),
             Handle::Link { right } => {
                 let picked = overlay.picked == Some(*right);
                 ctx.set_fill_style_str(DARK);
@@ -669,52 +677,33 @@ fn ghost(ctx: &Pen, r: Rect, name: &str) {
 }
 
 /// The move handle
-fn grip(ctx: &Pen, x: f64, y: f64, lit: bool) {
+fn grip(ctx: &Pen, x: f64, y: f64, tone: &str) {
     ctx.set_line_cap("round");
     ctx.begin_path();
     for dy in [-4.0, 0.0, 4.0] {
         ctx.move_to(x - 4.0, y + dy);
         ctx.line_to(x + 4.0, y + dy);
     }
-    haloed(ctx, lit, 2.5);
+    haloed(ctx, tone, 2.5);
 }
 
-/// Strokes the path over a dark edge, lit or dim
-fn haloed(ctx: &Pen, lit: bool, width: f64) {
+/// Strokes the path in `tone` over a dark edge
+fn haloed(ctx: &Pen, tone: &str, width: f64) {
     ctx.set_stroke_style_str(HALO);
     ctx.set_line_width(width + 2.5);
     ctx.stroke();
-    ctx.set_stroke_style_str(if lit { LIT } else { DIM });
+    ctx.set_stroke_style_str(tone);
     ctx.set_line_width(width);
     ctx.stroke();
 }
 
 /// The duration handle
-fn slot(ctx: &Pen, x: f64, y: f64, lit: bool) {
+fn slot(ctx: &Pen, x: f64, y: f64, tone: &str) {
     ctx.set_line_cap("round");
     ctx.begin_path();
     ctx.move_to(x, y - 7.0);
     ctx.line_to(x, y + 7.0);
-    haloed(ctx, lit, 3.0);
-}
-
-/// Marks the ends the keys are moving
-pub fn paint_moving(ctx: &Pen, rect: Rect, start: bool, end: bool) {
-    ctx.save();
-    ctx.set_stroke_style_str(COLOUR);
-    ctx.set_line_width(4.0);
-    ctx.set_line_cap("round");
-    let middle = rect.y + rect.h / 2.0;
-    let reach = rect.h / 2.0 + 3.0;
-    for (on, x) in [(start, rect.x), (end, rect.x + rect.w)] {
-        if on {
-            ctx.begin_path();
-            ctx.move_to(x, middle - reach);
-            ctx.line_to(x, middle + reach);
-            ctx.stroke();
-        }
-    }
-    ctx.restore();
+    haloed(ctx, tone, 3.0);
 }
 
 /// Where an item is, outlined, and where it would be once saved
