@@ -294,8 +294,14 @@ fn People(plan: ShortId) -> impl IntoView {
             <div class="faces planpeople">
                 <For each=move || members.get() key=|m| m.clone() children=move |(id, name)| {
                     let label = format!("Take {name} off the plan");
+                    // delete takes off whoever has focus here, as the cross does
                     view! {
-                        <span class="facetile">
+                        <span class="facetile" on:keydown=move |ev| {
+                            if matches!(ev.key().as_str(), "Delete" | "Backspace") {
+                                ev.prevent_default();
+                                sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));
+                            }
+                        }>
                             <crate::person::FaceButton id=id name=name size=36 />
                             <button type="button" class="untie" title=label.clone() aria-label=label on:click=move |_| {
                                 sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));

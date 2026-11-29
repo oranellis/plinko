@@ -739,8 +739,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 /* the plan's people: faces that come off with a cross on hover, and cards to add more */
 .planpeople { gap: 8px; margin-bottom: 10px; }
 .facetile { position: relative; display: inline-flex; }
-.facetile .untie { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; min-height: 0; padding: 0; display: none; place-items: center; font-size: 10px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line); color: var(--text); }
-.facetile:hover .untie, .facetile .untie:focus { display: grid; }
+.facetile .untie { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; min-height: 0; padding: 0; display: grid; opacity: 0; place-items: center; font-size: 10px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line); color: var(--text); }
+.facetile:hover .untie, .facetile:focus-within .untie { opacity: 1; }
 .facetile .untie:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 .addpeople { display: grid; gap: 8px; max-width: 900px; }
 .addpeople input.search { margin: 0; max-width: 360px; }
