@@ -112,6 +112,9 @@ pub fn Gantt(
     /// An item to centre, with an outline that fades away
     #[prop(optional)]
     reveal: Option<RwSignal<Option<Mark>>>,
+    /// An item to scroll to only if it is off the chart, along whichever way it is off
+    #[prop(optional)]
+    keep_in_view: Option<RwSignal<Option<Mark>>>,
     #[prop(optional, into)] staged: Option<Signal<Option<Staged>>>,
     /// Outlined as if hovered, for a drag that began off the chart
     #[prop(optional, into)]
@@ -243,6 +246,39 @@ pub fn Gantt(
         vp.centre_on_lane(found.1, b);
         viewport.set(Some(vp));
     });
+
+    if let Some(show) = keep_in_view {
+        Effect::new(move |_| {
+            let Some(mark) = show.get() else {
+                return;
+            };
+            show.set(None);
+            let found = scene.with_untracked(|s| {
+                let p = s.arrangement.placed.iter().find(|p| p.mark == mark)?;
+                let day = |d: NaiveDate| (d - s.origin).num_days() as f64;
+                Some((
+                    day(p.span.0),
+                    day(p.span.1).max(day(p.span.0) + 1.0),
+                    p.lane,
+                ))
+            });
+            let Some((from, to, lane)) = found else {
+                return;
+            };
+            let mut vp = current();
+            let b = bounds.get_untracked();
+            const MARGIN: f64 = 40.0;
+            let (left, right) = (vp.x(from), vp.x(to));
+            if left < MARGIN || right > b.width - MARGIN {
+                vp.centre_on_day((from + to) / 2.0, b);
+            }
+            let top = vp.lane_top(lane);
+            if top < layout::LANES_TOP || top + layout::ROW_HEIGHT > b.height {
+                vp.centre_on_lane(lane, b);
+            }
+            viewport.set(Some(vp));
+        });
+    }
 
     // delayed until the chart has its size
     Effect::new(move |_| {

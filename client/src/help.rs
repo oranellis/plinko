@@ -32,6 +32,10 @@ const PAGES: &[Page] = &[(
                         "Add an item: then t task, m milestone, g group, b buffer, d delay",
                     ),
                     (&["/"], "Search the plan"),
+                    (
+                        &["↑", "↓", "←", "→"],
+                        "Select the item above, below, before or after, or with nothing selected the first",
+                    ),
                     (&["t"], "Jump to today"),
                     (
                         &["shift"],

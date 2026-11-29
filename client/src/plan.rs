@@ -19,7 +19,12 @@ use crate::{
     edit_keys::EditKeys,
     editor::{self, WorkersWindow},
     format,
-    gantt::{self, Gantt, Staged, arrange::Mark, layout::Viewport, scene},
+    gantt::{
+        self, Gantt, Staged,
+        arrange::{Mark, Step},
+        layout::Viewport,
+        scene,
+    },
     guard::{ConfirmLeave, Guard},
     icons::{Icon, IconKind},
     model::{self, Look, Row},
@@ -710,6 +715,38 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
 
     // letter shortcuts, whose meaning depends on the current mode
     let menu = RwSignal::new(false);
+    // the arrows go from item to item while nothing is being edited, moved or picked
+    let keep_in_view = RwSignal::new(None::<PlanNode>);
+    let browsing = move || {
+        tab.try_get_untracked() == Some(PlanTab::Gantt)
+            && draft.try_with_untracked(Option::is_none).unwrap_or(false)
+            && moving.try_with_untracked(Option::is_none).unwrap_or(false)
+            && !statuses.get_untracked()
+            && !menu.get_untracked()
+            && !window_open()
+    };
+    for (key, step) in [
+        ("ArrowUp", Step::Up),
+        ("ArrowDown", Step::Down),
+        ("ArrowLeft", Step::Left),
+        ("ArrowRight", Step::Right),
+    ] {
+        let go = Callback::new(move |()| {
+            let from = chosen.get_untracked();
+            let to = scene.with_untracked(|s| match from {
+                Some(from) => {
+                    gantt::arrange::neighbour(&s.arrangement.placed, from, step, |_| true)
+                }
+                None => gantt::arrange::first(&s.arrangement.placed, |_| true),
+            });
+            if let Some(to) = to {
+                also.set(Vec::new());
+                selected.set(Some(to));
+                keep_in_view.set(Some(to));
+            }
+        });
+        on_key(key, browsing, go);
+    }
     on_letter(move |key: char| {
         if window_open() || tab.try_get_untracked() != Some(PlanTab::Gantt) {
             return false;
@@ -874,6 +911,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 reveal=reveal
                                 jump=jump
                                 focus=focus
+                                keep_in_view=keep_in_view
                                 staged=Signal::derive(move || draft.with(|d| d.as_ref().map(|d| {
                                     let mut staged = staged_of(d);
                                     staged.preview = pristine.with_value(|was| {

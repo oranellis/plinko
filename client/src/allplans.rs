@@ -20,7 +20,7 @@ use crate::{
     editor::{self, WorkersWindow},
     gantt::{
         self, Gantt,
-        arrange::Mark,
+        arrange::{Mark, Step},
         layout::Viewport,
         scene::{self, Scene, Shown},
         shift::Editing,
@@ -378,6 +378,33 @@ pub fn AllPlans() -> impl IntoView {
             on_delete,
         );
     }
+    // the arrows go from item to item while nothing is being edited
+    let keep_in_view = RwSignal::new(None::<Mark>);
+    let browsing = move || {
+        target.try_with_untracked(Option::is_none).unwrap_or(false)
+            && !statuses.get_untracked()
+            && !window_open()
+    };
+    for (key, step) in [
+        ("ArrowUp", Step::Up),
+        ("ArrowDown", Step::Down),
+        ("ArrowLeft", Step::Left),
+        ("ArrowRight", Step::Right),
+    ] {
+        let go = Callback::new(move |()| {
+            let from = selected.get_untracked().map(|(_, node)| node);
+            let ours = |mark: Mark| owner(mark).is_some();
+            let to = scene.with_untracked(|s| match from {
+                Some(from) => gantt::arrange::neighbour(&s.arrangement.placed, from, step, ours),
+                None => gantt::arrange::first(&s.arrangement.placed, ours),
+            });
+            if let Some((to, plan)) = to.and_then(|to| Some((to, owner(to)?))) {
+                selected.set(Some((plan, to)));
+                keep_in_view.set(Some(to));
+            }
+        });
+        on_key(key, browsing, go);
+    }
     let staffed = Memo::new(move |_| {
         draft.with(|d| {
             d.as_ref()
@@ -535,6 +562,7 @@ pub fn AllPlans() -> impl IntoView {
                         spot=spot
                         jump=jump
                         focus=focus
+                        keep_in_view=keep_in_view
                         hovered=hovered
                         readonly=true
                     />

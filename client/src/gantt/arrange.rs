@@ -165,6 +165,74 @@ pub fn arrange(entries: &[Entry]) -> Arrangement {
 }
 // }}}
 
+// neighbour {{{
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// The item an arrow key goes to from `from`: along its lane to the one starting next before or
+/// after it, or to the nearest lane above or below with anything in, to what there is nearest
+/// it along the days. A group is in the lane of its name. Only items `allowed` are gone to.
+pub fn neighbour(
+    placed: &[Placed],
+    from: Mark,
+    step: Step,
+    allowed: impl Fn(Mark) -> bool,
+) -> Option<Mark> {
+    let here = placed.iter().find(|p| p.mark == from)?;
+    let others = placed.iter().filter(|p| p.mark != from && allowed(p.mark));
+    match step {
+        Step::Left => others
+            .filter(|p| p.lane == here.lane && p.span.0 < here.span.0)
+            .max_by_key(|p| p.span.0),
+        Step::Right => others
+            .filter(|p| p.lane == here.lane && p.span.0 > here.span.0)
+            .min_by_key(|p| p.span.0),
+        Step::Up | Step::Down => {
+            let down = step == Step::Down;
+            let ahead: Vec<&Placed> = others
+                .filter(|p| {
+                    if down {
+                        p.lane > here.lane
+                    } else {
+                        p.lane < here.lane
+                    }
+                })
+                .collect();
+            let lane = match down {
+                true => ahead.iter().map(|p| p.lane).min(),
+                false => ahead.iter().map(|p| p.lane).max(),
+            }?;
+            // the fewest days apart, then the most days shared
+            let apart = |p: &Placed| {
+                let before = (here.span.0 - p.span.1).num_days().max(0);
+                let after = (p.span.0 - here.span.1).num_days().max(0);
+                let shared = (here.span.1.min(p.span.1) - here.span.0.max(p.span.0)).num_days();
+                (before + after, -shared.max(0), p.span.0)
+            };
+            ahead
+                .into_iter()
+                .filter(|p| p.lane == lane)
+                .min_by_key(|p| apart(p))
+        }
+    }
+    .map(|p| p.mark)
+}
+
+/// Where the arrows start with nothing selected: the top lane's first item
+pub fn first(placed: &[Placed], allowed: impl Fn(Mark) -> bool) -> Option<Mark> {
+    placed
+        .iter()
+        .filter(|p| allowed(p.mark))
+        .min_by_key(|p| (p.lane, p.span.0))
+        .map(|p| p.mark)
+}
+// }}}
+
 // tests {{{
 #[cfg(test)]
 mod tests {
@@ -207,6 +275,41 @@ mod tests {
             .find(|p| p.name == name)
             .unwrap()
             .lane
+    }
+
+    #[test]
+    fn the_arrows_go_along_the_lane_and_to_the_nearest_in_the_next() {
+        // A (2-4) and D (7-9) share lane 0; B (2-3) and C (5-7) are on lane 1
+        let entries = [
+            entry(1, "A", 2, 4),
+            entry(2, "B", 2, 3),
+            entry(3, "C", 5, 7),
+            entry(4, "D", 7, 9),
+        ];
+        let arranged = arrange(&entries);
+        let mark = |name: &str| {
+            arranged
+                .placed
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .mark
+        };
+        let go = |from: &str, step| neighbour(&arranged.placed, mark(from), step, |_| true);
+        assert_eq!(go("A", Step::Right), Some(mark("D")));
+        assert_eq!(go("D", Step::Left), Some(mark("A")));
+        assert_eq!(go("A", Step::Left), None);
+        assert_eq!(go("A", Step::Up), None);
+        // B overlaps A, so it is nearer than C
+        assert_eq!(go("A", Step::Down), Some(mark("B")));
+        assert_eq!(go("D", Step::Down), Some(mark("C")));
+        assert_eq!(go("C", Step::Up), Some(mark("D")));
+        assert_eq!(first(&arranged.placed, |_| true), Some(mark("A")));
+        let not_d = |m: Mark| m != mark("D");
+        assert_eq!(
+            neighbour(&arranged.placed, mark("A"), Step::Right, not_d),
+            None
+        );
     }
 
     #[test]
