@@ -318,6 +318,91 @@ impl Choice {
 }
 // }}}
 
+// Popover {{{
+/// Whether a popover is open, and the button it hangs from. While open it has the keys and
+/// escape closes it.
+#[derive(Clone, Copy)]
+pub struct PopoverState {
+    pub open: RwSignal<bool>,
+    pub button: NodeRef<html::Button>,
+    /// Left, top, and the button's width
+    at: RwSignal<(f64, f64, f64)>,
+    /// Whether closing by a pick or escape gives focus back to the button
+    refocus: bool,
+}
+
+impl PopoverState {
+    pub fn new(refocus: bool) -> Self {
+        let state = Self {
+            open: RwSignal::new(false),
+            button: NodeRef::new(),
+            at: RwSignal::new((0.0, 0.0, 0.0)),
+            refocus,
+        };
+        let open = state.open;
+        crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
+        crate::escape::on_escape(move || open.get(), Callback::new(move |()| state.close()));
+        state
+    }
+
+    /// Under its button, moved to stay inside the window when its `size` is known
+    pub fn show(self, size: Option<(f64, f64)>) {
+        if let Some(b) = self.button.get_untracked() {
+            let r = b.get_bounding_client_rect();
+            let (mut x, mut y) = (r.left(), r.bottom() + 2.0);
+            if let (Some((w, h)), Some(window)) = (size, web_sys::window()) {
+                let inner = |v: Result<wasm_bindgen::JsValue, _>| v.ok().and_then(|v| v.as_f64());
+                let width = inner(window.inner_width()).unwrap_or(1280.0);
+                let height = inner(window.inner_height()).unwrap_or(800.0);
+                x = x.min(width - w).max(4.0);
+                y = y.min(height - h).max(4.0);
+            }
+            self.at.set((x, y, r.width()));
+        }
+        self.open.set(true);
+    }
+
+    /// By a pick or escape
+    pub fn close(self) {
+        self.open.set(false);
+        if self.refocus
+            && let Some(b) = self.button.get_untracked()
+        {
+            let _ = b.focus();
+        }
+    }
+}
+
+/// Shown under its button while open, over a backdrop that a click on closes it without a pick
+#[component]
+pub fn Popover(
+    state: PopoverState,
+    #[prop(optional)] class: &'static str,
+    /// As wide as its button
+    #[prop(optional)]
+    button_wide: bool,
+    children: ChildrenFn,
+) -> impl IntoView {
+    let children = StoredValue::new(children);
+    view! {
+        <Show when=move || state.open.get()>
+            <div class="picker-backdrop" on:click=move |ev| { ev.prevent_default(); state.open.set(false); }></div>
+            <div
+                class=format!("popover {class}")
+                // it can sit inside a label, which would press the button again
+                on:click=|ev| ev.prevent_default()
+                style=move || {
+                    let (x, y, w) = state.at.get();
+                    if button_wide { format!("left:{x}px;top:{y}px;width:{w}px") } else { format!("left:{x}px;top:{y}px") }
+                }
+            >
+                {children.read_value()()}
+            </div>
+        </Show>
+    }
+}
+// }}}
+
 // Picker {{{
 /// A button that opens a searchable list of `choices`
 #[component]
@@ -337,8 +422,8 @@ pub fn Picker(
     #[prop(optional)]
     on_close: Option<Callback<()>>,
 ) -> impl IntoView {
-    let open = RwSignal::new(false);
-    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
+    let state = PopoverState::new(false);
+    let open = state.open;
     if let Some(on_close) = on_close {
         Effect::new(move |was: Option<bool>| {
             let now = open.get();
@@ -349,23 +434,16 @@ pub fn Picker(
         });
     }
     let highlighted = RwSignal::new(0usize);
-    crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
     let filter = RwSignal::new(String::new());
-    let anchor = RwSignal::new((0.0, 0.0, 0.0));
-    let button = NodeRef::<html::Button>::new();
     let search = NodeRef::<html::Input>::new();
     let current = Memo::new(move |_| {
         let v = value.get();
         choices.with(|all| all.iter().find(|c| c.value == v).cloned())
     });
     let show = move || {
-        if let Some(b) = button.get_untracked() {
-            let r = b.get_bounding_client_rect();
-            anchor.set((r.left(), r.bottom() + 2.0, r.width()));
-        }
         filter.set(String::new());
         highlighted.set(0);
-        open.set(true);
+        state.show(None);
         set_timeout(
             move || {
                 if let Some(i) = search.get_untracked() {
@@ -401,26 +479,18 @@ pub fn Picker(
         })
     });
     let take = move |value: String| {
-        open.set(false);
+        state.close();
         on_change.run(value);
     };
     view! {
-        <button type="button" class="picker" node_ref=button on:click=move |_| show()>
+        <button type="button" class="picker" node_ref=state.button on:click=move |_| show()>
             {move || match current.get() {
                 Some(c) => view! { <span class=c.tone>{c.label}</span> }.into_any(),
                 None => view! { <span class="muted">{placeholder.clone()}</span> }.into_any(),
             }}
             <span class="chevron">"▾"</span>
         </button>
-        <Show when=move || open.get()>
-            <div class="picker-backdrop" on:click=move |_| open.set(false)></div>
-            <div
-                class="popover"
-                style=move || {
-                    let (x, y, w) = anchor.get();
-                    format!("left:{x}px;top:{y}px;width:{w}px")
-                }
-            >
+        <Popover state=state button_wide=true>
                 <input
                     class="search"
                     node_ref=search
@@ -436,7 +506,7 @@ pub fn Picker(
                             "Escape" => {
                                 // so it does not close what is under it too
                                 ev.prevent_default();
-                                open.set(false);
+                                state.close();
                             }
                             "ArrowDown" if count > 0 => {
                                 ev.prevent_default();
@@ -472,8 +542,7 @@ pub fn Picker(
                     } />
                     <Show when=move || shown.with(Vec::is_empty)><li class="none">"No results"</li></Show>
                 </ul>
-            </div>
-        </Show>
+        </Popover>
     }
 }
 // }}}

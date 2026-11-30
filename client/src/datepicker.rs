@@ -3,11 +3,10 @@
 // modules {{{
 use chrono::{Datelike, NaiveDate};
 use leptos::{html, prelude::*};
-use wasm_bindgen::JsValue;
 
 use crate::{
     format::{self, WeekStart, use_date_format, use_preferences},
-    ui::use_today,
+    ui::{Popover, PopoverState, use_today},
 };
 // }}}
 
@@ -87,37 +86,16 @@ pub fn DatePicker(
     let layout = use_date_format();
     let week = use_preferences().week_start;
     let today = use_today();
-    let open = RwSignal::new(false);
-    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
+    let state = PopoverState::new(true);
     let shown = RwSignal::new(today.get_untracked());
     // the one day of the month tab stops on, which the arrows move
     let cursor = RwSignal::new(today.get_untracked());
     let days_box = NodeRef::<html::Div>::new();
-    let anchor = RwSignal::new((0.0, 0.0));
-    let button = NodeRef::<html::Button>::new();
-    // a closed list takes the focus with it, so it goes back to the button
-    let close = move || {
-        open.set(false);
-        if let Some(b) = button.get_untracked() {
-            let _ = b.focus();
-        }
-    };
-    crate::escape::on_escape(move || open.get(), Callback::new(move |()| close()));
     let show = move |_| {
-        if let Some(b) = button.get_untracked() {
-            let r = b.get_bounding_client_rect();
-            let window = web_sys::window();
-            let inner =
-                |size: Option<Result<JsValue, JsValue>>| size.and_then(|s| s.ok()?.as_f64());
-            let width = inner(window.as_ref().map(|w| w.inner_width())).unwrap_or(1280.0);
-            let height = inner(window.as_ref().map(|w| w.inner_height())).unwrap_or(800.0);
-            let x = r.left().min(width - 272.0).max(4.0);
-            anchor.set((x, (r.bottom() + 2.0).min(height - 320.0).max(4.0)));
-        }
         let start = value.get_untracked().unwrap_or(today.get_untracked());
         shown.set(month_shifted(start, 0));
         cursor.set(start);
-        open.set(true);
+        state.show(Some((272.0, 320.0)));
         request_animation_frame(move || {
             if let Some(days) = days_box.get_untracked() {
                 focus_day(days.into(), start);
@@ -138,17 +116,15 @@ pub fn DatePicker(
         }
     };
     let pick = move |day: Option<NaiveDate>| {
-        close();
+        state.close();
         on_change.run(day);
     };
-    // the popover can sit inside a label, which would press the button again
-    let inert = |ev: leptos::ev::MouseEvent| ev.prevent_default();
     let step = move |months: i32| move |_| shown.update(|d| *d = month_shifted(*d, months));
     view! {
         <button
             type="button"
             class="picker"
-            node_ref=button
+            node_ref=state.button
             disabled=move || disabled.is_some_and(|d| d.get())
             on:click=show
         >
@@ -157,16 +133,7 @@ pub fn DatePicker(
             </span>
             <span class="chevron">"▾"</span>
         </button>
-        <Show when=move || open.get()>
-            <div class="picker-backdrop" on:click=move |ev| { ev.prevent_default(); open.set(false); }></div>
-            <div
-                class="popover calendar"
-                on:click=inert
-                style=move || {
-                    let (x, y) = anchor.get();
-                    format!("left:{x}px;top:{y}px")
-                }
-            >
+        <Popover state=state class="calendar">
                 <div class="calhead">
                     <button type="button" class="plain" title="Previous year" on:click=step(-12)>"«"</button>
                     <button type="button" class="plain" title="Previous month" on:click=step(-1)>"‹"</button>
@@ -215,8 +182,7 @@ pub fn DatePicker(
                         <button type="button" class="plain" on:click=move |_| pick(None)>"Clear"</button>
                     })}
                 </div>
-            </div>
-        </Show>
+        </Popover>
     }
 }
 // }}}
