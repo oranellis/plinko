@@ -149,33 +149,11 @@ impl Patchable<TaskPatch> for Task {
             return Err(PlinkoError::InvalidDuration);
         }
 
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
-        if let Some(p) = patch.parent {
-            self.parent = p
-        }
-        if let Some(d) = patch.duration {
-            self.duration = d
-        }
-        if let Some(t) = patch.time_constraint {
-            self.time_constraint = t
-        }
-        if let Some(d) = patch.dependencies {
-            self.dependencies = PlanNode::merged(d)
-        }
-        if let Some(a) = patch.allocations {
-            self.allocations = current(a)
-        }
+        crate::traits::patch::take!(self, patch; name, parent, duration, time_constraint, dependencies => PlanNode::merged, allocations => current);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }
-        if let Some(w) = patch.actual_workers {
-            self.actual_workers = current(w)
-        }
-        if let Some(p) = patch.persistent_state {
-            self.persistent_state = p
-        }
+        crate::traits::patch::take!(self, patch; actual_workers => current, persistent_state);
         Ok(())
     }
 }

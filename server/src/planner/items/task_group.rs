@@ -88,18 +88,7 @@ impl From<NewTaskGroup> for TaskGroup {
 impl Patchable<TaskGroupPatch> for TaskGroup {
     fn apply_patch(&mut self, patch: TaskGroupPatch) -> PlinkoResult<()> {
         check_id_match(*self.id(), patch.id)?;
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
-        if let Some(d) = patch.dependencies {
-            self.dependencies = PlanNode::merged(d);
-        }
-        if let Some(p) = patch.parent {
-            self.parent = p;
-        }
-        if let Some(t) = patch.time_constraint {
-            self.time_constraint = t;
-        }
+        crate::traits::patch::take!(self, patch; name, dependencies => PlanNode::merged, parent, time_constraint);
         Ok(())
     }
 }

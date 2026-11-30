@@ -71,15 +71,7 @@ impl Patchable<PlanDelayPatch> for PlanDelay {
         if let Some(n) = patch.name {
             self.name = n.filter(|n| !n.is_empty());
         }
-        if let Some(p) = patch.parent {
-            self.parent = p;
-        }
-        if let Some(p) = patch.dependencies {
-            self.dependencies = PlanNode::merged(p);
-        }
-        if let Some(p) = patch.duration {
-            self.duration = p;
-        }
+        crate::traits::patch::take!(self, patch; parent, dependencies => PlanNode::merged, duration);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }

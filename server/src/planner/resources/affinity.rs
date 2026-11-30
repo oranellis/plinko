@@ -54,12 +54,7 @@ impl ItemAffinities {
     }
 
     pub fn apply(&mut self, patch: ItemAffinitiesPatch) {
-        if let Some(base) = patch.base {
-            self.base = base;
-        }
-        if let Some(others) = patch.others {
-            self.others = others;
-        }
+        crate::traits::patch::take!(self, patch; base, others);
     }
 }
 
@@ -140,9 +135,7 @@ impl From<NewAffinity> for Affinity {
 impl Patchable<AffinityPatch> for Affinity {
     fn apply_patch(&mut self, patch: AffinityPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
+        crate::traits::patch::take!(self, patch; name);
         Ok(())
     }
 }

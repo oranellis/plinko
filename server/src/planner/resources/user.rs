@@ -32,9 +32,7 @@ impl From<NewPlanUser> for PlanUserData {
 
 impl Patchable<PlanUserDataPatch> for PlanUserData {
     fn apply_patch(&mut self, patch: PlanUserDataPatch) -> PlinkoResult<()> {
-        if let Some(t) = patch.tags {
-            self.tags = t
-        }
+        crate::traits::patch::take!(self, patch; tags);
         Ok(())
     }
 }

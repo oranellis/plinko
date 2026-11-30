@@ -92,18 +92,7 @@ impl TenantLoginUser {
 impl Patchable<TenantLoginUserPatch> for TenantLoginUser {
     fn apply_patch(&mut self, patch: TenantLoginUserPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
-        if let Some(e) = patch.email {
-            self.email = e;
-        }
-        if let Some(r) = patch.role {
-            self.role = r;
-        }
-        if let Some(t) = patch.tags {
-            self.tags = t;
-        }
+        crate::traits::patch::take!(self, patch; name, email, role, tags);
         Ok(())
     }
 }

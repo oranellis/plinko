@@ -60,12 +60,7 @@ impl From<NewDataBlock> for DataBlock {
 impl Patchable<DataBlockPatch> for DataBlock {
     fn apply_patch(&mut self, patch: DataBlockPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(t) = patch.title {
-            self.title = t;
-        }
-        if let Some(c) = patch.content {
-            self.content = c;
-        }
+        crate::traits::patch::take!(self, patch; title, content);
         Ok(())
     }
 }

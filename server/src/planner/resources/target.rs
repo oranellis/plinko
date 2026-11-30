@@ -45,12 +45,7 @@ impl From<NewTarget> for Target {
 impl Patchable<TargetPatch> for Target {
     fn apply_patch(&mut self, patch: TargetPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(n) = patch.node {
-            self.node = n;
-        }
-        if let Some(p) = patch.priority {
-            self.priority = p;
-        }
+        crate::traits::patch::take!(self, patch; node, priority);
         Ok(())
     }
 }

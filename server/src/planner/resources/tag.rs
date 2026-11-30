@@ -36,9 +36,7 @@ impl From<NewTag> for Tag {
 impl Patchable<TagPatch> for Tag {
     fn apply_patch(&mut self, patch: TagPatch) -> PlinkoResult<()> {
         check_id_match(*self.id(), patch.id)?;
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
+        crate::traits::patch::take!(self, patch; name);
         Ok(())
     }
 }

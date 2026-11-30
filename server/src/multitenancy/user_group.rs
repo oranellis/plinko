@@ -52,15 +52,7 @@ impl From<NewTenantUserGroup> for TenantUserGroup {
 impl Patchable<TenantUserGroupPatch> for TenantUserGroup {
     fn apply_patch(&mut self, patch: TenantUserGroupPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
-        if let Some(p) = patch.parent {
-            self.parent = p;
-        }
-        if let Some(u) = patch.users {
-            self.users = u;
-        }
+        crate::traits::patch::take!(self, patch; name, parent, users);
         Ok(())
     }
 }

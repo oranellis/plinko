@@ -559,22 +559,12 @@ impl PlanSchedulerData {
 
 impl Patchable<PlanSchedulerDataPatch> for PlanSchedulerData {
     fn apply_patch(&mut self, patch: PlanSchedulerDataPatch) -> PlinkoResult<()> {
-        if let Some(p) = patch.priority {
-            self.priority = p;
-        }
+        crate::traits::patch::take!(self, patch; priority);
         let unique = |nodes: Vec<PlanNode>| {
             let mut seen = HashSet::new();
             nodes.into_iter().filter(|n| seen.insert(*n)).collect()
         };
-        if let Some(nodes) = patch.default_dependencies {
-            self.default_dependencies = unique(nodes);
-        }
-        if let Some(nodes) = patch.default_dependents {
-            self.default_dependents = unique(nodes);
-        }
-        if let Some(group) = patch.default_group {
-            self.default_group = group;
-        }
+        crate::traits::patch::take!(self, patch; default_dependencies => unique, default_dependents => unique, default_group);
         if let Some(start) = patch.default_start {
             self.default_dependencies = start.into_iter().collect();
         }

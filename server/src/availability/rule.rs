@@ -99,18 +99,7 @@ impl<V> From<NewRule<V>> for Rule<V> {
 impl<V> Patchable<RulePatch<V>> for Rule<V> {
     fn apply_patch(&mut self, patch: RulePatch<V>) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
-        if let Some(s) = patch.start_day {
-            self.start_day = s;
-        }
-        if let Some(s) = patch.stop_day {
-            self.stop_day = s;
-        }
-        if let Some(k) = patch.kind {
-            self.kind = k;
-        }
-        if let Some(n) = patch.name {
-            self.name = n;
-        }
+        crate::traits::patch::take!(self, patch; start_day, stop_day, kind, name);
         Ok(())
     }
 }
