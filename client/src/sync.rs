@@ -40,6 +40,9 @@ pub enum Link {
 
 /// Set while the page reloads to get a newer release, so it does so only once
 const RELOADED: &str = "plinko-reloaded";
+/// The wait after the link first drops, doubled each time it fails again up to `LONGEST_WAIT`
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 // Link supporting types {{{
 type Then = Box<dyn FnOnce(Option<Created>)>;
@@ -62,6 +65,10 @@ pub struct Sync {
     epoch: StoredValue<u64>,
     /// Dropping it closes the open socket
     stop: StoredValue<Option<oneshot::Sender<()>>>,
+    /// Attempts since the link was last live, which the wait before the next one grows with
+    failures: StoredValue<u32>,
+    /// Ends the wait before reconnecting
+    wake: StoredValue<Option<oneshot::Sender<()>>>,
 }
 // }}}
 
@@ -104,8 +111,9 @@ impl Sync {
             .with_untracked(|t| f(t.as_ref()?.plans().get(&plan)?))
     }
 
+    /// Lives as long as the app, whose end removes its listeners
     pub fn new() -> Self {
-        Self {
+        let sync = Self {
             tenant: RwSignal::new(None),
             schedule: RwSignal::new(None),
             seq: RwSignal::new(0),
@@ -118,7 +126,42 @@ impl Sync {
             resync: StoredValue::new(false),
             epoch: StoredValue::new(0),
             stop: StoredValue::new(None),
+            failures: StoredValue::new(0),
+            wake: StoredValue::new(None),
+        };
+        crate::ui::window_listener("online", move |_: web_sys::Event| sync.wake());
+        // fired at the document, and it bubbles up to the window
+        crate::ui::window_listener("visibilitychange", move |_: web_sys::Event| {
+            let document = web_sys::window().and_then(|w| w.document());
+            if document.is_some_and(|d| !d.hidden()) {
+                sync.wake();
+            }
+        });
+        sync
+    }
+
+    /// Reconnects at once if the link is waiting to
+    fn wake(&self) {
+        if self
+            .link
+            .try_get_untracked()
+            .is_none_or(|l| l == Link::Live)
+        {
+            return;
         }
+        if let Some(Some(wake)) = self.wake.try_update_value(Option::take) {
+            let _ = wake.send(());
+        }
+    }
+
+    /// Randomised, so clients that lost the server together do not come back together
+    fn backoff(&self) -> Duration {
+        let failures = self.failures.get_value();
+        self.failures.set_value(failures.saturating_add(1));
+        let wait = FIRST_WAIT
+            .saturating_mul(1 << failures.min(5))
+            .min(LONGEST_WAIT);
+        wait.mul_f64(0.5 + js_sys::Math::random())
     }
 
     pub fn end(&self) {
@@ -136,6 +179,7 @@ impl Sync {
         let epoch = self.epoch.get_value() + 1;
         self.epoch.set_value(epoch);
         self.stop.set_value(None);
+        self.wake.set_value(None);
         self.outbox.set_value(None);
         self.resync.set_value(false);
         self.fail_pending();
@@ -237,6 +281,7 @@ impl Sync {
                 self.schedule.set(None);
                 self.tenant.set(Some(*tenant));
                 self.seq.set(seq);
+                self.failures.set_value(0);
                 self.link.set(Link::Live);
             }
             ServerMessage::Update { seq, update } => {
@@ -289,6 +334,7 @@ impl Sync {
         let epoch = sync.halt();
         let current = move || sync.epoch.get_value() == epoch;
         spawn_local(async move {
+            let mut resynced = false;
             while current() {
                 sync.link.set(Link::Connecting);
                 if let Ok(socket) = WebSocket::open(&socket_url()) {
@@ -300,6 +346,13 @@ impl Sync {
                 sync.link.set(Link::Down);
                 sync.outbox.set_value(None);
                 sync.fail_pending();
+                // the session was good a moment ago; a second resync in a row waits, in case
+                // something keeps failing
+                let again = resynced;
+                resynced = sync.resync.get_value();
+                if resynced && !again {
+                    continue;
+                }
                 // an ended session needs a new login; an unreachable server is retried
                 let ended = matches!(crate::api::me().await, Ok(None));
                 if !current() {
@@ -309,7 +362,12 @@ impl Sync {
                     sync.end();
                     return;
                 }
-                gloo_timers::future::sleep(Duration::from_secs(2)).await;
+                let (wake, woken) = oneshot::channel();
+                sync.wake.set_value(Some(wake));
+                select(gloo_timers::future::sleep(sync.backoff()), woken).await;
+                if current() {
+                    sync.wake.set_value(None);
+                }
             }
         });
     }
