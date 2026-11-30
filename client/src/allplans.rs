@@ -30,7 +30,7 @@ use crate::{
     icons::{Icon, IconKind},
     model,
     nav::{PlanTab, Route, navigate},
-    plan::{Mode, ModeStack, SearchWindow, on_key, on_letter, preview_of, staged_of, window_open},
+    plan::{Mode, ModeStack, SearchWindow, on_key, preview_of, staged_of, window_open},
     session::EditSession,
     ui::use_sync,
     views::{ViewButton, bands, load_of, use_view},
@@ -113,7 +113,7 @@ pub fn AllPlans() -> impl IntoView {
     let selected = RwSignal::new(None::<(ShortId, PlanNode)>);
     let session = EditSession::new(sync);
     let (draft, pristine, guard) = (session.draft, session.pristine, session.guard);
-    let (grabbing, lengthening, mode) = (session.grabbing, session.lengthening, session.mode);
+    let mode = session.mode;
     let probe: card::Probe = RwSignal::new(None);
     let spot = RwSignal::new(None::<PlanNode>);
     let (typing, statuses) = (session.typing(), session.statuses());
@@ -211,61 +211,6 @@ pub fn AllPlans() -> impl IntoView {
     );
     let jump = RwSignal::new(0u32);
     let searching = RwSignal::new(false);
-    let keys = EditKeys {
-        sync,
-        plan: Signal::derive(move || target.get().or(selected.get()).map(|(p, _)| p)),
-        draft,
-        item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
-        mode,
-        open_row,
-        collect,
-        affine,
-        searching,
-        jump,
-        on_nothing: Callback::new(move |()| {
-            card_click(None);
-        }),
-    };
-    keys.listen();
-    on_letter(move |key| {
-        if window_open() {
-            return false;
-        }
-        if keys.letter(key) {
-            return true;
-        }
-        // on an item only selected, e edits it and a pick opens it to edit and starts the pick
-        let Some(item) = selected
-            .get_untracked()
-            .filter(|_| target.get_untracked().is_none())
-        else {
-            return false;
-        };
-        let pick = match key {
-            'e' => None,
-            'l' => {
-                lengthening.set_value(true);
-                None
-            }
-            'c' if item.1.can_hold() => Some(Pick::Day),
-            'd' => Some(Pick::Before),
-            'f' => Some(Pick::After),
-            'g' => Some(Pick::Group),
-            _ => return false,
-        };
-        grabbing.set_value(pick);
-        edit.run(item);
-        true
-    });
-    on_key(
-        "Enter",
-        move || {
-            editing_one.try_get_untracked().unwrap_or(false)
-                && !window_open()
-                && !keys.picking_day()
-        },
-        on_save,
-    );
     let on_delete = Callback::new(move |()| {
         deleting.set(target.get_untracked().or(selected.get_untracked()));
     });
@@ -280,18 +225,31 @@ pub fn AllPlans() -> impl IntoView {
             close.run(());
         }
     });
-    for key in ["Delete", "Backspace"] {
-        on_key(
-            key,
-            move || {
-                (editing_one.try_get_untracked().unwrap_or(false)
-                    || selected_only.try_get_untracked().unwrap_or(false))
-                    && !window_open()
-                    && !keys.on_workers()
-            },
-            on_delete,
-        );
-    }
+    let keys = EditKeys {
+        sync,
+        plan: Signal::derive(move || target.get().or(selected.get()).map(|(p, _)| p)),
+        draft,
+        item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
+        mode,
+        open_row,
+        collect,
+        affine,
+        searching,
+        jump,
+        on_nothing: Callback::new(move |()| {
+            card_click(None);
+        }),
+        session,
+        open_selected: Callback::new(move |()| {
+            if let Some(item) = selected.get_untracked() {
+                edit.run(item);
+            }
+        }),
+        save: on_save,
+        delete: on_delete,
+        paused: Signal::stored(false),
+    };
+    keys.listen();
     // the arrows go from item to item while nothing is being edited
     let keep_in_view = RwSignal::new(None::<Mark>);
     let browsing = move || {

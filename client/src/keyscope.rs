@@ -166,19 +166,19 @@ pub fn current() -> Scope {
 // }}}
 
 // Binding {{{
-/// A row of keys, shown in the help with what it does and, given `run`, run when one of them is
-/// pressed in its mode. `run` is told which key, by its name in `keys` or `also`, and returns
-/// whether it used it.
-pub struct Binding {
+/// A row of keys, shown in the help with what it does and, given `run`, run on `C` when one
+/// of them is pressed while its table is the one in use. `run` is told which key, by its name in
+/// `keys` or `also`, and returns whether it used it.
+pub struct Binding<C: 'static = ()> {
     pub keys: &'static [&'static str],
     /// Keys that do the same, mentioned in `about` rather than shown
     pub also: &'static [&'static str],
     pub about: &'static str,
-    pub run: Option<fn(&crate::edit_keys::EditKeys, &str) -> bool>,
+    pub run: Option<fn(&C, &str) -> bool>,
 }
 
 /// A row the help shows, whose keys something else handles
-pub const fn doc(keys: &'static [&'static str], about: &'static str) -> Binding {
+pub const fn doc<C>(keys: &'static [&'static str], about: &'static str) -> Binding<C> {
     Binding {
         keys,
         also: &[],
@@ -198,12 +198,37 @@ pub fn key_name(key: &str) -> String {
     }
 }
 
+/// The name of the key pressed, if it is the page's: not typed, not a letter held with a
+/// modifier (those are the browser's) or with shift (the chart's), and not one a focused button
+/// takes itself
+pub fn page_key(ev: &web_sys::KeyboardEvent) -> Option<String> {
+    if ev.default_prevented() || !page_keys() {
+        return None;
+    }
+    let name = key_name(&ev.key());
+    let letter = name.chars().count() == 1 && !name.starts_with(['↑', '↓', '←', '→']);
+    if letter && (ev.ctrl_key() || ev.meta_key() || ev.alt_key()) {
+        return None;
+    }
+    let on_button = ev
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|t| {
+            let within = |what: &str| t.closest(what).ok().flatten().is_some();
+            within("a") || within("button") && !within(".contextbar")
+        });
+    match (letter && ev.shift_key()) || (!letter && on_button) {
+        true => None,
+        false => Some(name),
+    }
+}
+
 /// Runs the row `key` is in, if it has something to run; returns whether it was used
-pub fn run(table: &[Binding], keys: &crate::edit_keys::EditKeys, key: &str) -> bool {
+pub fn run<C>(table: &[Binding<C>], on: &C, key: &str) -> bool {
     table
         .iter()
         .find(|b| b.keys.contains(&key) || b.also.contains(&key))
         .and_then(|b| b.run)
-        .is_some_and(|run| run(keys, key))
+        .is_some_and(|run| run(on, key))
 }
 // }}}

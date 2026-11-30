@@ -28,6 +28,7 @@ use crate::{
     },
     guard::ConfirmLeave,
     icons::{Icon, IconKind},
+    keyscope::{Binding, doc},
     model::{self, Look, Row},
     nav::{PlanTab, Route, navigate},
     session::EditSession,
@@ -87,6 +88,120 @@ impl Moving {
         }
     }
 }
+
+// PlanKeys {{{
+/// What the plan page's own keys act on: moving an item's days, and the add menu
+#[derive(Clone, Copy)]
+pub struct PlanKeys {
+    moving: RwSignal<Option<(PlanNode, Moving)>>,
+    menu: RwSignal<bool>,
+    add: Callback<Kind>,
+    move_by: Callback<i32>,
+    item: Memo<Option<PlanNode>>,
+}
+
+impl PlanKeys {
+    fn table(&self) -> &'static [Binding<PlanKeys>] {
+        if self.moving.with_untracked(Option::is_some) {
+            MOVING_KEYS
+        } else if self.menu.get_untracked() {
+            ADD_KEYS
+        } else {
+            PLAN_KEYS
+        }
+    }
+
+    fn moving_as(&self, how: Moving) -> bool {
+        self.moving.update(|m| *m = m.map(|(node, _)| (node, how)));
+        true
+    }
+}
+
+/// After the bar's keys, so the workers card keeps its own a
+pub const PLAN_KEYS: &[Binding<PlanKeys>] = &[
+    Binding {
+        keys: &["a"],
+        also: &[],
+        about: "Add an item: then t task, m milestone, g group, b buffer, d delay",
+        run: Some(|k, _| {
+            k.menu.set(true);
+            true
+        }),
+    },
+    Binding {
+        keys: &["m"],
+        also: &[],
+        about: "Move the days of the item selected or open, then s its start, e its end",
+        run: Some(|k, _| match k.item.get_untracked() {
+            Some(node) => {
+                k.moving.set(Some((node, Moving::All)));
+                true
+            }
+            None => false,
+        }),
+    },
+];
+
+pub const ADD_KEYS: &[Binding<PlanKeys>] = &[
+    Binding {
+        keys: &["t", "m", "g", "b", "d"],
+        also: &[],
+        about: "A task, milestone, group, buffer or delay",
+        run: Some(|k, key| {
+            let kind = match key {
+                "t" => Kind::Task,
+                "m" => Kind::Milestone,
+                "g" => Kind::Group,
+                "b" => Kind::Buffer,
+                _ => Kind::Delay,
+            };
+            k.menu.set(false);
+            k.add.run(kind);
+            true
+        }),
+    },
+    doc(&["escape"], "Add nothing"),
+];
+
+pub const MOVING_KEYS: &[Binding<PlanKeys>] = &[
+    Binding {
+        keys: &["←", "→"],
+        also: &["h", "l"],
+        about: "A day either way, as h and l do",
+        run: Some(|k, key| {
+            k.move_by.run(if matches!(key, "→" | "l") { 1 } else { -1 });
+            true
+        }),
+    },
+    Binding {
+        keys: &["s", "e"],
+        also: &[],
+        about: "Its start, or its end, which for one not started is how long it lasts",
+        run: Some(|k, key| {
+            k.moving_as(if key == "s" {
+                Moving::Start
+            } else {
+                Moving::End
+            })
+        }),
+    },
+    Binding {
+        keys: &["m"],
+        also: &[],
+        about: "All of its days, for a task that has started",
+        run: Some(|k, _| k.moving_as(Moving::All)),
+    },
+    Binding {
+        keys: &["enter"],
+        also: &[],
+        about: "Stop, as escape does",
+        run: Some(|k, _| {
+            k.moving.set(None);
+            true
+        }),
+    },
+];
+// }}}
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -352,7 +467,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }
     });
     let on_close = Callback::new(move |_| go(tab.get_untracked(), None));
-    let (grabbing, lengthening, mode) = (session.grabbing, session.lengthening, session.mode);
+    let mode = session.mode;
     let (typing, statuses) = (session.typing(), session.statuses());
     Effect::new(move |_| {
         added.track();
@@ -394,7 +509,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     );
     // only a started task's dates move as a whole or by start; moving the end changes the
     // duration
-    let move_by = move |days: i32| {
+    let move_by = Callback::new(move |days: i32| {
         let Some((node, how)) = moving.get_untracked() else {
             return;
         };
@@ -406,31 +521,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             // otherwise the schedule decides
             _ => {}
         }
-    };
-    let on_moving =
-        move || moving.try_with_untracked(Option::is_some).unwrap_or(false) && !window_open();
-    on_key("ArrowLeft", on_moving, Callback::new(move |()| move_by(-1)));
-    on_key("ArrowRight", on_moving, Callback::new(move |()| move_by(1)));
-    on_key(
-        "Enter",
-        on_moving,
-        Callback::new(move |()| moving.set(None)),
-    );
-    let picking_day = move || {
-        draft
-            .try_with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Day)))
-            .unwrap_or(false)
-    };
-    on_key(
-        "Enter",
-        move || {
-            open_node_exists.try_get_untracked().unwrap_or(false)
-                && !window_open()
-                && !picking_day()
-                && !on_moving()
-        },
-        on_save,
-    );
+    });
+    let menu = RwSignal::new(false);
     // Delete asks first, and Enter then confirms
     let deleting = RwSignal::new(None::<Vec<PlanNode>>);
     let delete = Callback::new(move |()| {
@@ -472,31 +564,29 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         on_nothing: Callback::new(move |()| {
             card_click(None);
         }),
+        session,
+        open_selected: Callback::new(move |()| {
+            if let Some(node) = chosen.get_untracked() {
+                on_open.run(node);
+            }
+        }),
+        save: on_save,
+        // with nothing open to edit, the whole selection; while creating, the bar is not for
+        // the selection
+        delete: Callback::new(move |()| {
+            if making.get_untracked() {
+                return;
+            }
+            let many = !editing_one.get_untracked() && also.with_untracked(|a| !a.is_empty());
+            deleting.set(if many {
+                Some(selection())
+            } else {
+                bar_of.get_untracked().map(|n| vec![n])
+            });
+        }),
+        paused: Signal::derive(move || moving.with(Option::is_some) || menu.get()),
     };
     keys.listen();
-    let on_workers = move || keys.on_workers() && !window_open();
-    for key in ["Delete", "Backspace"] {
-        on_key(
-            key,
-            move || {
-                // while creating, the bar is not for the selection
-                let creating = making.try_get_untracked().unwrap_or(false);
-                bar_of.try_get_untracked().flatten().is_some()
-                    && !creating
-                    && !window_open()
-                    && !on_workers()
-            },
-            // with nothing open to edit, the whole selection
-            Callback::new(move |()| {
-                let many = !editing_one.get_untracked() && also.with_untracked(|a| !a.is_empty());
-                deleting.set(if many {
-                    Some(selection())
-                } else {
-                    bar_of.get_untracked().map(|n| vec![n])
-                });
-            }),
-        );
-    }
     let workers_card =
         Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node).filter(|n| n.has_card())));
     // escape is like clicking off the item
@@ -602,7 +692,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     };
 
     // letter shortcuts, whose meaning depends on the current mode
-    let menu = RwSignal::new(false);
     // the arrows go from item to item while nothing is being edited, moved or picked
     let keep_in_view = RwSignal::new(None::<PlanNode>);
     let browsing = move || {
@@ -635,63 +724,23 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         });
         on_key(key, browsing, go);
     }
-    on_letter(move |key: char| {
-        if window_open() || tab.try_get_untracked() != Some(PlanTab::Gantt) {
-            return false;
+    let page_keys = PlanKeys {
+        moving,
+        menu,
+        add: Callback::new(add),
+        move_by,
+        item: bar_of,
+    };
+    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
+        if tab.try_get_untracked() != Some(PlanTab::Gantt) {
+            return;
         }
-        if moving.get_untracked().is_some() {
-            let set = |how: Moving| moving.update(|m| *m = m.map(|(node, _)| (node, how)));
-            match key {
-                'm' => set(Moving::All),
-                's' => set(Moving::Start),
-                'e' => set(Moving::End),
-                'h' => move_by(-1),
-                'l' => move_by(1),
-                _ => return false,
-            }
-            return true;
-        }
-        if menu.get_untracked() {
-            let kind = match key {
-                't' => Kind::Task,
-                'm' => Kind::Milestone,
-                'g' => Kind::Group,
-                'b' => Kind::Buffer,
-                'd' => Kind::Delay,
-                _ => return false,
-            };
-            menu.set(false);
-            add(kind);
-            return true;
-        }
-        if keys.letter(key) {
-            return true;
-        }
-        let editing = draft.with_untracked(|d| d.as_ref().map(|d| d.node));
-        let item = bar_of.get_untracked();
-        // on an item only selected, a pick opens it to edit and starts the pick
-        let pick_on = |pick: Pick, node: PlanNode| {
-            grabbing.set_value(Some(pick));
-            on_open.run(node);
+        let Some(name) = crate::keyscope::page_key(&ev) else {
+            return;
         };
-        match (key, editing, chosen.get_untracked()) {
-            ('a', _, _) => menu.set(true),
-            ('e', None, Some(node)) => on_open.run(node),
-            ('m', _, _) => match item {
-                Some(node) => moving.set(Some((node, Moving::All))),
-                None => return false,
-            },
-            ('c', None, Some(node)) if node.can_hold() => pick_on(Pick::Day, node),
-            ('d', None, Some(node)) => pick_on(Pick::Before, node),
-            ('f', None, Some(node)) => pick_on(Pick::After, node),
-            ('g', None, Some(node)) => pick_on(Pick::Group, node),
-            ('l', None, Some(node)) => {
-                lengthening.set_value(true);
-                on_open.run(node);
-            }
-            _ => return false,
+        if crate::keyscope::run(page_keys.table(), &page_keys, &name) {
+            ev.prevent_default();
         }
-        true
     });
     // the `keeps` class exempts it from asking about unsaved edits
     let keeping_button = move |label: &'static str, kind: IconKind, on: Callback<()>| {
@@ -1223,27 +1272,6 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
         if !taken {
             ev.prevent_default();
             run.run(());
-        }
-    });
-}
-
-/// A letter typed outside any field, without modifiers. `run` returns whether it was used.
-pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
-    crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
-        let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key();
-        let key = ev.key();
-        let mut letters = key.chars();
-        let (Some(letter), None, false) = (letters.next(), letters.next(), held) else {
-            return;
-        };
-        // shift letters are for the chart's handles
-        let capital = letter.is_ascii_uppercase() && ev.shift_key();
-        if crate::keyscope::page_keys()
-            && !capital
-            && !ev.default_prevented()
-            && run(letter.to_ascii_lowercase())
-        {
-            ev.prevent_default();
         }
     });
 }

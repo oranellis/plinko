@@ -16,7 +16,7 @@ use crate::{
     editor,
     gantt::shift::Held,
     keyscope::{Binding, doc},
-    plan::{on_key, window_open},
+    session::EditSession,
     sync::Sync,
 };
 // }}}
@@ -111,6 +111,15 @@ pub struct EditKeys {
     pub jump: RwSignal<u32>,
     /// A click on nothing, which picks the top level while a group is picked
     pub on_nothing: Callback<()>,
+    /// Where a key on a selected item asks for a pick or the days to start
+    pub session: EditSession,
+    /// Opens the selected item to edit
+    pub open_selected: Callback<()>,
+    pub save: Callback<()>,
+    /// Asks to delete the item the bar is for
+    pub delete: Callback<()>,
+    /// While a mode of the page's own has the keys
+    pub paused: Signal<bool>,
 }
 
 // impl EditKeys {{{
@@ -135,60 +144,50 @@ impl EditKeys {
             move || statuses.get(),
             Callback::new(move |()| statuses.set(false)),
         );
-        // the keys of the mode the bar is in, ahead of the page's own
+        // the keys of the mode the bar is in, then those that work anywhere on the chart
         crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-            use wasm_bindgen::JsCast;
-            let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key();
-            if held || ev.default_prevented() || !crate::keyscope::page_keys() {
+            let Some(name) = crate::keyscope::page_key(&ev) else {
                 return;
-            }
-            let table = match mode.try_get_untracked() {
-                Some(KeyMode::Statuses) => STATUS_KEYS,
-                Some(KeyMode::Workers(_)) => WORKER_KEYS,
-                Some(KeyMode::Affinities { .. }) => AFFINITY_KEYS,
-                _ => return,
             };
-            let name = crate::keyscope::key_name(&ev.key());
-            let letter = name.chars().count() == 1 && !name.starts_with(['↑', '↓', '←', '→']);
-            // shift letters are the chart's, and a focused button keeps its own other keys
-            let on_button = ev
-                .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|t| {
-                    let within = |what: &str| t.closest(what).ok().flatten().is_some();
-                    within("a") || within("button") && !within(".contextbar")
-                });
-            if (letter && ev.shift_key()) || (!letter && on_button) {
-                return;
-            }
-            if crate::keyscope::run(table, &self, &name) {
+            let mode = self.mode.try_get_untracked();
+            let paused = self.paused.try_get_untracked().unwrap_or(true);
+            // a selected item's keys still open it from its status list
+            let used = self
+                .table()
+                .is_some_and(|table| crate::keyscope::run(table, &self, &name))
+                || (mode == Some(KeyMode::Statuses)
+                    && crate::keyscope::run(SELECTED_KEYS, &self, &name))
+                || (mode == Some(KeyMode::Bar)
+                    && !paused
+                    && crate::keyscope::run(CHART_KEYS, &self, &name));
+            if used {
                 ev.prevent_default();
             }
         });
-        // while picking the held day, arrows move the aim and Enter places it, as a click would
-        let picking_day = move || self.picking_day() && !window_open();
-        let aim = move |days: i64| {
-            Callback::new(move |()| {
-                draft.update(|d| {
-                    if let Some(d) = d {
-                        d.aim_by(days)
-                    }
+    }
+
+    /// The keys of what the bar is doing
+    fn table(&self) -> Option<&'static [Binding<EditKeys>]> {
+        if self.paused.try_get_untracked().unwrap_or(true) {
+            return None;
+        }
+        match self.mode.try_get_untracked()? {
+            KeyMode::Statuses => Some(STATUS_KEYS),
+            KeyMode::Workers(_) => Some(WORKER_KEYS),
+            KeyMode::Affinities { .. } => Some(AFFINITY_KEYS),
+            KeyMode::Days => None,
+            KeyMode::Bar => {
+                let (open, pick) = self
+                    .draft
+                    .with_untracked(|d| (d.is_some(), d.as_ref().and_then(|d| d.pick)));
+                Some(match (open, pick) {
+                    (_, Some(Pick::Day)) => DAY_KEYS,
+                    (_, Some(_)) => PICK_KEYS,
+                    (true, None) => EDIT_KEYS,
+                    (false, None) => SELECTED_KEYS,
                 })
-            })
-        };
-        on_key("ArrowLeft", picking_day, aim(-1));
-        on_key("ArrowRight", picking_day, aim(1));
-        on_key(
-            "Enter",
-            picking_day,
-            Callback::new(move |()| {
-                draft.update(|d| {
-                    if let Some(d) = d {
-                        d.aimed()
-                    }
-                })
-            }),
-        );
+            }
+        }
     }
 
     fn affinity_rows(&self) -> usize {
@@ -229,18 +228,6 @@ impl EditKeys {
         });
     }
 
-    pub fn picking_day(&self) -> bool {
-        self.draft
-            .try_with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Day)))
-            .unwrap_or(false)
-    }
-
-    pub fn on_workers(&self) -> bool {
-        self.mode
-            .try_get_untracked()
-            .is_some_and(|m| m.worker().is_some())
-    }
-
     fn staff(&self, f: &Staffing<'_>) {
         let Some(mut at) = self.mode.get_untracked().worker() else {
             return;
@@ -260,83 +247,6 @@ impl EditKeys {
                 d.pick(pick)
             }
         });
-    }
-
-    /// A letter for the item being edited, or for the page; returns whether it was used
-    pub fn letter(&self, key: char) -> bool {
-        // a mode's own table had the key first; the bar's letters wait until it is left
-        if self.mode.get_untracked() != KeyMode::Bar && self.mode.get_untracked() != KeyMode::Days {
-            return false;
-        }
-        let sync = self.sync;
-        let plan = self.plan.get_untracked();
-        let draft = self.draft;
-        let item = self.item.get_untracked();
-        let pick = draft.with_untracked(|d| d.as_ref().and_then(|d| d.pick));
-        // picking a group, t picks the top level, as a click on nothing does
-        if key == 't' && pick == Some(Pick::Group) {
-            self.on_nothing.run(());
-            return true;
-        }
-        if pick == Some(Pick::Day) {
-            let held = match key {
-                'h' | 'l' => {
-                    let by = if key == 'h' { -1 } else { 1 };
-                    draft.update(|d| {
-                        if let Some(d) = d {
-                            d.aim_by(by)
-                        }
-                    });
-                    return true;
-                }
-                'e' => Held::Earliest,
-                'f' => Held::Fixed,
-                'd' => Held::Latest,
-                // cycles: the other end, then not held
-                'c' => {
-                    if let Some(plan) = plan {
-                        crate::context::hold_next(sync, plan, draft);
-                    }
-                    return true;
-                }
-                _ => return false,
-            };
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.hold_as(held)
-                }
-            });
-            return true;
-        }
-        let editing = draft.with_untracked(|d| d.as_ref().map(|d| (d.node, d.pin().is_some())));
-        let lasts = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
-        let affine = editing.is_some_and(|(node, _)| node.has_card());
-        match (key, editing) {
-            // a task opens its status list; a buffer toggles its pin
-            ('s', _) => match (item, plan) {
-                (Some(PlanNode::Task(_)), _) => self.mode.set(KeyMode::Statuses),
-                (Some(PlanNode::PlanBuffer(buffer)), Some(plan)) => {
-                    crate::context::toggle_pin(sync, plan, buffer)
-                }
-                _ => return false,
-            },
-            ('/', _) => self.searching.set(true),
-            ('t', _) => self.jump.update(|n| *n += 1),
-            ('d', Some(_)) => self.light(Pick::Before),
-            ('f', Some(_)) => self.light(Pick::After),
-            ('g', Some(_)) => self.light(Pick::Group),
-            ('l', Some(_)) if lasts => self.mode.set(KeyMode::Days),
-            ('n', Some(_)) => name_box_end(),
-            ('w', Some(_)) if affine => self.mode.set(KeyMode::Workers(0)),
-            ('c', Some((node, held))) if node.can_hold() => {
-                if !held && let Some(plan) = plan {
-                    crate::context::hold_next(sync, plan, draft);
-                }
-                self.light(Pick::Day);
-            }
-            _ => return false,
-        }
-        true
     }
 }
 // }}}
@@ -416,11 +326,329 @@ impl EditKeys {
     }
 }
 
+impl EditKeys {
+    /// The item the bar is for, while it is only selected
+    fn selected(&self) -> Option<PlanNode> {
+        let open = self.draft.with_untracked(Option::is_some);
+        self.item.get_untracked().filter(|_| !open)
+    }
+
+    /// Opens the selected item, starting `pick` once it is open
+    fn open_picking(&self, pick: Option<Pick>) -> bool {
+        if self.selected().is_none() {
+            return false;
+        }
+        self.session.grabbing.set_value(pick);
+        self.open_selected.run(());
+        true
+    }
+
+    /// A task lists its statuses; a buffer pins or unpins its start
+    fn statuses_or_pin(&self) -> bool {
+        match (self.item.get_untracked(), self.plan.get_untracked()) {
+            (Some(PlanNode::Task(_)), _) => self.mode.set(KeyMode::Statuses),
+            (Some(PlanNode::PlanBuffer(buffer)), Some(plan)) => {
+                crate::context::toggle_pin(self.sync, plan, buffer)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn light_on(&self, key: &str) -> bool {
+        let pick = match key {
+            "d" => Pick::Before,
+            "f" => Pick::After,
+            _ => Pick::Group,
+        };
+        self.light(pick);
+        true
+    }
+
+    /// Its day, held first if it is not
+    fn take_hold(&self) -> bool {
+        let editing = self
+            .draft
+            .with_untracked(|d| d.as_ref().map(|d| (d.node, d.pin().is_some())));
+        let Some((node, held)) = editing.filter(|(node, _)| node.can_hold()) else {
+            return false;
+        };
+        if !held && let Some(plan) = self.plan.get_untracked() {
+            crate::context::hold_next(self.sync, plan, self.draft);
+        }
+        let _ = node;
+        self.light(Pick::Day);
+        true
+    }
+
+    fn edit_draft(&self, f: impl FnOnce(&mut Draft)) -> bool {
+        self.draft.update(|d| {
+            if let Some(d) = d {
+                f(d)
+            }
+        });
+        true
+    }
+}
+
+/// Anywhere on the chart, after the keys of whatever the bar is doing
+pub const CHART_KEYS: &[Binding<EditKeys>] = &[
+    Binding {
+        keys: &["/"],
+        also: &[],
+        about: "Search the plan, or while picking, search for one to pick",
+        run: Some(|k, _| {
+            k.searching.set(true);
+            true
+        }),
+    },
+    doc(
+        &["↑", "↓", "←", "→"],
+        "Select the nearest item that way, or with nothing selected the first",
+    ),
+    Binding {
+        keys: &["t"],
+        also: &[],
+        about: "Jump to today",
+        run: Some(|k, _| {
+            k.jump.update(|n| *n += 1);
+            true
+        }),
+    },
+    doc(
+        &["v"],
+        "View options: then l list, m my items, s split by person",
+    ),
+    doc(
+        &["shift"],
+        "Hold to show the handles of the item the pointer is near",
+    ),
+    doc(&["?"], "This help"),
+    doc(
+        &["ctrl", "k"],
+        "Go to a page or plan, from anywhere in the app",
+    ),
+];
+
+pub const SELECTED_KEYS: &[Binding<EditKeys>] = &[
+    Binding {
+        keys: &["e"],
+        also: &[],
+        about: "Edit it",
+        run: Some(|k, _| k.open_picking(None)),
+    },
+    Binding {
+        keys: &["s"],
+        also: &[],
+        about: "List its statuses (a task), or pin or unpin its start (a buffer)",
+        run: Some(|k, _| k.statuses_or_pin()),
+    },
+    Binding {
+        keys: &["d"],
+        also: &[],
+        about: "Pick what it waits for, with clicks or the search",
+        run: Some(|k, _| k.open_picking(Some(Pick::Before))),
+    },
+    Binding {
+        keys: &["f"],
+        also: &[],
+        about: "Pick what waits for it",
+        run: Some(|k, _| k.open_picking(Some(Pick::After))),
+    },
+    Binding {
+        keys: &["g"],
+        also: &[],
+        about: "Pick its group: click a group, or nothing for the top level",
+        run: Some(|k, _| k.open_picking(Some(Pick::Group))),
+    },
+    Binding {
+        keys: &["c"],
+        also: &[],
+        about: "Edit it and take hold of the day it is held to",
+        run: Some(|k, _| {
+            k.selected().is_some_and(|n| n.can_hold()) && k.open_picking(Some(Pick::Day))
+        }),
+    },
+    Binding {
+        keys: &["l"],
+        also: &[],
+        about: "Edit it, typing its days",
+        run: Some(|k, _| {
+            k.session.lengthening.set_value(true);
+            k.open_picking(None)
+        }),
+    },
+    Binding {
+        keys: &["delete"],
+        also: &["backspace"],
+        about: "Delete it, after asking, as backspace does",
+        run: Some(|k, _| {
+            k.delete.run(());
+            true
+        }),
+    },
+    doc(&["escape"], "Let go of it"),
+];
+
+pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
+    Binding {
+        keys: &["n"],
+        also: &[],
+        about: "Type in its name, at the end",
+        run: Some(|_, _| {
+            name_box_end();
+            true
+        }),
+    },
+    doc(&["tab"], "Leave the name for these keys"),
+    Binding {
+        keys: &["l"],
+        also: &[],
+        about: "Type its days",
+        run: Some(|k, _| {
+            let lasts = k
+                .draft
+                .with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
+            if lasts {
+                k.mode.set(KeyMode::Days);
+            }
+            lasts
+        }),
+    },
+    Binding {
+        keys: &["w"],
+        also: &[],
+        about: "Put the keys on its workers card: a task's workers, or the affinities of a task, delay or buffer",
+        run: Some(|k, _| {
+            let card = k
+                .draft
+                .with_untracked(|d| d.as_ref().is_some_and(|d| d.node.has_card()));
+            if card {
+                k.mode.set(KeyMode::Workers(0));
+            }
+            card
+        }),
+    },
+    Binding {
+        keys: &["d", "f", "g"],
+        also: &[],
+        about: "Pick what it waits for, what waits for it, or its group",
+        run: Some(|k, key| k.light_on(key)),
+    },
+    Binding {
+        keys: &["c"],
+        also: &[],
+        about: "Take hold of its day, holding it first; again goes round start, end and none",
+        run: Some(|k, _| k.take_hold()),
+    },
+    Binding {
+        keys: &["s"],
+        also: &[],
+        about: "List its statuses (a task), or pin or unpin its start (a buffer)",
+        run: Some(|k, _| k.statuses_or_pin()),
+    },
+    Binding {
+        keys: &["enter"],
+        also: &[],
+        about: "Save it",
+        run: Some(|k, _| {
+            k.save.run(());
+            true
+        }),
+    },
+    doc(
+        &["escape"],
+        "End a pick, then leave it, asking first when there are changes",
+    ),
+    Binding {
+        keys: &["delete"],
+        also: &["backspace"],
+        about: "Delete it, after asking, as backspace does",
+        run: Some(|k, _| {
+            k.delete.run(());
+            true
+        }),
+    },
+];
+
+pub const PICK_KEYS: &[Binding<EditKeys>] = &[
+    doc(
+        &["click"],
+        "Link it, or take the link away; a group puts it in it",
+    ),
+    Binding {
+        keys: &["/"],
+        also: &[],
+        about: "Search for one to pick, enter picking it",
+        run: Some(|k, _| {
+            k.searching.set(true);
+            true
+        }),
+    },
+    Binding {
+        keys: &["t"],
+        also: &[],
+        about: "Picking its group, the top level",
+        run: Some(|k, _| {
+            let group = k
+                .draft
+                .with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Group)));
+            if group {
+                k.on_nothing.run(());
+            }
+            group
+        }),
+    },
+    doc(&["escape"], "Stop picking, as a click on nothing does"),
+];
+
+pub const DAY_KEYS: &[Binding<EditKeys>] = &[
+    Binding {
+        keys: &["←", "→"],
+        also: &["h", "l"],
+        about: "Move the day a day either way, as h and l do, or move the pointer",
+        run: Some(|k, key| {
+            k.edit_draft(|d| d.aim_by(if matches!(key, "→" | "l") { 1 } else { -1 }))
+        }),
+    },
+    Binding {
+        keys: &["enter"],
+        also: &[],
+        about: "Put it there, as a click on a day does",
+        run: Some(|k, _| k.edit_draft(Draft::aimed)),
+    },
+    Binding {
+        keys: &["e", "f", "d"],
+        also: &[],
+        about: "Hold it no earlier, exactly, or no later (a deadline)",
+        run: Some(|k, key| {
+            let held = match key {
+                "e" => Held::Earliest,
+                "f" => Held::Fixed,
+                _ => Held::Latest,
+            };
+            k.edit_draft(|d| d.hold_as(held))
+        }),
+    },
+    Binding {
+        keys: &["c"],
+        also: &[],
+        about: "Go round holding its start, its end, or nothing",
+        run: Some(|k, _| {
+            if let Some(plan) = k.plan.get_untracked() {
+                crate::context::hold_next(k.sync, plan, k.draft);
+            }
+            true
+        }),
+    },
+    doc(&["escape"], "Leave it where it was"),
+];
+
 fn down(key: &str) -> bool {
     matches!(key, "↓" | "j")
 }
 
-pub const STATUS_KEYS: &[Binding] = &[
+pub const STATUS_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["s"],
         also: &[],
@@ -436,7 +664,7 @@ pub const STATUS_KEYS: &[Binding] = &[
     doc(&["escape"], "Close them"),
 ];
 
-pub const WORKER_KEYS: &[Binding] = &[
+pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["↑", "↓"],
         also: &["k", "j"],
@@ -533,7 +761,7 @@ pub const WORKER_KEYS: &[Binding] = &[
     },
 ];
 
-pub const AFFINITY_KEYS: &[Binding] = &[
+pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["↑", "↓"],
         also: &["k", "j"],
