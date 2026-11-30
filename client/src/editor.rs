@@ -293,7 +293,7 @@ pub fn WorkersWindow(
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
             {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
             <BaseField plan=plan draft=draft open=pick_base workers=cursor keys=affine />
-            <Affinities plan=plan chosen=affinities keys=affine workers=cursor label=if task { "Additional Affinities" } else { "Affinity" } />
+            <Affinities plan=plan chosen=affinities keys=affine workers=cursor />
         </div>
     }
 }
@@ -765,7 +765,6 @@ fn Affinities(
     chosen: RwSignal<HashSet<Uuid>>,
     keys: RwSignal<bool>,
     workers: RwSignal<Option<usize>>,
-    label: &'static str,
 ) -> impl IntoView {
     let all = Signal::derive(move || {
         read(plan, |p| {
@@ -880,7 +879,7 @@ fn Affinities(
             <div class="field affinities" class:keys=move || keys.get()>
                 <span title="Limits it further, to the days every affinity turned on allows. Affinities are set in the plan settings.">
                     <crate::ui::KeyLabel
-                        text=label
+                        text="Additional Affinities"
                         key='t'
                         lit=Signal::derive(move || workers.get().is_some() && !keys.get())
                     />
