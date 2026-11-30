@@ -36,6 +36,8 @@ pub struct Layers {
 const SPARE: f64 = 0.5;
 const SPARE_X: f64 = 600.0;
 const SPARE_Y: f64 = 400.0;
+/// Device pixels in a layer, under the most Safari draws in one canvas, 4096 squared
+const MAX_PIXELS: f64 = 16_000_000.0;
 // }}}
 
 // Layers supporting types {{{
@@ -77,6 +79,38 @@ impl Image {
             pen: Rc::new(Pen::new(ctx)),
         })
     }
+}
+
+/// A canvas waiting to be collected still holds its pixels, which a phone runs short of
+impl Drop for Image {
+    fn drop(&mut self) {
+        self.canvas.set_width(0);
+        self.canvas.set_height(0);
+    }
+}
+// }}}
+
+// fitted {{{
+/// `room`, with its margin round the screen shrunk as far as it takes to fit `MAX_PIXELS` at
+/// `ratio`
+fn fitted(room: (f64, f64), (width, height): (f64, f64), ratio: f64) -> (f64, f64) {
+    let most = MAX_PIXELS / (ratio * ratio);
+    if room.0 * room.1 <= most {
+        return room;
+    }
+    // the share s of the margin kept solves (width + s mx)(height + s my) = most
+    let (mx, my) = (room.0 - width, room.1 - height);
+    let (a, b, c) = (mx * my, width * my + height * mx, width * height - most);
+    let s = match a > 0.0 {
+        true => (-b + (b * b - 4.0 * a * c).max(0.0).sqrt()) / (2.0 * a),
+        false if b > 0.0 => -c / b,
+        false => 0.0,
+    };
+    let s = s.clamp(0.0, 1.0);
+    (
+        width + (s * mx / 2.0).floor() * 2.0,
+        height + (s * my / 2.0).floor() * 2.0,
+    )
 }
 // }}}
 
@@ -156,25 +190,32 @@ pub fn render(
         width + 2.0 * (width * SPARE).min(SPARE_X).round(),
         height + 2.0 * (height * SPARE).min(SPARE_Y).round(),
     );
+    // a canvas past what the browser allows draws nothing: the margin goes first, then sharpness
+    let room = fitted(room, (width, height), ratio);
+    let drawn_ratio = ratio.min((MAX_PIXELS / (room.0 * room.1)).sqrt());
+    let margin = ((room.0 - width) / 2.0, (room.1 - height) / 2.0);
     // while zooming every step redraws anyway, so only a small margin is drawn
     let zooming = old
         .as_ref()
         .is_some_and(|l| l.key.day_width != viewport.day_width);
     let (spare_x, spare_y) = if zooming {
-        ((width * 0.05).round(), (height * 0.05).round())
+        (
+            (width * 0.05).round().min(margin.0),
+            (height * 0.05).round().min(margin.1),
+        )
     } else {
-        ((room.0 - width) / 2.0, (room.1 - height) / 2.0)
+        margin
     };
     let size = (width + 2.0 * spare_x, height + 2.0 * spare_y);
-    let pixels = ((room.0 * ratio) as u32, (room.1 * ratio) as u32);
+    let pixels = ((room.0 * drawn_ratio) as u32, (room.1 * drawn_ratio) as u32);
     let reusable = old.filter(|l| {
         l.room == room && l.back.canvas.width() == pixels.0 && l.back.canvas.height() == pixels.1
     });
     let (back, nodes) = match reusable {
         Some(l) => (l.back, l.nodes),
         None => (
-            Image::new(pixels.0, pixels.1, ratio)?,
-            Image::new(pixels.0, pixels.1, ratio)?,
+            Image::new(pixels.0, pixels.1, drawn_ratio)?,
+            Image::new(pixels.0, pixels.1, drawn_ratio)?,
         ),
     };
     let origin = (viewport.scroll_x - spare_x, viewport.scroll_y - spare_y);
@@ -214,12 +255,44 @@ pub fn render(
             nodes,
             key: key((width, height), ratio, viewport, generation, today),
             size,
-            ratio,
+            ratio: drawn_ratio,
             room,
             origin,
             labels,
         },
         found,
     ))
+}
+// }}}
+
+// tests {{{
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_gives_up_margin_to_fit_a_canvas() {
+        let spare = |(w, h): (f64, f64)| (w + 2.0 * SPARE_X, h + 2.0 * SPARE_Y);
+        // small enough already
+        assert_eq!(
+            fitted(spare((800.0, 600.0)), (800.0, 600.0), 2.0),
+            spare((800.0, 600.0))
+        );
+        // a large tablet's screen, and a desktop one, at twice the pixels
+        for screen in [(1366.0, 1024.0), (1920.0, 1080.0)] {
+            let room = fitted(spare(screen), screen, 2.0);
+            assert!(room.0 * room.1 * 4.0 <= MAX_PIXELS, "{screen:?} {room:?}");
+            assert!(
+                room.0 > screen.0 && room.1 > screen.1,
+                "{screen:?} {room:?}"
+            );
+            assert_eq!((room.0 - screen.0) % 2.0, 0.0);
+        }
+        // a screen too big to fit whole keeps no margin, and is drawn less sharp
+        assert_eq!(
+            fitted(spare((4000.0, 3000.0)), (4000.0, 3000.0), 2.0),
+            (4000.0, 3000.0)
+        );
+    }
 }
 // }}}

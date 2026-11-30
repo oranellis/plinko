@@ -495,7 +495,9 @@ pub fn Gantt(
             }
         });
     });
-    let surface = StoredValue::new_local(None::<((u32, u32), std::rc::Rc<pen::Pen>)>);
+    // the canvas's size in device pixels and the pixel ratio its pen is set up for
+    type Surface = ((u32, u32), f64, std::rc::Rc<pen::Pen>);
+    let surface = StoredValue::new_local(None::<Surface>);
     let draw = move || {
         let Some((width, height)) = size.try_get_untracked() else {
             return;
@@ -525,11 +527,12 @@ pub fn Gantt(
         let ratio = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
         let pixels = ((width * ratio) as u32, (height * ratio) as u32);
         // resizing a canvas clears it and resets its settings, so only resize when the size
-        // changes and the pen's remembered settings stay valid
+        // changes and the pen's remembered settings stay valid; a browser zoom can change the
+        // ratio and the size in step, which leaves the pixels the same
         let kept = surface.with_value(|s| {
             s.as_ref()
-                .filter(|(size, _)| *size == pixels)
-                .map(|(_, pen)| pen.clone())
+                .filter(|(size, at, _)| *size == pixels && *at == ratio)
+                .map(|(.., pen)| pen.clone())
         });
         let ctx = match kept {
             Some(pen) => pen,
@@ -546,7 +549,7 @@ pub fn Gantt(
                 };
                 let _ = ctx.set_transform(ratio, 0.0, 0.0, ratio, 0.0, 0.0);
                 let pen = std::rc::Rc::new(pen::Pen::new(ctx));
-                surface.set_value(Some((pixels, pen.clone())));
+                surface.set_value(Some((pixels, ratio, pen.clone())));
                 pen
             }
         };
