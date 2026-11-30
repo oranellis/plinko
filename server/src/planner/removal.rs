@@ -10,12 +10,7 @@ use crate::{
         dependency::PlanNode, milestone::Milestone, parent::Parent, plan_buffer::PlanBuffer,
         plan_delay::PlanDelay, task::Task, task_group::TaskGroup,
     },
-    planner::{
-        graph,
-        plan::{Plan, PlanSchedulerDataPatch},
-        plan_entity::PlanItem,
-        plan_update::PlanUpdate,
-    },
+    planner::{graph, plan::Plan, plan_entity::PlanItem, plan_update::PlanUpdate},
 };
 // }}}
 
@@ -111,12 +106,6 @@ impl Plan {
                 .into_iter()
                 .map(|id| PlanUpdate::Target(Crud::Remove(id))),
         );
-        if self.scheduler_data().default_start() == Some(node) {
-            updates.push(PlanUpdate::SchedulerData(PlanSchedulerDataPatch {
-                priority: None,
-                default_start: Some(None),
-            }));
-        }
         updates.push(PlanUpdate::remove(node));
         updates
     }

@@ -703,6 +703,7 @@ impl Tenant {
         };
         for plan in self.plans.values_mut() {
             changed |= plan.map_workers(current);
+            changed |= plan.migrate_defaults();
         }
         changed
     }

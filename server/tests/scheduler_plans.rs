@@ -190,7 +190,7 @@ impl Plans {
     fn priority(&mut self, plan: ShortId, priority: i32) {
         let patch = PlanSchedulerDataPatch {
             priority: Some(priority),
-            default_start: None,
+            ..Default::default()
         };
         self.update(plan, PlanUpdate::SchedulerData(patch));
     }

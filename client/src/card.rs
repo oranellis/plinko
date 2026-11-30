@@ -448,12 +448,13 @@ pub fn picked(plan: &Plan, draft: &mut Draft, node: Option<PlanNode>) -> Result<
     Ok(true)
 }
 
-/// Where an item added from the chart goes: into the open group, or beside the open item
+/// Where an item added from the chart goes: into the open group, beside the open item, or
+/// with nothing open the plan's default place
 pub fn beside(plan: &Plan, open: Option<PlanNode>) -> Parent {
     match open {
         Some(PlanNode::TaskGroup(id)) => Parent::Node(id),
         Some(other) => model::parent_of(plan, other),
-        None => Parent::Plan,
+        None => plan.scheduler_data().default_parent(),
     }
 }
 // }}}

@@ -11,7 +11,7 @@ use plinko::{
         target::{NewTarget, TargetPatch},
         user::NewPlanUser,
     },
-    planner::{plan::PlanSchedulerDataPatch, plan_update::PlanUpdate},
+    planner::{items::dependency::PlanNode, plan::PlanSchedulerDataPatch, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
 use wasm_bindgen::JsCast;
@@ -32,49 +32,19 @@ use crate::{
 pub fn PlanSettings(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let current = sync.tenant.with_untracked(|t| {
-        t.as_ref().and_then(|t| t.plans().get(&plan)).map(|p| {
-            (
-                p.scheduler_data().default_start(),
-                p.scheduler_data().priority(),
-            )
-        })
+        t.as_ref()
+            .and_then(|t| t.plans().get(&plan))
+            .map(|p| p.scheduler_data().priority())
     });
-    let Some((default_start, priority)) = current else {
+    let Some(priority) = current else {
         return view! { <p>"This plan is gone."</p> }.into_any();
     };
     let hours = RwSignal::new(false);
-    let default_start = RwSignal::new(
-        default_start
-            .map(|n| n.id().to_string())
-            .unwrap_or_default(),
-    );
-    let starts = Signal::derive(move || {
-        let none = Choice::new("", "None", "");
-        let nodes = sync.tenant.with(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
-            let mut named: Vec<Choice> = model::nodes(p)
-                .into_iter()
-                .map(|n| Choice::new(n.id().to_string(), node_name(p, n), ""))
-                .collect();
-            named.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
-            Some(named)
-        });
-        std::iter::once(none)
-            .chain(nodes.unwrap_or_default())
-            .collect::<Vec<_>>()
-    });
     let priority = RwSignal::new(i64::from(priority));
     let save = move |_| {
-        let chosen = default_start.get_untracked();
-        let node = sync.tenant.with_untracked(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
-            model::nodes(p)
-                .into_iter()
-                .find(|n| n.id().to_string() == chosen)
-        });
         let patch = PlanSchedulerDataPatch {
             priority: Some(priority.get_untracked().clamp(-1000, 1000) as i32),
-            default_start: Some(node),
+            ..Default::default()
         };
         sync.plan(plan, PlanUpdate::SchedulerData(patch));
     };
@@ -88,18 +58,11 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
         <div class="people">
             <section>
                 <h2>"Plan Settings"</h2>
-                <Field label="Default Start Node (new items depend on it to begin with)">
-                    <Picker
-                        value=default_start
-                        choices=starts
-                        on_change=Callback::new(move |v| default_start.set(v))
-                        placeholder="None"
-                    />
-                </Field>
+                <Defaults plan=plan />
                 <Field label="Priority (higher goes first when several plans want the same people)">
                     <Number value=priority on_input=Callback::new(move |n| priority.set(n)) />
                 </Field>
-                <button type="button" class="primary" on:click=save>"Save Plan Settings"</button>
+                <button type="button" class="primary" on:click=save>"Save Priority"</button>
                 <button type="button" on:click=move |_| hours.set(true)>
                     "Default Availability"
                 </button>
@@ -149,6 +112,154 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
         </div>
     }
     .into_any()
+}
+// }}}
+
+// Defaults {{{
+/// Where new items go and what they are linked to, changed as soon as picked
+#[component]
+fn Defaults(plan: ShortId) -> impl IntoView {
+    let sync = use_sync();
+    let data = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            let p = t.as_ref()?.plans().get(&plan)?;
+            let named = |nodes: &[PlanNode]| -> Vec<(PlanNode, String)> {
+                nodes.iter().map(|n| (*n, node_name(p, *n))).collect()
+            };
+            let d = p.scheduler_data();
+            Some((
+                d.default_group(),
+                named(d.default_dependencies()),
+                named(d.default_dependents()),
+            ))
+        })
+    });
+    // tried on a copy first, so a refusal says why instead of being sent
+    let change = move |patch: PlanSchedulerDataPatch| {
+        let tried = sync.tenant.with_untracked(|t| {
+            let mut p = t.as_ref()?.plans().get(&plan)?.clone();
+            Some(p.apply_update(PlanUpdate::SchedulerData(patch.clone())))
+        });
+        match tried {
+            Some(Ok(())) => sync.plan(plan, PlanUpdate::SchedulerData(patch)),
+            Some(Err(_)) => sync.notice.set(Some(
+                "That would make a loop for every new item, so it was not added".to_string(),
+            )),
+            None => {}
+        }
+    };
+    let groups = Signal::derive(move || {
+        let top = Choice::new("", "The top level", "");
+        let named = sync.tenant.with(|t| {
+            let p = t.as_ref()?.plans().get(&plan)?;
+            let mut named: Vec<Choice> = model::nodes(p)
+                .into_iter()
+                .filter(|n| matches!(n, PlanNode::TaskGroup(_)))
+                .map(|n| Choice::new(n.id().to_string(), node_name(p, n), ""))
+                .collect();
+            named.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
+            Some(named)
+        });
+        std::iter::once(top)
+            .chain(named.unwrap_or_default())
+            .collect::<Vec<_>>()
+    });
+    let group = Signal::derive(move || {
+        data.get()
+            .and_then(|d| d.0)
+            .map(|g| g.to_string())
+            .unwrap_or_default()
+    });
+    let pick_group = Callback::new(move |v: String| {
+        change(PlanSchedulerDataPatch {
+            default_group: Some(v.parse::<Uuid>().ok()),
+            ..Default::default()
+        });
+    });
+    let list = move |after: bool| {
+        Signal::derive(move || {
+            data.get()
+                .map(|d| if after { d.2 } else { d.1 })
+                .unwrap_or_default()
+        })
+    };
+    let set = move |after: bool, nodes: Vec<PlanNode>| {
+        change(match after {
+            false => PlanSchedulerDataPatch {
+                default_dependencies: Some(nodes),
+                ..Default::default()
+            },
+            true => PlanSchedulerDataPatch {
+                default_dependents: Some(nodes),
+                ..Default::default()
+            },
+        });
+    };
+    let links = move |after: bool, label: &'static str| {
+        let listed = list(after);
+        let offered = Signal::derive(move || {
+            let taken: Vec<PlanNode> = data
+                .get()
+                .map(|d| d.1.into_iter().chain(d.2).map(|(n, _)| n).collect())
+                .unwrap_or_default();
+            sync.tenant
+                .with(|t| {
+                    let p = t.as_ref()?.plans().get(&plan)?;
+                    let mut named: Vec<Choice> = model::nodes(p)
+                        .into_iter()
+                        .filter(|n| !taken.contains(n))
+                        .map(|n| Choice::new(n.id().to_string(), node_name(p, n), ""))
+                        .collect();
+                    named.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
+                    Some(named)
+                })
+                .unwrap_or_default()
+        });
+        let add = Callback::new(move |v: String| {
+            let mut nodes: Vec<PlanNode> =
+                listed.get_untracked().into_iter().map(|(n, _)| n).collect();
+            let found = sync.tenant.with_untracked(|t| {
+                let p = t.as_ref()?.plans().get(&plan)?;
+                model::nodes(p)
+                    .into_iter()
+                    .find(|n| n.id().to_string() == v)
+            });
+            if let Some(node) = found {
+                nodes.push(node);
+                set(after, nodes);
+            }
+        });
+        view! {
+            <Field label=label>
+                <div class="defaultlinks">
+                    <For each=move || listed.get() key=|n| n.clone() children=move |(node, name)| {
+                        let remove = move |_| {
+                            let nodes = listed.get_untracked().into_iter().map(|(n, _)| n).filter(|n| *n != node).collect();
+                            set(after, nodes);
+                        };
+                        view! {
+                            <span class="chip">
+                                {name}
+                                <button type="button" class="plain" aria-label="Take it off" on:click=remove>"✕"</button>
+                            </span>
+                        }
+                    } />
+                    <Picker value=Signal::stored(String::new()) choices=offered on_change=add placeholder="+ Add an item" />
+                </div>
+            </Field>
+        }
+    };
+    view! {
+        <Field label="New items go in">
+            <Picker value=group choices=groups on_change=pick_group placeholder="The top level" />
+        </Field>
+        {links(false, "New items wait for")}
+        {links(true, "New items are waited for by")}
+        <p class="small">
+            "Items added there take these links in order, leaving out any "
+            "that would make a loop."
+        </p>
+    }
 }
 // }}}
 

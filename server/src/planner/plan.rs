@@ -9,13 +9,14 @@ use uuid::Uuid;
 use crate::{
     availability::rule_set::RuleSet,
     availability::workload::Workload,
+    common::crud::Crud,
     common::{
         error::{PlinkoError, PlinkoResult},
         short_id::ShortId,
     },
     planner::items::{
         dependency::PlanNode,
-        milestone::Milestone,
+        milestone::{Milestone, NewMilestone},
         parent::Parent,
         plan_buffer::PlanBuffer,
         plan_delay::PlanDelay,
@@ -279,7 +280,6 @@ impl Plan {
         };
         is_group_with_members
             || self.targets.values().any(|t| t.node() == node)
-            || self.scheduler_data.default_start == Some(node)
             || self.node_depended_on::<Task>(node)
             || self.node_depended_on::<Milestone>(node)
             || self.node_depended_on::<PlanBuffer>(node)
@@ -321,11 +321,31 @@ impl Plan {
 
     pub fn apply_update(&mut self, u: PlanUpdate) -> PlinkoResult<()> {
         match u {
-            PlanUpdate::Task(update) => Task::apply_crud(self, update),
-            PlanUpdate::TaskGroup(update) => TaskGroup::apply_crud(self, update),
-            PlanUpdate::Milestone(update) => Milestone::apply_crud(self, update),
-            PlanUpdate::PlanBuffer(update) => PlanBuffer::apply_crud(self, update),
-            PlanUpdate::PlanDelay(update) => PlanDelay::apply_crud(self, update),
+            PlanUpdate::Task(update) => {
+                Task::apply_crud(self, update)?;
+                self.forget_removed_defaults();
+                Ok(())
+            }
+            PlanUpdate::TaskGroup(update) => {
+                TaskGroup::apply_crud(self, update)?;
+                self.forget_removed_defaults();
+                Ok(())
+            }
+            PlanUpdate::Milestone(update) => {
+                Milestone::apply_crud(self, update)?;
+                self.forget_removed_defaults();
+                Ok(())
+            }
+            PlanUpdate::PlanBuffer(update) => {
+                PlanBuffer::apply_crud(self, update)?;
+                self.forget_removed_defaults();
+                Ok(())
+            }
+            PlanUpdate::PlanDelay(update) => {
+                PlanDelay::apply_crud(self, update)?;
+                self.forget_removed_defaults();
+                Ok(())
+            }
             PlanUpdate::User(update) => PlanUserData::apply_crud(self, update),
             PlanUpdate::UserGroup(update) => PlanUserGroupData::apply_crud(self, update),
             PlanUpdate::Tag(update) => Tag::apply_crud(self, update),
@@ -382,12 +402,77 @@ impl Plan {
             }
             PlanUpdate::Availability(update) => self.default_availability.apply_update(update),
             PlanUpdate::SchedulerData(patch) => {
-                if let Some(Some(node)) = &patch.default_start {
-                    self.ensure_node_exists(node)?;
+                let mut next = self.scheduler_data.clone();
+                next.apply_patch(patch)?;
+                if next.defaults_grow(&self.scheduler_data) {
+                    self.check_defaults(&next)?;
                 }
-                self.scheduler_data.apply_patch(patch)
+                self.scheduler_data = next;
+                Ok(())
             }
         }
+    }
+
+    /// Deleting an item takes it off the defaults rather than being refused
+    fn forget_removed_defaults(&mut self) {
+        let mut data = std::mem::take(&mut self.scheduler_data);
+        data.default_dependencies
+            .retain(|n| self.ensure_node_exists(n).is_ok());
+        data.default_dependents
+            .retain(|n| self.ensure_node_exists(n).is_ok());
+        data.default_group = data
+            .default_group
+            .filter(|g| self.task_groups.contains_key(g));
+        self.scheduler_data = data;
+    }
+
+    /// Every default must exist, and an item added in the default place must be able to take
+    /// all of them at once without a loop
+    fn check_defaults(&self, data: &PlanSchedulerData) -> PlinkoResult<()> {
+        if let Some(group) = data.default_group
+            && !self.task_groups.contains_key(&group)
+        {
+            return Err(PlinkoError::ItemDoesNotExist(group));
+        }
+        let (before, after) = (&data.default_dependencies, &data.default_dependents);
+        for node in before.iter().chain(after) {
+            self.ensure_node_exists(node)?;
+        }
+        let mut probe = self.clone();
+        let id = Uuid::new_v4();
+        let node = PlanNode::Milestone(id);
+        let new = NewMilestone {
+            id,
+            name: String::new(),
+            parent: data.default_parent(),
+        };
+        let looped = |_| PlinkoError::DefaultsLoop;
+        probe
+            .apply_update(PlanUpdate::Milestone(Crud::Add(new)))
+            .map_err(looped)?;
+        probe
+            .apply_update(PlanUpdate::set_dependencies(node, before.clone()))
+            .map_err(looped)?;
+        for other in after {
+            let mut own = probe.get_node_dependencies(&other.id())?.to_vec();
+            own.push(node);
+            probe
+                .apply_update(PlanUpdate::set_dependencies(*other, own))
+                .map_err(looped)?;
+        }
+        Ok(())
+    }
+
+    /// Plans saved with a single default start wait for it in the new list
+    pub(crate) fn migrate_defaults(&mut self) -> bool {
+        let data = &mut self.scheduler_data;
+        let Some(start) = data.default_start.take() else {
+            return false;
+        };
+        if data.default_dependencies.is_empty() {
+            data.default_dependencies.push(start);
+        }
+        true
     }
 
     pub fn get_node_dependencies(&self, node: &Uuid) -> PlinkoResult<&[PlanNode]> {
@@ -410,8 +495,17 @@ impl Plan {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlanSchedulerData {
     priority: i32,
-    /// What new top level items depend on by default
+    /// What items added in the default place wait for, tried in order
     #[serde(default)]
+    default_dependencies: Vec<PlanNode>,
+    /// What waits for items added in the default place, tried in order
+    #[serde(default)]
+    default_dependents: Vec<PlanNode>,
+    /// Where items added at the top level go
+    #[serde(default)]
+    default_group: Option<Uuid>,
+    /// Old plans only, moved into `default_dependencies` on load
+    #[serde(default, skip_serializing)]
     default_start: Option<PlanNode>,
 }
 
@@ -423,8 +517,28 @@ pub struct NewPlan {
 
 // impl PlanSchedulerData{{{
 impl PlanSchedulerData {
-    pub fn default_start(&self) -> Option<PlanNode> {
-        self.default_start
+    pub fn default_dependencies(&self) -> &[PlanNode] {
+        &self.default_dependencies
+    }
+
+    pub fn default_dependents(&self) -> &[PlanNode] {
+        &self.default_dependents
+    }
+
+    pub fn default_group(&self) -> Option<Uuid> {
+        self.default_group
+    }
+
+    pub fn default_parent(&self) -> Parent {
+        self.default_group.map_or(Parent::Plan, Parent::Node)
+    }
+
+    /// Taking items off the lists cannot make a loop, so only additions and a new group can
+    fn defaults_grow(&self, was: &Self) -> bool {
+        let added = |now: &[PlanNode], was: &[PlanNode]| now.iter().any(|n| !was.contains(n));
+        added(&self.default_dependencies, &was.default_dependencies)
+            || added(&self.default_dependents, &was.default_dependents)
+            || self.default_group != was.default_group
     }
 
     /// Added to each target's priority, positive treats the plan as further behind
@@ -438,18 +552,42 @@ impl Patchable<PlanSchedulerDataPatch> for PlanSchedulerData {
         if let Some(p) = patch.priority {
             self.priority = p;
         }
-        if let Some(node) = patch.default_start {
-            self.default_start = node;
+        let unique = |nodes: Vec<PlanNode>| {
+            let mut seen = HashSet::new();
+            nodes.into_iter().filter(|n| seen.insert(*n)).collect()
+        };
+        if let Some(nodes) = patch.default_dependencies {
+            self.default_dependencies = unique(nodes);
+        }
+        if let Some(nodes) = patch.default_dependents {
+            self.default_dependents = unique(nodes);
+        }
+        if let Some(group) = patch.default_group {
+            self.default_group = group;
+        }
+        if let Some(start) = patch.default_start {
+            self.default_dependencies = start.into_iter().collect();
         }
         Ok(())
     }
 }
 // }}}
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanSchedulerDataPatch {
     pub priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_dependencies: Option<Vec<PlanNode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_dependents: Option<Vec<PlanNode>>,
     /// `Some(None)` clears it
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub default_group: Option<Option<Uuid>>,
+    /// Old records only, the single default start; replaces `default_dependencies`
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

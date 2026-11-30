@@ -262,17 +262,105 @@ fn remove_through(plan: &mut Plan, node: PlanNode) {
     }
 }
 
+fn defaults(
+    before: Option<Vec<PlanNode>>,
+    after: Option<Vec<PlanNode>>,
+    group: Option<Option<Uuid>>,
+) -> PlanUpdate {
+    PlanUpdate::SchedulerData(PlanSchedulerDataPatch {
+        default_dependencies: before,
+        default_dependents: after,
+        default_group: group,
+        ..Default::default()
+    })
+}
+
 #[test]
-fn removing_the_default_start_clears_it() {
+fn default_dependencies_must_exist_and_not_loop() {
     let mut plan = new_plan();
     let a = PlanNode::Task(add_task(&mut plan, Parent::Plan));
-    let patch = plinko::planner::plan::PlanSchedulerDataPatch {
-        priority: None,
+    let b = PlanNode::Task(add_task(&mut plan, Parent::Plan));
+    plan.apply_update(PlanUpdate::set_dependencies(b, vec![a]))
+        .unwrap();
+    let ghost = PlanNode::Task(Uuid::new_v4());
+    assert!(
+        plan.apply_update(defaults(Some(vec![ghost]), None, None))
+            .is_err()
+    );
+    assert!(
+        plan.apply_update(defaults(None, None, Some(Some(Uuid::new_v4()))))
+            .is_err()
+    );
+    // the same item on both sides, or b after the new item while a waits for it
+    assert!(
+        plan.apply_update(defaults(Some(vec![a]), Some(vec![a]), None))
+            .is_err()
+    );
+    assert!(
+        plan.apply_update(defaults(Some(vec![b]), Some(vec![a]), None))
+            .is_err()
+    );
+    plan.apply_update(defaults(Some(vec![a, a]), None, None))
+        .unwrap();
+    assert_eq!(plan.scheduler_data().default_dependencies(), &[a]);
+    // once the plan makes the lists loop, nothing can be added but items can be taken off
+    let c = PlanNode::Task(add_task(&mut plan, Parent::Plan));
+    plan.apply_update(defaults(None, Some(vec![c]), None))
+        .unwrap();
+    plan.apply_update(PlanUpdate::set_dependencies(a, vec![c]))
+        .unwrap();
+    assert!(
+        plan.apply_update(defaults(Some(vec![a, b]), None, None))
+            .is_err()
+    );
+    plan.apply_update(defaults(Some(vec![]), None, None))
+        .unwrap();
+    // the probe used for the check is not kept
+    assert_eq!(plan.milestones().len(), 0);
+}
+
+#[test]
+fn the_default_group_cannot_be_waited_for_by_its_own_members() {
+    let mut plan = new_plan();
+    let group = add_group(&mut plan, Parent::Plan);
+    let g = PlanNode::TaskGroup(group);
+    assert!(
+        plan.apply_update(defaults(Some(vec![g]), None, Some(Some(group))))
+            .is_err()
+    );
+    plan.apply_update(defaults(None, None, Some(Some(group))))
+        .unwrap();
+    assert_eq!(plan.scheduler_data().default_parent(), Parent::Node(group));
+}
+
+#[test]
+fn deleting_an_item_takes_it_off_the_defaults() {
+    let mut plan = new_plan();
+    let a = PlanNode::Task(add_task(&mut plan, Parent::Plan));
+    let b = PlanNode::Task(add_task(&mut plan, Parent::Plan));
+    let group = add_group(&mut plan, Parent::Plan);
+    plan.apply_update(defaults(Some(vec![a]), Some(vec![b]), Some(Some(group))))
+        .unwrap();
+    plan.apply_update(PlanUpdate::Task(Crud::Remove(a.id())))
+        .unwrap();
+    remove_through(&mut plan, b);
+    plan.apply_update(PlanUpdate::TaskGroup(Crud::Remove(group)))
+        .unwrap();
+    let data = plan.scheduler_data();
+    assert!(data.default_dependencies().is_empty() && data.default_dependents().is_empty());
+    assert_eq!(data.default_group(), None);
+}
+
+#[test]
+fn an_old_default_start_becomes_the_first_default_dependency() {
+    let mut plan = new_plan();
+    let a = PlanNode::Task(add_task(&mut plan, Parent::Plan));
+    let old = PlanSchedulerDataPatch {
         default_start: Some(Some(a)),
+        ..Default::default()
     };
-    plan.apply_update(PlanUpdate::SchedulerData(patch)).unwrap();
-    remove_through(&mut plan, a);
-    assert_eq!(plan.scheduler_data().default_start(), None);
+    plan.apply_update(PlanUpdate::SchedulerData(old)).unwrap();
+    assert_eq!(plan.scheduler_data().default_dependencies(), &[a]);
 }
 
 #[test]

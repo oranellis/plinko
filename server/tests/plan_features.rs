@@ -242,42 +242,10 @@ fn plan_priority_defaults_to_zero_and_is_patched() {
     assert_eq!(plan.scheduler_data().priority(), 0);
     let patch = PlanSchedulerDataPatch {
         priority: Some(-3),
-        default_start: None,
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::SchedulerData(patch)).unwrap();
     assert_eq!(plan.scheduler_data().priority(), -3);
-}
-// }}}
-
-// the_default_start_is_an_existing_node_that_stays_while_it_is_set {{{
-#[test]
-fn the_default_start_is_an_existing_node_that_stays_while_it_is_set() {
-    let mut plan = new_plan();
-    let task = add_task(&mut plan, Parent::Plan);
-    let set = |node| {
-        PlanUpdate::SchedulerData(PlanSchedulerDataPatch {
-            priority: None,
-            default_start: Some(node),
-        })
-    };
-    assert!(plan.scheduler_data().default_start().is_none());
-    assert!(
-        plan.apply_update(set(Some(PlanNode::Task(Uuid::new_v4()))))
-            .is_err()
-    );
-    plan.apply_update(set(Some(PlanNode::Task(task)))).unwrap();
-    assert_eq!(
-        plan.scheduler_data().default_start(),
-        Some(PlanNode::Task(task))
-    );
-    assert!(
-        plan.apply_update(PlanUpdate::Task(Crud::Remove(task)))
-            .is_err()
-    );
-    plan.apply_update(set(None)).unwrap();
-    assert!(plan.scheduler_data().default_start().is_none());
-    plan.apply_update(PlanUpdate::Task(Crud::Remove(task)))
-        .unwrap();
 }
 // }}}
 

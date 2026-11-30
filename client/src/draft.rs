@@ -145,9 +145,10 @@ impl Draft {
         })
     }
 
-    /// At the top level it starts from the plan's default start, if it has one
+    /// Added in the plan's default place, it takes the plan's default links one at a time,
+    /// leaving out any that would make a loop
     pub fn new(plan: &Plan, node: PlanNode, parent: Parent) -> Self {
-        let start = plan.scheduler_data().default_start();
+        let defaults = plan.scheduler_data();
         let duration = match node {
             PlanNode::Task(_) | PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => Some(NEW_DAYS),
             PlanNode::Milestone(_) | PlanNode::TaskGroup(_) => None,
@@ -158,7 +159,7 @@ impl Draft {
             PlanNode::TaskGroup(_) => "New group",
             PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => "",
         };
-        Self {
+        let mut draft = Self {
             node,
             new: true,
             name: name.to_string(),
@@ -167,16 +168,22 @@ impl Draft {
             allocations: Vec::new(),
             affinities: HashSet::new(),
             parent,
-            dependencies: start
-                .filter(|_| parent == Parent::Plan)
-                .into_iter()
-                .collect(),
+            dependencies: Vec::new(),
             dependents: Vec::new(),
             duration,
             moved: (0, 0),
             pick: None,
             aim: None,
+        };
+        if parent == defaults.default_parent() {
+            for other in defaults.default_dependencies() {
+                let _ = draft.link(plan, Pick::Before, *other);
+            }
+            for other in defaults.default_dependents() {
+                let _ = draft.link(plan, Pick::After, *other);
+            }
         }
+        draft
     }
 
     /// `new` is the parent of an item being added; `None` opens one in the plan
@@ -460,7 +467,10 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plinko::{common::short_id::ShortId, planner::plan::NewPlan};
+    use plinko::{
+        common::short_id::ShortId,
+        planner::plan::{NewPlan, PlanSchedulerDataPatch},
+    };
 
     /// A plan of three tasks where the second waits for the first, and a group
     fn plan() -> (Plan, [PlanNode; 3], Uuid) {
@@ -498,6 +508,38 @@ mod tests {
         second.link(&plan, Pick::Before, a).unwrap();
         assert_eq!(second.dependencies, vec![a]);
         assert!(second.toggle(&plan, Pick::Before, b).is_err(), "itself");
+    }
+
+    #[test]
+    fn a_new_item_takes_the_defaults_that_make_no_loop() {
+        let (mut plan, [a, b, c], group) = plan();
+        let patch = PlanSchedulerDataPatch {
+            default_dependencies: Some(vec![c, a]),
+            default_dependents: Some(vec![b]),
+            ..Default::default()
+        };
+        plan.apply_update(PlanUpdate::SchedulerData(patch)).unwrap();
+        // c now waits for b, so the new item cannot both wait for c and be waited for by b
+        plan.apply_update(PlanUpdate::set_dependencies(c, vec![b]))
+            .unwrap();
+        let node = PlanNode::Task(Uuid::from_u128(7));
+        let draft = Draft::new(&plan, node, Parent::Plan);
+        assert_eq!((draft.dependencies, draft.dependents), (vec![c, a], vec![]));
+        let inside = Draft::new(&plan, node, Parent::Node(group));
+        assert!(inside.dependencies.is_empty() && inside.dependents.is_empty());
+        let patch = PlanSchedulerDataPatch {
+            default_group: Some(Some(group)),
+            default_dependents: Some(vec![]),
+            ..Default::default()
+        };
+        plan.apply_update(PlanUpdate::SchedulerData(patch)).unwrap();
+        let grouped = Draft::new(&plan, node, Parent::Node(group));
+        assert_eq!(grouped.dependencies, vec![c, a]);
+        assert!(
+            Draft::new(&plan, node, Parent::Plan)
+                .dependencies
+                .is_empty()
+        );
     }
 
     #[test]

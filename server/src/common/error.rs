@@ -15,6 +15,8 @@ pub enum PlinkoError {
     PlanDoesNotExist(ShortId),
     GroupCycle(Uuid),
     DependencyCycle(Uuid),
+    /// The plan's default dependencies would put every new item in a loop
+    DefaultsLoop,
     ItemInUse(Uuid),
     InvalidRule(Uuid),
     LastAdmin,
@@ -47,6 +49,10 @@ impl std::fmt::Display for PlinkoError {
             PlinkoError::GroupCycle(id) => {
                 write!(f, "task group {} would contain itself", id)
             }
+            PlinkoError::DefaultsLoop => write!(
+                f,
+                "a new item cannot take all the default dependencies without a loop"
+            ),
             PlinkoError::DependencyCycle(id) => {
                 write!(f, "item {} would create a dependency cycle", id)
             }
