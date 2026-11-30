@@ -120,7 +120,7 @@ pub fn AllPlans() -> impl IntoView {
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
     let affine = crate::editor::AffinityKeys::new(mode);
-    let data_of = RwSignal::new(None::<PlanNode>);
+    let data_of = RwSignal::new(None::<(ShortId, PlanNode)>);
     let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
         let next = target
@@ -135,6 +135,19 @@ pub fn AllPlans() -> impl IntoView {
     let close = Callback::new(move |()| {
         guard.clean();
         target.set(None);
+    });
+    let target_gone = Memo::new(move |_| {
+        target.get().is_some_and(|(plan, node)| {
+            sync.with_plan(plan, |p| Some(model::nodes(p).contains(&node))) != Some(true)
+        })
+    });
+    Effect::new(move |_| {
+        if target_gone.get() {
+            sync.notice.set(Some(
+                "What was being edited was deleted, so the edit is gone".to_string(),
+            ));
+            close.run(());
+        }
     });
     // whether it saved, as a refused save stays open
     let save = move || {
@@ -469,7 +482,7 @@ pub fn AllPlans() -> impl IntoView {
                             statuses=statuses
                             on_change=Callback::new(move |()| guard.dirtied())
                             on_edit=Callback::new(move |()| edit.run((plan, node)))
-                            on_data=Callback::new(move |()| data_of.set(Some(node)))
+                            on_data=Callback::new(move |()| data_of.set(Some((plan, node))))
                             on_save=on_save
                             on_cancel=close
                             on_delete=on_delete
@@ -495,7 +508,7 @@ pub fn AllPlans() -> impl IntoView {
                     }) />
                     <card::Hint draft=draft note=Signal::derive(|| None) />
                 </div>
-                {move || target.get().zip(data_of.get()).map(|((plan, _), node)| view! {
+                {move || data_of.get().map(|(plan, node)| view! {
                     <DataWindow plan=plan node=node on_close=Callback::new(move |()| data_of.set(None)) />
                 })}
             </div>

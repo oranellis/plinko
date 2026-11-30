@@ -358,6 +358,11 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let selection = move || {
         let mut all = also.get_untracked();
         all.extend(selected.get_untracked());
+        // others may have deleted some since
+        let there: HashSet<PlanNode> = sync
+            .with_plan_untracked(plan, |p| Some(model::nodes(p).into_iter().collect()))
+            .unwrap_or_default();
+        all.retain(|n| there.contains(n));
         all
     };
     let any_selected = Memo::new(move |_| selected.get().is_some());
