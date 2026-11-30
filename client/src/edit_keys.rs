@@ -474,7 +474,7 @@ pub const SELECTED_KEYS: &[Binding<EditKeys>] = &[
         also: &[],
         about: "Edit it, typing its days",
         run: Some(|k, _| {
-            k.session.lengthening.set_value(true);
+            k.session.lengthening.set_value(k.selected().is_some());
             k.open_picking(None)
         }),
     },
