@@ -116,8 +116,14 @@ impl Lowering<'_> {
             self.wire(*node);
         }
         for (id, group) in plan.task_groups() {
-            if let Some(date) = group.time_constraint().bounds_on(NodeEnd::End).0 {
-                self.end_not_before(*id, self.day(date).next());
+            let constraint = group.time_constraint();
+            if let Some(date) = constraint.bounds_on(NodeEnd::End).0 {
+                self.end_not_before(*id, self.after(date));
+            }
+            // the start's deadline alone is met once what the group waits on is done, however
+            // late its members start
+            if let Some(date) = constraint.bounds_on(NodeEnd::Start).1 {
+                self.start_not_after(*id, self.day(date));
             }
         }
         let ends = nodes.iter().filter(|n| !self.items[n].dropped);
@@ -149,6 +155,14 @@ impl Lowering<'_> {
 
     fn day(&self, date: NaiveDate) -> Day {
         Day::of(date, self.table.origin)
+    }
+
+    /// The boundary after `date`, so a date before the origin is the origin, not the day after
+    fn after(&self, date: NaiveDate) -> Day {
+        match date.succ_opt() {
+            Some(next) => self.day(next),
+            None => self.day(date).next(),
+        }
     }
 
     fn now(&self) -> Day {
@@ -269,7 +283,7 @@ impl Lowering<'_> {
         let happened = self.statuses[milestone.id()] == DerivedStatus::Completed;
         let now = (!happened || start == self.net.root).then_some(self.now());
         let (earliest, latest) = milestone.time_constraint().bounds();
-        let on = |date: Option<NaiveDate>| date.map(|d| self.day(d).next());
+        let on = |date: Option<NaiveDate>| date.map(|d| self.after(d));
         let (earliest, deadline) = (on(earliest), on(latest));
         let vertex = self.net.vertex_mut(end);
         vertex.after = vec![start];
@@ -285,8 +299,10 @@ impl Lowering<'_> {
         let by = constraint.bounds_on(NodeEnd::Start).1.map(|d| self.day(d));
         let vertex = self.net.vertex_mut(start);
         vertex.deadline = [vertex.deadline, by].into_iter().flatten().min();
-        let by = constraint.bounds_on(NodeEnd::End).1;
-        self.net.vertex_mut(end).deadline = by.map(|d| self.day(d).next());
+        // the end can be another group's start, with a deadline of its own
+        let by = constraint.bounds_on(NodeEnd::End).1.map(|d| self.after(d));
+        let vertex = self.net.vertex_mut(end);
+        vertex.deadline = [vertex.deadline, by].into_iter().flatten().min();
         let members = self
             .items
             .iter()
@@ -300,8 +316,42 @@ impl Lowering<'_> {
         }
         let mut after: Vec<VertexId> = visible.iter().map(|(node, _)| self.ends[node]).collect();
         after.sort();
-        self.net.vertex_mut(end).after = after;
+        let vertex = self.net.vertex_mut(end);
+        // started and finished members wait on nothing, but the group still ends after it starts
+        vertex.anchor = (!after.is_empty()).then_some(start);
+        vertex.after = after;
         None
+    }
+
+    /// Applies to the members nothing else in the group comes before, recursing into subgroups
+    fn start_not_after(&mut self, group: Uuid, day: Day) {
+        let inside = |item: &Item| item.parent == Parent::Node(group) && !item.dropped;
+        let first: Vec<PlanNode> = self
+            .items
+            .iter()
+            .filter(|(_, item)| inside(item))
+            .filter(|(_, item)| {
+                let before = |d: &PlanNode| self.items.get(d).is_some_and(inside);
+                !item.dependencies.iter().any(before)
+            })
+            .map(|(node, _)| *node)
+            .collect();
+        for node in first {
+            let Some(lowered) = self.net.lowered.get(&(self.index, node)).copied() else {
+                continue;
+            };
+            match (node, lowered.arc) {
+                (PlanNode::TaskGroup(inner), None) => self.start_not_after(inner, day),
+                (_, Some(arc)) => {
+                    if let ArcKind::Work(work) = &mut self.net.arcs[arc.0 as usize].kind
+                        && work.is_open()
+                    {
+                        work.latest_start = Some(work.latest_start.map_or(day, |d| d.min(day)));
+                    }
+                }
+                (_, None) => {}
+            }
+        }
     }
 
     /// Applies to the members nothing else in the group depends on, recursing into subgroups
@@ -374,7 +424,7 @@ impl Lowering<'_> {
         let milestones = milestones
             .filter(|m| depends(m.dependencies()))
             .filter_map(|m| m.time_constraint().bounds().1)
-            .map(|date| self.day(date).next());
+            .map(|date| self.after(date));
         tasks.chain(milestones).min()
     }
 
@@ -398,7 +448,7 @@ impl Lowering<'_> {
             },
             Status::Completed | Status::OnHold => Progress::Done {
                 begun: self.day(begun),
-                ended: self.day(ended).next(),
+                ended: self.after(ended),
             },
         };
         if work.is_open() {
@@ -408,8 +458,8 @@ impl Lowering<'_> {
             work.latest_start = latest.map(|d| self.day(d));
             // a date for its last day is the vertex after that day
             let (earliest, latest) = constraint.bounds_on(NodeEnd::End);
-            work.floor_end = earliest.map(|d| self.day(d).next());
-            work.latest_end = latest.map(|d| self.day(d).next());
+            work.floor_end = earliest.map(|d| self.after(d));
+            work.latest_end = latest.map(|d| self.after(d));
         }
         let done = matches!(work.progress, Progress::Done { .. });
         work.slots = match self.slots(task) {

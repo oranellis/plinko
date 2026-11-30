@@ -119,7 +119,17 @@ fn over(tenant: &mut Tenant, place: impl Fn(&Context, &Pass) -> (Pass, Hints)) -
     // to be missed, and is the day itself for recent ones
     let soonest = today.checked_sub_days(Days::new(u64::from(HORIZON.0)));
     let hard = hard_dates(tenant).map(|d| d.max(soonest.unwrap_or(today)));
-    let origin = history.chain(hard).chain([today]).min().unwrap_or(today);
+    // a pinned buffer counts its days from its pin
+    let pins = tenant.plans().values().flat_map(|p| {
+        let pins = p.plan_buffers().values().filter_map(|b| *b.set_start_day());
+        pins.map(|d| d.max(soonest.unwrap_or(today)))
+    });
+    let origin = history
+        .chain(hard)
+        .chain(pins)
+        .chain([today])
+        .min()
+        .unwrap_or(today);
     let waits = tenant.plans().values().flat_map(|p| {
         let delays = p.plan_delays().values().map(|d| *d.duration());
         delays.chain(p.plan_buffers().values().map(|b| *b.duration()))

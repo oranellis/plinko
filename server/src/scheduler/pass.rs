@@ -407,8 +407,11 @@ impl Pass {
             return from;
         };
         // its last day is the first it can be worked on from the day before that
-        let last = valid.next(Day(not_before.0.saturating_sub(1)));
-        let start = last.and_then(|last| valid.nth_back(last.next(), work.days));
+        let Some(last) = valid.next(Day(not_before.0.saturating_sub(1))) else {
+            // past the table, so it does not fit and the table grows
+            return Day(valid.bits().len() as u32);
+        };
+        let start = valid.nth_back(last.next(), work.days);
         from.max(start.unwrap_or(from))
     }
 

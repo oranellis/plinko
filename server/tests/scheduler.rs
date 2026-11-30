@@ -1429,3 +1429,130 @@ fn set_buffers_keep_their_end_and_shrink_to_nothing_but_never_below() {
     assert_eq!(span(&state, next), (d(11), d(12)));
 }
 // }}}
+
+// a_group_ends_no_sooner_than_what_it_waits_on_whatever_its_members_did {{{
+#[test]
+fn a_group_ends_no_sooner_than_what_it_waits_on_whatever_its_members_did() {
+    for status in [Status::Completed, Status::InProgress] {
+        let mut world = World::new();
+        let (alice, bob, carol) = (world.user(), world.user(), world.user());
+        let first = world.task(5, &[(user(alice), 8)], &[]);
+        let group = world.group(&[after(node(first))]);
+        let member = world.task_in(Parent::Node(group), 3, &[(user(bob), 8)], &[]);
+        let next = world.task(1, &[(user(carol), 8)], &[after(PlanNode::TaskGroup(group))]);
+        world.saved = true;
+        let ended = (status == Status::Completed).then_some(1);
+        world.set_state(member, status, Some(1), ended);
+        world.apply(TenantUpdateType::SetToday(d(3)));
+        let state = world.solve();
+        assert_eq!(span(&state, first), (d(3), d(10)));
+        assert_eq!(span(&state, next), (d(10), d(11)), "{status:?}");
+    }
+}
+// }}}
+
+// a_group_start_date_holds_its_first_members {{{
+#[test]
+fn a_group_start_date_holds_its_first_members() {
+    let mut world = World::new();
+    let (alice, bob) = (world.user(), world.user());
+    let group = world.group(&[]);
+    world.plan_update(PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
+        id: group,
+        time_constraint: Some(TimeConstraint::Latest(d(3)).into()),
+        ..Default::default()
+    })));
+    let first = world.task_in(Parent::Node(group), 1, &[(user(alice), 8)], &[]);
+    // a longer chain alice could start first
+    let long = world.task(5, &[(user(alice), 8)], &[]);
+    world.task(10, &[(user(bob), 8)], &[after(node(long))]);
+    let state = world.solve();
+    assert_eq!(span(&state, first), (d(1), d(2)));
+    assert!(state.constraint_violations.is_empty());
+}
+// }}}
+
+// a_group_end_date_keeps_the_start_date_of_the_group_after_it {{{
+#[test]
+fn a_group_end_date_keeps_the_start_date_of_the_group_after_it() {
+    // made first, so wired first, and the start of the later one is the end of the earlier one
+    let mut world = World::new();
+    let (alice, bob) = (world.user(), world.user());
+    let later = world.group(&[]);
+    let earlier = world.group(&[]);
+    world.task_in(Parent::Node(earlier), 5, &[(user(alice), 8)], &[]);
+    let last = world.task_in(Parent::Node(later), 1, &[(user(bob), 8)], &[]);
+    world.plan_update(PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
+        id: later,
+        dependencies: Some(vec![PlanNode::TaskGroup(earlier)]),
+        time_constraint: Some(TimeConstraint::Latest(d(8)).into()),
+        ..Default::default()
+    })));
+    // a chain alice could work on first, which the plan's goal is the end of
+    let mut chain = world.task(5, &[(user(alice), 8)], &[]);
+    for _ in 0..3 {
+        chain = world.task(5, &[(user(alice), 8)], &[after(node(chain))]);
+    }
+    world.target(node(chain));
+    let state = world.solve();
+    assert_eq!(span(&state, last), (d(8), d(9)));
+    assert!(state.constraint_violations.is_empty());
+}
+// }}}
+
+// a_last_day_no_sooner_than_far_ahead_is_kept {{{
+#[test]
+fn a_last_day_no_sooner_than_far_ahead_is_kept() {
+    let mut world = World::new();
+    let alice = world.user();
+    let task = world.task(1, &[(user(alice), 8)], &[]);
+    let june = NaiveDate::from_ymd_opt(2024, 6, 3).unwrap();
+    world.patch(task, |p| {
+        p.time_constraint = Some(NodeConstraint {
+            constraint: TimeConstraint::Earliest(june),
+            end: NodeEnd::End,
+        })
+    });
+    let state = world.solve();
+    assert_eq!(span(&state, task), (june, june.succ_opt().unwrap()));
+}
+// }}}
+
+// a_buffer_set_before_anything_else_counts_its_days_from_where_it_was_set {{{
+#[test]
+fn a_buffer_set_before_anything_else_counts_its_days_from_where_it_was_set() {
+    let mut world = World::new();
+    let alice = world.user();
+    let buffer = world.buffer(5, &[]);
+    world.plan_update(PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
+        id: buffer,
+        set_start_day: Some(Some(d(8))),
+        ..Default::default()
+    })));
+    let next = world.task(1, &[(user(alice), 8)], &[after(PlanNode::PlanBuffer(buffer))]);
+    world.saved = true;
+    world.apply(TenantUpdateType::SetToday(d(10)));
+    let state = world.solve();
+    // five working days from Monday the 8th
+    assert_eq!(span(&state, next), (d(15), d(16)));
+}
+// }}}
+
+// a_past_date_on_a_milestone_holds_nothing_back {{{
+#[test]
+fn a_past_date_on_a_milestone_holds_nothing_back() {
+    let mut world = World::new();
+    let alice = world.user();
+    world.saved = true;
+    world.apply(TenantUpdateType::SetToday(d(3)));
+    let milestone = world.milestone(&[]);
+    world.plan_update(PlanUpdate::Milestone(Crud::Update(MilestonePatch {
+        id: milestone,
+        time_constraint: Some(TimeConstraint::Earliest(d(1))),
+        ..Default::default()
+    })));
+    let next = world.task(1, &[(user(alice), 8)], &[after(PlanNode::Milestone(milestone))]);
+    let state = world.solve();
+    assert_eq!(span(&state, next), (d(3), d(4)));
+}
+// }}}
