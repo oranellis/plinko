@@ -624,16 +624,8 @@ mod tests {
         // T1 waits for T0
         let patch = TaskPatch {
             id: ids[1],
-            name: None,
-            parent: None,
-            duration: None,
-            time_constraint: None,
             dependencies: Some(vec![PlanNode::Task(ids[0])]),
-            allocations: None,
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         };
         plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
             .unwrap();
@@ -709,11 +701,8 @@ mod tests {
                 .unwrap();
             let patch = MilestonePatch {
                 id: id(n),
-                name: None,
-                parent: None,
-                time_constraint: None,
                 dependencies: Some(vec![after_of(n)]),
-                persistent_state: None,
+                ..Default::default()
             };
             plan.apply_update(PlanUpdate::Milestone(Crud::Update(patch)))
                 .unwrap();

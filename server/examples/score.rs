@@ -110,10 +110,8 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
     for (i, person) in people.iter().enumerate() {
         let patch = TenantLoginUserPatch {
             id: *person,
-            name: None,
-            email: None,
-            role: None,
             tags: Some([tags[i % 4]].into()),
+            ..Default::default()
         };
         apply(
             &mut tenant,
@@ -187,16 +185,11 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
             let hours = Workload::new_const([4, 8][random.below(2) as usize]);
             let patch = TaskPatch {
                 id: task,
-                name: None,
-                parent: None,
                 duration: Some(1 + random.below(6) as u32),
                 time_constraint: dates.get(&task).copied().map(Into::into),
                 dependencies: Some(on),
                 allocations: Some(HashMap::from([(worker, hours)])),
-                affinities: None,
-                actual_workers: None,
-                persistent_state: None,
-                base_affinity: None,
+                ..Default::default()
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             nodes.push(PlanNode::Task(task));
@@ -212,11 +205,8 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
                 let gather = nodes.iter().rev().take(4).copied();
                 let patch = MilestonePatch {
                     id: milestone,
-                    name: None,
-                    parent: None,
-                    time_constraint: None,
                     dependencies: Some(gather.collect()),
-                    persistent_state: None,
+                    ..Default::default()
                 };
                 send(&mut tenant, PlanUpdate::Milestone(Crud::Update(patch)));
                 nodes.push(PlanNode::Milestone(milestone));
@@ -232,11 +222,8 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
         let after = nodes.iter().rev().take(6).copied();
         let patch = MilestonePatch {
             id: end,
-            name: None,
-            parent: None,
-            time_constraint: None,
             dependencies: Some(after.collect()),
-            persistent_state: None,
+            ..Default::default()
         };
         send(&mut tenant, PlanUpdate::Milestone(Crud::Update(patch)));
         let new = NewTarget {

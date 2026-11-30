@@ -109,10 +109,8 @@ fn main() {
     for (i, person) in people.iter().enumerate() {
         let patch = TenantLoginUserPatch {
             id: *person,
-            name: None,
-            email: None,
-            role: None,
             tags: Some([tags[i % 4]].into()),
+            ..Default::default()
         };
         apply(
             &mut tenant,
@@ -173,16 +171,11 @@ fn main() {
             });
             let patch = TaskPatch {
                 id,
-                name: None,
-                parent: None,
                 duration: Some(1 + random.below(4) as u32),
                 time_constraint: constraint.map(Into::into),
                 dependencies: Some(on),
                 allocations: Some(HashMap::from([(worker, hours)])),
-                affinities: None,
-                actual_workers: None,
-                persistent_state: None,
-                base_affinity: None,
+                ..Default::default()
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             tasks.push(id);
@@ -197,11 +190,8 @@ fn main() {
         let after = tasks.iter().rev().take(5).map(|t| PlanNode::Task(*t));
         let patch = MilestonePatch {
             id: end,
-            name: None,
-            parent: None,
-            time_constraint: None,
             dependencies: Some(after.collect()),
-            persistent_state: None,
+            ..Default::default()
         };
         send(&mut tenant, PlanUpdate::Milestone(Crud::Update(patch)));
         let new = NewTarget {

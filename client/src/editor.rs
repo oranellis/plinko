@@ -109,7 +109,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 parent: changed(&old.parent(), parent),
                 time_constraint: changed(&old.time_constraint(), draft.constraint.constraint),
                 dependencies: changed(old.dependencies(), dependencies),
-                persistent_state: None,
+                ..Default::default()
             }))
         }
         PlanNode::TaskGroup(_) => {
@@ -139,10 +139,10 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 id,
                 parent: changed(&old.parent(), parent),
                 dependencies: changed(old.dependencies(), dependencies),
-                set_start_day: None,
                 duration: changed(old.duration(), days(0)),
                 affinities: changed(old.affinities(), draft.affinities.clone()),
                 base_affinity: changed(&old.base_affinity(), draft.base),
+                ..Default::default()
             }))
         }
         PlanNode::PlanDelay(_) => {

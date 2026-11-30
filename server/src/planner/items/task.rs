@@ -275,7 +275,7 @@ pub struct NewTask {
     pub parent: Parent,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TaskPatch {
     pub id: Uuid,
     pub name: Option<String>,

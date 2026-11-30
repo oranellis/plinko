@@ -617,12 +617,8 @@ pub fn toggle_pin(sync: Sync, plan: ShortId, buffer: Uuid) {
     if set.flatten().is_some() || to.is_some() {
         let patch = PlanBufferPatch {
             id: buffer,
-            parent: None,
-            dependencies: None,
             set_start_day: Some(to),
-            duration: None,
-            affinities: None,
-            base_affinity: None,
+            ..Default::default()
         };
         sync.plan(plan, PlanUpdate::PlanBuffer(Crud::Update(patch)));
     }

@@ -131,7 +131,7 @@ pub struct NewTenantLoginUser {
     pub role: Role,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TenantLoginUserPatch {
     pub id: Uuid,
     pub name: Option<String>,

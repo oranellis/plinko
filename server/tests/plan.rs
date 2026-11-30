@@ -238,11 +238,9 @@ fn add_group(plan: &mut Plan, parent: Parent) -> Result<Uuid, PlinkoError> {
 
 fn set_group_parent(plan: &mut Plan, id: Uuid, parent: Parent) -> Result<(), PlinkoError> {
     let patch = TaskGroupPatch {
-        time_constraint: None,
         id,
-        name: None,
-        dependencies: None,
         parent: Some(parent),
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::TaskGroup(Crud::Update(patch)))
 }
@@ -289,16 +287,8 @@ fn tasks_move_between_groups_and_block_group_removal() {
 
     let patch = TaskPatch {
         id: task_id,
-        name: None,
         parent: Some(Parent::Node(b)),
-        duration: None,
-        time_constraint: None,
-        dependencies: None,
-        allocations: None,
-        affinities: None,
-        actual_workers: None,
-        persistent_state: None,
-        base_affinity: None,
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
         .unwrap();

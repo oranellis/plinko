@@ -113,7 +113,7 @@ pub struct NewTaskGroup {
     pub parent: Parent,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TaskGroupPatch {
     pub id: Uuid,
     pub name: Option<String>,

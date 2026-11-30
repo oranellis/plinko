@@ -132,11 +132,9 @@ fn group_end_waits_on_members() {
     assert!(set_task_deps(&mut plan, member, &[group_node(group)]).is_err());
     // the group can wait on outside items, which then cannot wait on it back
     let patch = TaskGroupPatch {
-        time_constraint: None,
         id: group,
-        name: None,
         dependencies: Some(depend(&[task_node(outside)])),
-        parent: None,
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::TaskGroup(Crud::Update(patch)))
         .unwrap();
@@ -160,11 +158,9 @@ fn members_anchor_to_group_start() {
 
     // the group start cannot wait on a member that anchors to it
     let patch = TaskGroupPatch {
-        time_constraint: None,
         id: group,
-        name: None,
         dependencies: Some(depend(&[task_node(member)])),
-        parent: None,
+        ..Default::default()
     };
     let update = PlanUpdate::TaskGroup(Crud::Update(patch));
     assert!(plan.apply_update(update).is_err());

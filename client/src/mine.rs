@@ -112,16 +112,8 @@ pub fn set_status_with(sync: crate::sync::Sync, plan: ShortId, task: Uuid, statu
     };
     let patch = TaskPatch {
         id: task,
-        name: None,
-        parent: None,
-        duration: None,
-        time_constraint: None,
-        dependencies: None,
-        allocations: None,
-        affinities: None,
-        base_affinity: None,
-        actual_workers: None,
         persistent_state: Some(PersistentState { status, ..was }),
+        ..Default::default()
     };
     sync.plan(plan, PlanUpdate::Task(Crud::Update(patch)));
 }

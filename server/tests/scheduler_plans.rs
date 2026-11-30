@@ -107,10 +107,8 @@ impl Plans {
         for user in holders {
             let patch = plinko::multitenancy::user::TenantLoginUserPatch {
                 id: *user,
-                name: None,
-                email: None,
-                role: None,
                 tags: Some([id].into()),
+                ..Default::default()
             };
             self.apply(TenantUpdateType::User(Crud::Update(patch)));
         }
@@ -144,16 +142,7 @@ impl Plans {
     fn patch(&mut self, plan: ShortId, task: Uuid, change: impl FnOnce(&mut TaskPatch)) {
         let mut patch = TaskPatch {
             id: task,
-            name: None,
-            parent: None,
-            duration: None,
-            time_constraint: None,
-            dependencies: None,
-            allocations: None,
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         };
         change(&mut patch);
         self.update(plan, PlanUpdate::Task(Crud::Update(patch)));
@@ -169,11 +158,8 @@ impl Plans {
         self.update(plan, PlanUpdate::Milestone(Crud::Add(new)));
         let patch = plinko::planner::items::milestone::MilestonePatch {
             id,
-            name: None,
-            parent: None,
-            time_constraint: None,
             dependencies: Some(vec![after]),
-            persistent_state: None,
+            ..Default::default()
         };
         self.update(plan, PlanUpdate::Milestone(Crud::Update(patch)));
         PlanNode::Milestone(id)
@@ -310,8 +296,8 @@ fn target_priority_counts_beside_plan_priority() {
     let target = *plans.tenant.plans()[&plan].targets().keys().next().unwrap();
     let patch = plinko::planner::resources::target::TargetPatch {
         id: target,
-        node: None,
         priority: Some(3),
+        ..Default::default()
     };
     plans.update(plan, PlanUpdate::Target(Crud::Update(patch)));
     plans.priority(made[0].0, 2);

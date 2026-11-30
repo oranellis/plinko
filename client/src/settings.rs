@@ -328,7 +328,7 @@ fn Targets(plan: ShortId) -> impl IntoView {
                         <span class="small">"priority"</span>
                         <Number value=value on_input=Callback::new(move |n| value.set(n)) />
                         <button type="button" on:click=move |_| {
-                            let patch = TargetPatch { id, node: None, priority: Some(value.get_untracked().clamp(-1000, 1000) as i32) };
+                            let patch = TargetPatch { id, priority: Some(value.get_untracked().clamp(-1000, 1000) as i32), ..Default::default() };
                             sync.plan(plan, PlanUpdate::Target(Crud::Update(patch)));
                         }>"Set"</button>
                         <button type="button" class="plain" aria-label="Remove target" on:click=move |_| {

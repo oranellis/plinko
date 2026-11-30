@@ -64,7 +64,7 @@ pub struct NewTarget {
     pub priority: i32,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TargetPatch {
     pub id: Uuid,
     pub node: Option<PlanNode>,

@@ -191,16 +191,9 @@ fn add_task(
     let id = *tasks.find(|(_, t)| t.allocations().is_empty()).unwrap().0;
     let patch = TaskPatch {
         id,
-        name: None,
-        parent: None,
         duration: Some(days),
-        time_constraint: None,
-        dependencies: None,
         allocations: Some([(Worker::User(who), Workload::new_const(8))].into()),
-        affinities: None,
-        actual_workers: None,
-        persistent_state: None,
-        base_affinity: None,
+        ..Default::default()
     };
     send(tenant, seq, PlanUpdate::Task(Crud::Update(patch)))
 }

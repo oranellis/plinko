@@ -114,7 +114,7 @@ pub struct NewPlanBuffer {
     pub duration: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct PlanBufferPatch {
     pub id: Uuid,
     pub parent: Option<Parent>,

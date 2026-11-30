@@ -355,9 +355,8 @@ fn regroup(sync: crate::sync::Sync, user: Uuid, from: Option<Uuid>, to: Option<U
         if let Some(users) = users {
             let patch = TenantUserGroupPatch {
                 id: group,
-                name: None,
-                parent: None,
                 users: Some(users),
+                ..Default::default()
             };
             sync.send(TenantUpdateType::UserGroup(Crud::Update(patch)));
         }
@@ -687,7 +686,7 @@ pub fn PersonForm(which: Option<Uuid>, mode: FormMode, on_close: Callback<()>) -
                         name: (*old_name != name.get_untracked()).then(|| name.get_untracked()),
                         email: (*old_email != email.get_untracked()).then(|| email.get_untracked()),
                         role: (can_promote && *old_admin != admin.get_untracked()).then_some(role),
-                        tags: None,
+                        ..Default::default()
                     };
                     sync.send(TenantUpdateType::User(Crud::Update(patch)));
                 }
@@ -973,10 +972,8 @@ fn TagForm(
             let Some(tags) = tags else { continue };
             let patch = TenantLoginUserPatch {
                 id: user,
-                name: None,
-                email: None,
-                role: None,
                 tags: Some(tags),
+                ..Default::default()
             };
             sync.send(TenantUpdateType::User(Crud::Update(patch)));
         }

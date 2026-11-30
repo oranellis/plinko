@@ -85,16 +85,8 @@ fn parent_for(plan: &Plan, over: Option<PlanNode>) -> Parent {
 fn task_state(id: uuid::Uuid, state: PersistentState) -> PlanUpdate {
     PlanUpdate::Task(Crud::Update(TaskPatch {
         id,
-        name: None,
-        parent: None,
-        duration: None,
-        time_constraint: None,
-        dependencies: None,
-        allocations: None,
-        affinities: None,
-        actual_workers: None,
         persistent_state: Some(state),
-        base_affinity: None,
+        ..Default::default()
     }))
 }
 // }}}
@@ -247,25 +239,13 @@ pub fn editing(plan: ShortId) -> Editing {
             Some(vec![match node {
                 PlanNode::Task(id) => PlanUpdate::Task(Crud::Update(TaskPatch {
                     id,
-                    name: None,
-                    parent: None,
                     duration: Some(duration),
-                    time_constraint: None,
-                    dependencies: None,
-                    allocations: None,
-                    affinities: None,
-                    actual_workers: None,
-                    persistent_state: None,
-                    base_affinity: None,
+                    ..Default::default()
                 })),
                 PlanNode::PlanBuffer(id) => PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
                     id,
-                    parent: None,
-                    dependencies: None,
-                    set_start_day: None,
                     duration: Some(duration),
-                    affinities: None,
-                    base_affinity: None,
+                    ..Default::default()
                 })),
                 _ => return None,
             }])

@@ -61,49 +61,33 @@ impl PlanUpdate {
         match node {
             PlanNode::Task(id) => PlanUpdate::Task(Crud::Update(TaskPatch {
                 id,
-                name: None,
                 parent,
-                duration: None,
-                time_constraint: None,
                 dependencies,
-                allocations: None,
-                affinities: None,
-                actual_workers: None,
-                persistent_state: None,
-                base_affinity: None,
+                ..Default::default()
             })),
             PlanNode::Milestone(id) => PlanUpdate::Milestone(Crud::Update(MilestonePatch {
                 id,
-                name: None,
                 parent,
-                time_constraint: None,
                 dependencies,
-                persistent_state: None,
+                ..Default::default()
             })),
             PlanNode::PlanBuffer(id) => PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
                 id,
                 parent,
                 dependencies,
-                set_start_day: None,
-                duration: None,
-                affinities: None,
-                base_affinity: None,
+                ..Default::default()
             })),
             PlanNode::PlanDelay(id) => PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
                 id,
-                name: None,
                 parent,
                 dependencies,
-                duration: None,
-                affinities: None,
-                base_affinity: None,
+                ..Default::default()
             })),
             PlanNode::TaskGroup(id) => PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
-                time_constraint: None,
                 id,
-                name: None,
                 dependencies,
                 parent,
+                ..Default::default()
             })),
         }
     }

@@ -51,7 +51,7 @@ pub struct NewTag {
     pub name: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TagPatch {
     pub id: Uuid,
     pub name: Option<String>,

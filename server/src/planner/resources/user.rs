@@ -50,7 +50,7 @@ pub struct NewPlanUserGroup {
     pub id: Uuid,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct PlanUserGroupPatch {
     pub id: Uuid,
 }
@@ -60,7 +60,7 @@ pub struct NewPlanUser {
     pub id: Uuid,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct PlanUserDataPatch {
     pub id: Uuid,
     pub tags: Option<HashSet<Uuid>>,

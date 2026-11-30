@@ -91,7 +91,7 @@ pub struct NewAffinity {
     pub name: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct AffinityPatch {
     pub id: Uuid,
     pub name: Option<String>,

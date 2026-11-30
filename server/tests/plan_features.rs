@@ -207,12 +207,8 @@ fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
     let base = |id: Uuid, to: Uuid| {
         PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
             id,
-            name: None,
-            parent: None,
-            dependencies: None,
-            duration: None,
-            affinities: None,
             base_affinity: Some(BaseAffinity::Affinity(to)),
+            ..Default::default()
         }))
     };
     assert!(plan.apply_update(base(delay, Uuid::new_v4())).is_err());
@@ -222,12 +218,8 @@ fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
     let others = |set: Vec<Uuid>| {
         PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
             id: buffer,
-            parent: None,
-            dependencies: None,
-            set_start_day: None,
-            duration: None,
             affinities: Some(set.into_iter().collect()),
-            base_affinity: None,
+            ..Default::default()
         }))
     };
     assert!(plan.apply_update(others(vec![Uuid::new_v4()])).is_err());
@@ -338,8 +330,8 @@ fn tasks_and_milestones_hold_data_blocks() {
 
     let patch = DataBlockPatch {
         id: block,
-        title: None,
         content: Some(todo(&[("write", true)])),
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::Data(node, Crud::Update(patch)))
         .unwrap();

@@ -115,7 +115,7 @@ pub struct NewPlanDelay {
     pub duration: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct PlanDelayPatch {
     pub id: Uuid,
     /// `Some(None)` clears the name
@@ -157,11 +157,7 @@ mod tests {
         let rename = |name| PlanDelayPatch {
             id,
             name,
-            parent: None,
-            dependencies: None,
-            duration: None,
-            affinities: None,
-            base_affinity: None,
+            ..Default::default()
         };
         let patch = rename(Some(Some("Cure".into())));
         d.apply_patch(patch).unwrap();

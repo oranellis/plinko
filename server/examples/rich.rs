@@ -218,10 +218,8 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
     for (i, person) in people.iter().enumerate() {
         let patch = TenantLoginUserPatch {
             id: *person,
-            name: None,
-            email: None,
-            role: None,
             tags: Some(tags_of(i).into_iter().map(|t| tags[t]).collect()),
+            ..Default::default()
         };
         apply(
             &mut tenant,
@@ -362,16 +360,13 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
             }
             let patch = TaskPatch {
                 id: task,
-                name: None,
-                parent: None,
                 duration: Some(days),
                 time_constraint: dates.get(&task).copied().map(Into::into),
                 dependencies: Some(on.clone()),
                 allocations: Some(std::mem::take(&mut allocations)),
                 affinities: affinity.map(|a| HashSet::from([affinities[a]])),
                 actual_workers: (!recorded.is_empty()).then_some(recorded),
-                persistent_state: None,
-                base_affinity: None,
+                ..Default::default()
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             let deps = on
@@ -403,11 +398,8 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 let gather: Vec<PlanNode> = nodes.iter().rev().take(4).copied().collect();
                 let patch = MilestonePatch {
                     id: milestone,
-                    name: None,
-                    parent: None,
-                    time_constraint: None,
                     dependencies: Some(gather.clone()),
-                    persistent_state: None,
+                    ..Default::default()
                 };
                 send(&mut tenant, PlanUpdate::Milestone(Crud::Update(patch)));
                 milestones.push((milestone, node_ids(&gather)));
@@ -424,11 +416,8 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
         let after: Vec<PlanNode> = nodes.iter().rev().take(6).copied().collect();
         let patch = MilestonePatch {
             id: end,
-            name: None,
-            parent: None,
-            time_constraint: None,
             dependencies: Some(after.clone()),
-            persistent_state: None,
+            ..Default::default()
         };
         send(&mut tenant, PlanUpdate::Milestone(Crud::Update(patch)));
         milestones.push((end, node_ids(&after)));
@@ -754,16 +743,7 @@ fn incremental(world: &Made, opts: &Opts, count: usize, since: NaiveDate) {
         let plan = world.plans[t.plan];
         let mut patch = TaskPatch {
             id: t.id,
-            name: None,
-            parent: None,
-            duration: None,
-            time_constraint: None,
-            dependencies: None,
-            allocations: None,
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         };
         match random.below(3) {
             0 => patch.duration = Some(1 + random.below(6) as u32),

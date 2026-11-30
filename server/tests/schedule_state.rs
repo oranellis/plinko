@@ -146,11 +146,8 @@ fn milestones_have_a_time_constraint() {
 
     let patch = MilestonePatch {
         id,
-        name: None,
-        parent: None,
         time_constraint: Some(TimeConstraint::Fixed(d(2024, 3, 1))),
-        dependencies: None,
-        persistent_state: None,
+        ..Default::default()
     };
     plan.apply_update(PlanUpdate::Milestone(Crud::Update(patch)))
         .unwrap();

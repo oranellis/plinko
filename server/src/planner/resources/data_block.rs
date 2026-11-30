@@ -117,7 +117,7 @@ pub struct NewDataBlock {
     pub content: BlockContent,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct DataBlockPatch {
     pub id: Uuid,
     pub title: Option<String>,

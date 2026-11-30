@@ -75,7 +75,7 @@ pub struct NewTenantUserGroup {
     pub users: HashSet<Uuid>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct TenantUserGroupPatch {
     pub id: Uuid,
     pub name: Option<String>,

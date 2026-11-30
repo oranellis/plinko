@@ -156,16 +156,8 @@ mod tests {
         plan.apply_update(PlanUpdate::Task(Crud::Add(new))).unwrap();
         let patch = TaskPatch {
             id,
-            name: None,
-            parent: None,
-            duration: None,
-            time_constraint: None,
             dependencies: Some(on.to_vec()),
-            allocations: None,
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         };
         plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
             .unwrap();

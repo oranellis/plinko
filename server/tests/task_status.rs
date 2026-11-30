@@ -71,16 +71,7 @@ fn set_today(setup: &mut Setup, day: u32) {
 fn patch_task(setup: &mut Setup, change: impl FnOnce(&mut TaskPatch)) -> PlinkoResult<()> {
     let mut patch = TaskPatch {
         id: setup.task,
-        name: None,
-        parent: None,
-        duration: None,
-        time_constraint: None,
-        dependencies: None,
-        allocations: None,
-        affinities: None,
-        actual_workers: None,
-        persistent_state: None,
-        base_affinity: None,
+        ..Default::default()
     };
     change(&mut patch);
     let update = PlanUpdate::Task(Crud::Update(patch));
@@ -252,16 +243,8 @@ fn an_update_saved_before_a_check_existed_still_loads() {
     let far_ahead = TimeConstraint::Latest(NaiveDate::from_ymd_opt(2100, 1, 1).unwrap());
     let mut patch = TaskPatch {
         id: s.task,
-        name: None,
-        parent: None,
-        duration: None,
         time_constraint: Some(far_ahead.into()),
-        dependencies: None,
-        allocations: None,
-        affinities: None,
-        actual_workers: None,
-        persistent_state: None,
-        base_affinity: None,
+        ..Default::default()
     };
     patch.duration = Some(MAX_DURATION + 1);
     let update = PlanUpdate::Task(Crud::Update(patch));

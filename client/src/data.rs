@@ -201,8 +201,8 @@ fn BlockEditor(
     let send = move |content: BlockContent| {
         let patch = DataBlockPatch {
             id,
-            title: None,
             content: Some(content),
+            ..Default::default()
         };
         sync.plan(plan, PlanUpdate::Data(node, Crud::Update(patch)));
     };

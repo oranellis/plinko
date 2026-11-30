@@ -220,11 +220,10 @@ fn only_admins_manage_users_and_groups() {
 
     // members can edit their own profile but not their role
     let patch = |role| TenantLoginUserPatch {
-        tags: None,
         id: alice,
         name: Some("Alice".to_string()),
-        email: None,
         role,
+        ..Default::default()
     };
     let profile = TenantUpdateType::User(Crud::Update(patch(None)));
     apply(&mut tenant, alice, profile).unwrap();
@@ -251,9 +250,8 @@ fn user_groups_nest_and_include_subgroup_members() {
     // loops, missing parents and non-tenant members are rejected
     let loops = TenantUserGroupPatch {
         id: team,
-        name: None,
         parent: Some(Some(subteam)),
-        users: None,
+        ..Default::default()
     };
     let loops = TenantUpdateType::UserGroup(Crud::Update(loops));
     assert!(apply(&mut tenant, root, loops).is_err());
@@ -282,10 +280,8 @@ fn add_tag(tenant: &mut Tenant, actor: Uuid) -> PlinkoResult<Uuid> {
 fn tag_user(tenant: &mut Tenant, actor: Uuid, user: Uuid, tags: &[Uuid]) -> PlinkoResult<()> {
     let patch = TenantLoginUserPatch {
         id: user,
-        name: None,
-        email: None,
-        role: None,
         tags: Some(tags.iter().copied().collect()),
+        ..Default::default()
     };
     apply(tenant, actor, TenantUpdateType::User(Crud::Update(patch)))
 }
@@ -664,10 +660,8 @@ fn the_last_admin_cannot_be_demoted_or_removed() {
     let role = |id, role| {
         TenantUpdateType::User(Crud::Update(TenantLoginUserPatch {
             id,
-            name: None,
-            email: None,
             role: Some(role),
-            tags: None,
+            ..Default::default()
         }))
     };
     assert!(apply(&mut tenant, root, role(root, Role::Member)).is_err());
@@ -691,10 +685,8 @@ fn no_two_users_have_the_same_email() {
     let email = |id, email: &str| {
         TenantUpdateType::User(Crud::Update(TenantLoginUserPatch {
             id,
-            name: None,
             email: Some(email.to_string()),
-            role: None,
-            tags: None,
+            ..Default::default()
         }))
     };
     // a member cannot take the admin's email, however it is written

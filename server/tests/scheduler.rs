@@ -159,10 +159,8 @@ impl World {
             tags.insert(id);
             let patch = TenantLoginUserPatch {
                 id: *user,
-                name: None,
-                email: None,
-                role: None,
                 tags: Some(tags),
+                ..Default::default()
             };
             self.apply(TenantUpdateType::User(Crud::Update(patch)));
         }
@@ -196,16 +194,7 @@ impl World {
     fn patch(&mut self, id: Uuid, change: impl FnOnce(&mut TaskPatch)) {
         let mut patch = TaskPatch {
             id,
-            name: None,
-            parent: None,
-            duration: None,
-            time_constraint: None,
-            dependencies: None,
-            allocations: None,
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         };
         change(&mut patch);
         self.plan_update(PlanUpdate::Task(Crud::Update(patch)));
@@ -214,12 +203,8 @@ impl World {
     fn delay_base(&mut self, id: Uuid, base: BaseAffinity) {
         let patch = PlanDelayPatch {
             id,
-            name: None,
-            parent: None,
-            dependencies: None,
-            duration: None,
-            affinities: None,
             base_affinity: Some(base),
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanDelay(Crud::Update(patch)));
     }
@@ -227,12 +212,8 @@ impl World {
     fn buffer_base(&mut self, id: Uuid, base: BaseAffinity) {
         let patch = PlanBufferPatch {
             id,
-            parent: None,
-            dependencies: None,
-            set_start_day: None,
-            duration: None,
-            affinities: None,
             base_affinity: Some(base),
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanBuffer(Crud::Update(patch)));
     }
@@ -260,11 +241,8 @@ impl World {
         self.plan_update(PlanUpdate::Milestone(Crud::Add(new)));
         let patch = MilestonePatch {
             id,
-            name: None,
-            parent: None,
-            time_constraint: None,
             dependencies: Some(deps(on)),
-            persistent_state: None,
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::Milestone(Crud::Update(patch)));
         id
@@ -280,12 +258,8 @@ impl World {
         self.plan_update(PlanUpdate::PlanBuffer(Crud::Add(new)));
         let patch = PlanBufferPatch {
             id,
-            parent: None,
             dependencies: Some(deps(on)),
-            set_start_day: None,
-            duration: None,
-            affinities: None,
-            base_affinity: None,
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanBuffer(Crud::Update(patch)));
         id
@@ -306,12 +280,8 @@ impl World {
         self.plan_update(PlanUpdate::PlanDelay(Crud::Add(new)));
         let patch = PlanDelayPatch {
             id,
-            name: None,
-            parent: None,
             dependencies: Some(deps(on)),
-            duration: None,
-            affinities: None,
-            base_affinity: None,
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanDelay(Crud::Update(patch)));
         id
@@ -326,11 +296,9 @@ impl World {
         };
         self.plan_update(PlanUpdate::TaskGroup(Crud::Add(new)));
         let patch = TaskGroupPatch {
-            time_constraint: None,
             id,
-            name: None,
             dependencies: Some(deps(on)),
-            parent: None,
+            ..Default::default()
         };
         self.plan_update(PlanUpdate::TaskGroup(Crud::Update(patch)));
         id
@@ -673,11 +641,8 @@ fn a_milestone_is_forecast_and_judged_on_the_day_it_is_shown() {
     let marker = world.milestone(&[]);
     world.plan_update(PlanUpdate::Milestone(Crud::Update(MilestonePatch {
         id: marker,
-        name: None,
-        parent: None,
         time_constraint: Some(TimeConstraint::Latest(d(2))),
-        dependencies: None,
-        persistent_state: None,
+        ..Default::default()
     })));
     let target = world.target(PlanNode::Milestone(marker));
     world.apply(TenantUpdateType::SetToday(d(3)));
@@ -1125,11 +1090,8 @@ fn delays_hold_back_what_follows_by_calendar_days() {
     world.plan_update(PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
         id: delay,
         name: Some(Some("Cure".into())),
-        parent: None,
-        dependencies: None,
         duration: Some(5),
-        affinities: None,
-        base_affinity: None,
+        ..Default::default()
     })));
     let state = world.solve();
     assert_eq!(state.plan_delays[&delay].date_range.end(), d(7));
@@ -1222,11 +1184,8 @@ fn what_hangs_from_a_start_milestone_in_the_future_begins_on_that_day() {
     let begin = world.milestone(&[]);
     world.plan_update(PlanUpdate::Milestone(Crud::Update(MilestonePatch {
         id: begin,
-        name: None,
-        parent: None,
         time_constraint: Some(TimeConstraint::Earliest(d(10))),
-        dependencies: None,
-        persistent_state: None,
+        ..Default::default()
     })));
     let first = world.task(1, &[(user(alice), 8)], &[after(PlanNode::Milestone(begin))]);
     let marker = world.milestone(&[after(PlanNode::Milestone(begin))]);
@@ -1342,10 +1301,8 @@ fn on_end(constraint: TimeConstraint) -> NodeConstraint {
 fn constrain_group(world: &mut World, group: Uuid, constraint: NodeConstraint) {
     world.plan_update(PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
         id: group,
-        name: None,
-        dependencies: None,
-        parent: None,
         time_constraint: Some(constraint),
+        ..Default::default()
     })));
 }
 // }}}
@@ -1447,12 +1404,8 @@ fn set_buffers_keep_their_end_and_shrink_to_nothing_but_never_below() {
     // set on Monday the 1st, so it ends after five working days whenever it starts
     world.plan_update(PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
         id: buffer,
-        parent: None,
-        dependencies: None,
         set_start_day: Some(Some(d(1))),
-        duration: None,
-        affinities: None,
-        base_affinity: None,
+        ..Default::default()
     })));
     let next = world.task(1, &[], &[after(PlanNode::PlanBuffer(buffer))]);
     let state = world.solve();

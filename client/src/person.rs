@@ -535,10 +535,8 @@ fn TagsPart(who: Uuid, admin: Signal<bool>) -> impl IntoView {
         let Some(next) = next else { return };
         let patch = TenantLoginUserPatch {
             id: who,
-            name: None,
-            email: None,
-            role: None,
             tags: Some(next),
+            ..Default::default()
         };
         sync.send(TenantUpdateType::User(Crud::Update(patch)));
     };
