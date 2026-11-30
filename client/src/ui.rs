@@ -433,16 +433,16 @@ pub fn Picker(
             now
         });
     }
-    let highlighted = RwSignal::new(0usize);
-    let filter = RwSignal::new(String::new());
+    let found = crate::searchlist::SearchList::new(move |typed| {
+        choices.with(|all| crate::fuzzy::ranked(typed, all, |c| &c.label))
+    });
     let search = NodeRef::<html::Input>::new();
     let current = Memo::new(move |_| {
         let v = value.get();
         choices.with(|all| all.iter().find(|c| c.value == v).cloned())
     });
     let show = move || {
-        filter.set(String::new());
-        highlighted.set(0);
+        found.reset();
         state.show(None);
         set_timeout(
             move || {
@@ -464,20 +464,6 @@ pub fn Picker(
     if open_now {
         Effect::new(move |_| show());
     }
-    let shown = Memo::new(move |_| {
-        let wanted = filter.get();
-        choices.with(|all| {
-            let mut found: Vec<(i32, &Choice)> = all
-                .iter()
-                .filter_map(|c| Some((crate::fuzzy::score(&wanted, &c.label)?, c)))
-                .collect();
-            found.sort_by_key(|f| std::cmp::Reverse(f.0));
-            found
-                .into_iter()
-                .map(|(_, c)| c.clone())
-                .collect::<Vec<_>>()
-        })
-    });
     let take = move |value: String| {
         state.close();
         on_change.run(value);
@@ -495,52 +481,32 @@ pub fn Picker(
                     class="search"
                     node_ref=search
                     placeholder="Search…"
-                    prop:value=move || filter.get()
-                    on:input=move |ev| {
-                        highlighted.set(0);
-                        filter.set(event_target_value(&ev));
-                    }
+                    prop:value=move || found.typed.get()
+                    on:input=move |ev| found.input(&ev)
                     on:keydown=move |ev| {
-                        let count = shown.with(Vec::len);
-                        match ev.key().as_str() {
-                            "Escape" => {
-                                // so it does not close what is under it too
-                                ev.prevent_default();
-                                state.close();
-                            }
-                            "ArrowDown" if count > 0 => {
-                                ev.prevent_default();
-                                highlighted.update(|h| *h = (*h + 1).min(count - 1));
-                            }
-                            "ArrowUp" => {
-                                ev.prevent_default();
-                                highlighted.update(|h| *h = h.saturating_sub(1));
-                            }
-                            "Enter" => {
-                                ev.prevent_default();
-                                ev.stop_propagation();
-                                if let Some(c) = shown.with(|s| s.get(highlighted.get_untracked()).cloned()) {
-                                    take(c.value);
-                                }
-                            }
-                            _ => {}
+                        if ev.key() == "Escape" {
+                            // so it does not close what is under it too
+                            ev.prevent_default();
+                            state.close();
+                        } else if found.key(&ev, |c| take(c.value)) {
+                            ev.stop_propagation();
                         }
                     }
                 />
-                <ul>
-                    <For each=move || shown.get().into_iter().enumerate() key=|(i, c)| (*i, c.value.clone()) children=move |(i, c)| {
+                <ul node_ref=found.list>
+                    <For each=move || found.shown.get().into_iter().enumerate() key=|(i, c)| (*i, c.value.clone()) children=move |(i, c)| {
                         let pick = c.value.clone();
                         view! {
                             <li><button
                                 type="button"
                                 class=c.tone
-                                class:at=move || highlighted.get() == i
+                                class:at=move || found.is_at(i)
                                 on:click=move |_| take(pick.clone())
-                                on:pointerenter=move |_| highlighted.set(i)
+                                on:pointerenter=move |_| found.at.set(i)
                             >{c.label}</button></li>
                         }
                     } />
-                    <Show when=move || shown.with(Vec::is_empty)><li class="none">"No results"</li></Show>
+                    <Show when=move || found.shown.with(Vec::is_empty)><li class="none">"No results"</li></Show>
                 </ul>
         </Popover>
     }

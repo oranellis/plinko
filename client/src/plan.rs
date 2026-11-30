@@ -1418,16 +1418,13 @@ pub fn SearchWindow(
     on_close: Callback<()>,
 ) -> impl IntoView {
     let sync = use_sync();
-    let filter = RwSignal::new(String::new());
     let input = NodeRef::<leptos::html::Input>::new();
     Effect::new(move |_| {
         if let Some(input) = input.get() {
             let _ = input.focus();
         }
     });
-    let highlighted = RwSignal::new(0usize);
-    let results = Memo::new(move |_| {
-        let wanted = filter.get();
+    let found = crate::searchlist::SearchList::new(move |wanted| {
         let several = plans.len() > 1;
         sync.tenant
             .with(|t| {
@@ -1437,7 +1434,6 @@ pub fn SearchWindow(
                     .iter()
                     .filter_map(|id| t.plans().get(id))
                     .flat_map(|p| {
-                        let wanted = &wanted;
                         let in_plan = several.then(|| p.name().to_string());
                         model::nodes(p).into_iter().filter_map(move |n| {
                             let name = model::node_name(p, n);
@@ -1471,39 +1467,18 @@ pub fn SearchWindow(
                 class="search"
                 node_ref=input
                 placeholder="Filter tasks and milestones…"
-                prop:value=move || filter.get()
-                class:nothing=move || !filter.with(String::is_empty) && results.with(Vec::is_empty)
-                on:input=move |ev| {
-                    highlighted.set(0);
-                    filter.set(event_target_value(&ev));
-                }
+                prop:value=move || found.typed.get()
+                class:nothing=move || !found.typed.with(String::is_empty) && found.shown.with(Vec::is_empty)
+                on:input=move |ev| found.input(&ev)
                 on:keydown=move |ev| {
-                    let count = results.with(Vec::len);
-                    match ev.key().as_str() {
-                        "ArrowDown" if count > 0 => {
-                            ev.prevent_default();
-                            highlighted.update(|a| *a = (*a + 1).min(count - 1));
-                        }
-                        "ArrowUp" => {
-                            ev.prevent_default();
-                            highlighted.update(|a| *a = a.saturating_sub(1));
-                        }
-                        "Enter" => {
-                            ev.prevent_default();
-                            let picked = results.with(|r| r.get(highlighted.get_untracked()).map(|(n, ..)| *n));
-                            if let Some(node) = picked {
-                                on_found.run(node);
-                            }
-                        }
-                        _ => {}
-                    }
+                    found.key(&ev, |(node, ..)| on_found.run(node));
                 }
             />
-            <ul class="results">
-                <Show when=move || results.with(Vec::is_empty)>
+            <ul class="results" node_ref=found.list>
+                <Show when=move || found.shown.with(Vec::is_empty)>
                     <li class="none">"No results"</li>
                 </Show>
-                <For each=move || results.get().into_iter().enumerate() key=|r| r.clone() children=move |(i, (node, name, plan))| {
+                <For each=move || found.shown.get().into_iter().enumerate() key=|r| r.clone() children=move |(i, (node, name, plan))| {
                     let glyph = match node {
                         PlanNode::Task(_) => "▬",
                         PlanNode::Milestone(_) => "◇",
@@ -1514,9 +1489,9 @@ pub fn SearchWindow(
                         <li>
                             <button
                                 type="button"
-                                class:at=move || highlighted.get() == i
+                                class:at=move || found.is_at(i)
                                 on:click=move |_| on_found.run(node)
-                                on:pointerenter=move |_| highlighted.set(i)
+                                on:pointerenter=move |_| found.at.set(i)
                             >
                                 <span class="glyph">{glyph}</span>
                                 {name}

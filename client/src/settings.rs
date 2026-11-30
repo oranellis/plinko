@@ -379,21 +379,7 @@ fn People(plan: ShortId) -> impl IntoView {
     let open = RwSignal::new(false);
     crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
     let offered = Memo::new(move |_| {
-        let typed = typed.get();
-        let mut found: Vec<(i32, (Uuid, String))> = outside
-            .get()
-            .into_iter()
-            .filter_map(|p| {
-                let score = match typed.trim().is_empty() {
-                    true => Some(0),
-                    false => crate::fuzzy::score(&typed, &p.1),
-                };
-                score.map(|score| (score, p))
-            })
-            .collect();
-        // best first, keeping the names in order between equals
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        found.into_iter().map(|(_, p)| p).collect::<Vec<_>>()
+        typed.with(|typed| outside.with(|all| crate::fuzzy::ranked(typed, all, |p| &p.1)))
     });
     let add = move |id: Uuid| {
         sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));

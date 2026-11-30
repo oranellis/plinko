@@ -8,6 +8,7 @@ use crate::{
     icons::{Icon, IconKind},
     nav::{Availability, PlanTab, Route},
     popup::{Popup, use_open_popup},
+    searchlist::SearchList,
     ui::{Modal, use_sync},
 };
 // }}}
@@ -48,15 +49,12 @@ pub fn Finder() -> impl IntoView {
 fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
     let open_popup = use_open_popup();
     let sync = use_sync();
-    let filter = RwSignal::new(String::new());
     let input = NodeRef::<leptos::html::Input>::new();
-    let list = NodeRef::<leptos::html::Ul>::new();
     Effect::new(move |_| {
         if let Some(input) = input.get() {
             let _ = input.focus();
         }
     });
-    let at = RwSignal::new(0usize);
     let places = Memo::new(move |_| {
         let me = sync
             .me
@@ -113,19 +111,12 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
         places
     });
     // the best matches first, pages before plans when they match as well
-    let results = Memo::new(move |_| {
-        let wanted = filter.get();
-        let mut found: Vec<(i32, usize, Place)> = places.with(|p| {
-            p.iter()
-                .enumerate()
-                .filter_map(|(i, p)| Some((crate::fuzzy::score(&wanted, &p.name)?, i, p.clone())))
-                .collect()
-        });
-        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        found.into_iter().map(|(_, _, p)| p).collect::<Vec<_>>()
+    let found = SearchList::new(move |typed| {
+        places.with(|all| crate::fuzzy::ranked(typed, all, |p| &p.name))
     });
     let click_at = move || {
-        let link = list
+        let link = found
+            .list
             .get_untracked()
             .and_then(|l| l.query_selector("a.at").ok().flatten())
             .and_then(|a| a.dyn_into::<web_sys::HtmlElement>().ok());
@@ -140,36 +131,18 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 class="search"
                 node_ref=input
                 placeholder="Pages and plans…"
-                prop:value=move || filter.get()
-                class:nothing=move || !filter.with(String::is_empty) && results.with(Vec::is_empty)
-                on:input=move |ev| {
-                    at.set(0);
-                    filter.set(event_target_value(&ev));
-                }
+                prop:value=move || found.typed.get()
+                class:nothing=move || !found.typed.with(String::is_empty) && found.shown.with(Vec::is_empty)
+                on:input=move |ev| found.input(&ev)
                 on:keydown=move |ev| {
-                    let count = results.with(Vec::len);
-                    match ev.key().as_str() {
-                        "ArrowDown" if count > 0 => {
-                            ev.prevent_default();
-                            at.update(|a| *a = (*a + 1).min(count - 1));
-                        }
-                        "ArrowUp" => {
-                            ev.prevent_default();
-                            at.update(|a| *a = a.saturating_sub(1));
-                        }
-                        "Enter" => {
-                            ev.prevent_default();
-                            click_at();
-                        }
-                        _ => {}
-                    }
+                    found.key(&ev, |_| click_at());
                 }
             />
-            <ul class="results" node_ref=list>
-                <Show when=move || results.with(Vec::is_empty)>
+            <ul class="results" node_ref=found.list>
+                <Show when=move || found.shown.with(Vec::is_empty)>
                     <li class="none">"No results"</li>
                 </Show>
-                <For each=move || results.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone(), p.popup) children=move |(i, place)| {
+                <For each=move || found.shown.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone(), p.popup) children=move |(i, place)| {
                     let plan = matches!(place.to, Route::Plan(..));
                     let popup = place.popup;
                     let mine = place.mine;
@@ -178,7 +151,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                         <li>
                             <a
                                 href=place.to.path()
-                                class:at=move || at.get() == i
+                                class:at=move || found.is_at(i)
                                 on:click=move |ev| {
                                     if all {
                                         crate::views::open_view(crate::views::ViewOptions { mine, split: false });
@@ -189,7 +162,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                                     }
                                     on_close.run(());
                                 }
-                                on:pointerenter=move |_| at.set(i)
+                                on:pointerenter=move |_| found.at.set(i)
                             >
                                 <span class="glyph"><Icon kind=place.icon size=14 /></span>
                                 {place.name}

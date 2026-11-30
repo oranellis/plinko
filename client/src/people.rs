@@ -864,17 +864,7 @@ fn Members(
 ) -> impl IntoView {
     let typed = RwSignal::new(String::new());
     let shown = Memo::new(move |_| {
-        let typed = typed.get();
-        let all = people.get();
-        if typed.trim().is_empty() {
-            return all;
-        }
-        let mut found: Vec<(i32, Person)> = all
-            .into_iter()
-            .filter_map(|p| Some((crate::fuzzy::score(&typed, &p.name)?, p)))
-            .collect();
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        found.into_iter().map(|(_, p)| p).collect()
+        typed.with(|typed| people.with(|all| crate::fuzzy::ranked(typed, all, |p| &p.name)))
     });
     let flip = move |id: Uuid| {
         members.update(|m| {

@@ -33,6 +33,7 @@ mod plans;
 mod popup;
 mod preferences;
 mod rulecalendar;
+mod searchlist;
 mod settings;
 mod shell;
 mod sync;

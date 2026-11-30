@@ -7,7 +7,7 @@ use plinko::{
 };
 use uuid::Uuid;
 
-use crate::{fuzzy, ui::use_sync};
+use crate::{fuzzy::ranked, searchlist::SearchList, ui::use_sync};
 // }}}
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,19 +58,6 @@ fn group_rows(t: &Tenant, plan: ShortId) -> Vec<GroupRow> {
     rows
 }
 
-/// Best match first, or all of them in order with nothing typed
-fn ranked<T: Clone>(typed: &str, all: &[T], name: impl Fn(&T) -> &str) -> Vec<T> {
-    if typed.trim().is_empty() {
-        return all.to_vec();
-    }
-    let mut scored: Vec<(i32, usize, T)> = all
-        .iter()
-        .enumerate()
-        .filter_map(|(i, item)| Some((fuzzy::score(typed, name(item))?, i, item.clone())))
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, item)| item).collect()
-}
 // }}}
 
 /// The cursor is at the start of the field's text, with nothing selected
@@ -96,8 +83,6 @@ pub fn CollectionWindow(
     let sync = use_sync();
     let group = RwSignal::new(start.as_ref().and_then(|c| c.group));
     let tags = RwSignal::new(start.map(|c| c.tags).unwrap_or_default());
-    let (group_text, tag_text) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
-    let (group_at, tag_at) = (RwSignal::new(0usize), RwSignal::new(0usize));
     let tag_box = NodeRef::<html::Input>::new();
     let group_box = NodeRef::<html::Input>::new();
     let all_groups = Memo::new(move |_| {
@@ -105,10 +90,8 @@ pub fn CollectionWindow(
             .with(|t| t.as_ref().map(|t| group_rows(t, plan)))
             .unwrap_or_default()
     });
-    let groups = Memo::new(move |_| {
-        let typed = group_text.get();
-        all_groups.with(|all| ranked(&typed, all, |g| &g.name))
-    });
+    let groups =
+        SearchList::new(move |typed| all_groups.with(|all| ranked(typed, all, |g| &g.name)));
     // the tags someone in the plan has, less those picked
     let all_tags = Memo::new(move |_| {
         sync.tenant
@@ -131,8 +114,7 @@ pub fn CollectionWindow(
             })
             .unwrap_or_default()
     });
-    let offered = Memo::new(move |_| {
-        let typed = tag_text.get();
+    let offered = SearchList::new(move |typed| {
         let picked = tags.get();
         let open: Vec<(Uuid, String)> = all_tags.with(|all| {
             all.iter()
@@ -140,7 +122,7 @@ pub fn CollectionWindow(
                 .cloned()
                 .collect()
         });
-        ranked(&typed, &open, |t| &t.1)
+        ranked(typed, &open, |t| &t.1)
     });
     let chosen = Memo::new(move |_| Collection::new(group.get(), tags.get()));
     let members = Memo::new(move |_| {
@@ -174,23 +156,17 @@ pub fn CollectionWindow(
     };
     let pick_group = move |id: Option<Uuid>| {
         group.set(id);
-        group_text.set(String::new());
-        group_at.set(0);
+        groups.reset();
         if let Some(input) = tag_box.get_untracked() {
             let _ = input.focus();
         }
     };
     let add_tag = move |id: Uuid| {
         tags.update(|t| t.push(id));
-        tag_text.set(String::new());
-        tag_at.set(0);
+        offered.reset();
         if let Some(input) = tag_box.get_untracked() {
             let _ = input.focus();
         }
-    };
-    // arrows move through a list, which ends at its last row
-    let step = |at: RwSignal<usize>, count: usize, by: isize| {
-        at.update(|i| *i = i.saturating_add_signed(by).min(count.saturating_sub(1)));
     };
     // tab goes between the two searches only, as the arrows move through their lists
     let to = |input: NodeRef<html::Input>| {
@@ -207,19 +183,9 @@ pub fn CollectionWindow(
             ev.prevent_default();
             done();
         }
-        "Enter" => {
-            ev.prevent_default();
-            let row = groups.with(|g| g.get(group_at.get_untracked()).cloned());
-            if let Some(row) = row {
-                pick_group(row.id);
-            }
+        _ => {
+            groups.key(&ev, |row| pick_group(row.id));
         }
-        "ArrowDown" | "ArrowUp" => {
-            ev.prevent_default();
-            let by = if ev.key() == "ArrowDown" { 1 } else { -1 };
-            step(group_at, groups.with(Vec::len), by);
-        }
-        _ => {}
     };
     let on_tag_key = move |ev: web_sys::KeyboardEvent| match ev.key().as_str() {
         "Tab" => {
@@ -227,16 +193,11 @@ pub fn CollectionWindow(
             to(group_box);
         }
         // with nothing typed, enter takes the collection as it is
-        "Enter" if ev.ctrl_key() || ev.meta_key() || tag_text.with_untracked(String::is_empty) => {
+        "Enter"
+            if ev.ctrl_key() || ev.meta_key() || offered.typed.with_untracked(String::is_empty) =>
+        {
             ev.prevent_default();
             done();
-        }
-        "Enter" => {
-            ev.prevent_default();
-            let best = offered.with(|o| o.get(tag_at.get_untracked()).map(|(id, _)| *id));
-            if let Some(id) = best {
-                add_tag(id);
-            }
         }
         // at the start of the text, the tag before the cursor goes, as in an address field
         "Backspace" if at_start(&ev) => {
@@ -245,12 +206,9 @@ pub fn CollectionWindow(
                 t.pop();
             });
         }
-        "ArrowDown" | "ArrowUp" => {
-            ev.prevent_default();
-            let by = if ev.key() == "ArrowDown" { 1 } else { -1 };
-            step(tag_at, offered.with(Vec::len), by);
+        _ => {
+            offered.key(&ev, |(id, _)| add_tag(id));
         }
-        _ => {}
     };
     request_animation_frame(move || {
         if let Some(input) = group_box.get_untracked() {
@@ -267,23 +225,20 @@ pub fn CollectionWindow(
                         class="search"
                         placeholder="Search groups…"
                         node_ref=group_box
-                        prop:value=move || group_text.get()
-                        on:input=move |ev| {
-                            group_text.set(event_target_value(&ev));
-                            group_at.set(0);
-                        }
+                        prop:value=move || groups.typed.get()
+                        on:input=move |ev| groups.input(&ev)
                         on:keydown=on_group_key
                     />
-                    <ul class="picklist">
-                        {move || groups.get().into_iter().enumerate().map(|(i, row)| {
+                    <ul class="picklist" node_ref=groups.list>
+                        {move || groups.shown.get().into_iter().enumerate().map(|(i, row)| {
                             let id = row.id;
-                            let indent = if group_text.with(String::is_empty) { row.depth } else { 0 };
+                            let indent = if groups.typed.with(String::is_empty) { row.depth } else { 0 };
                             view! {
                                 <li>
                                     <button
                                         type="button"
                                         tabindex="-1"
-                                        class:at=move || group_at.get() == i
+                                        class:at=move || groups.is_at(i)
                                         class:on=move || group.get() == id
                                         style=format!("padding-left:{}px", 8 + indent * 16)
                                         on:click=move |_| pick_group(id)
@@ -306,23 +261,20 @@ pub fn CollectionWindow(
                             class="search"
                             placeholder=move || if tags.with(Vec::is_empty) { "Type to find a tag…" } else { "Another tag…" }
                             node_ref=tag_box
-                            prop:value=move || tag_text.get()
-                            on:input=move |ev| {
-                                tag_text.set(event_target_value(&ev));
-                                tag_at.set(0);
-                            }
+                            prop:value=move || offered.typed.get()
+                            on:input=move |ev| offered.input(&ev)
                             on:keydown=on_tag_key
                         />
                     </div>
-                    <ul class="picklist">
-                        {move || offered.get().into_iter().enumerate().map(|(i, (id, name))| view! {
+                    <ul class="picklist" node_ref=offered.list>
+                        {move || offered.shown.get().into_iter().enumerate().map(|(i, (id, name))| view! {
                             <li>
-                                <button type="button" tabindex="-1" class:at=move || tag_at.get() == i && !tag_text.with(String::is_empty) on:click=move |_| add_tag(id)>
+                                <button type="button" tabindex="-1" class:at=move || offered.is_at(i) && !offered.typed.with(String::is_empty) on:click=move |_| add_tag(id)>
                                     {name}
                                 </button>
                             </li>
                         }).collect_view()}
-                        <Show when=move || offered.with(Vec::is_empty)>
+                        <Show when=move || offered.shown.with(Vec::is_empty)>
                             <li class="none">{move || if all_tags.with(Vec::is_empty) { "Nobody in the plan has a tag" } else { "No other tags match" }}</li>
                         </Show>
                     </ul>

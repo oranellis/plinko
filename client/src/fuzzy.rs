@@ -1,5 +1,22 @@
 //! Fuzzy name matching: the typed letters in order, not necessarily adjacent.
 
+// ranked {{{
+/// Those whose name matches what is typed, best first, ties in their given order; all of them
+/// while nothing is typed
+pub fn ranked<T: Clone>(typed: &str, all: &[T], name: impl Fn(&T) -> &str) -> Vec<T> {
+    if typed.trim().is_empty() {
+        return all.to_vec();
+    }
+    let mut scored: Vec<(i32, usize, T)> = all
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| Some((score(typed, name(item))?, i, item.clone())))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, item)| item).collect()
+}
+// }}}
+
 // score {{{
 /// Higher is better; `None` when `typed`'s letters are not all in `name` in order. Case and
 /// spaces in `typed` are ignored.
