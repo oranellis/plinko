@@ -847,7 +847,13 @@ fn WeekPresets(week: RwSignal<[u8; 7]>, max: u8) -> impl IntoView {
                     .flatten()
                     .is_some()
             });
-        if typing {
+        // an open date picker or list has the keys, until escape leaves it
+        let nested = document()
+            .query_selector(".popover")
+            .ok()
+            .flatten()
+            .is_some();
+        if typing || nested {
             return;
         }
         match ev.key().as_str() {
