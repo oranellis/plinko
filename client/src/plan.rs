@@ -39,6 +39,8 @@ use crate::{
 
 /// How far the toolbar's colour fades into the chart's header past its buttons, as in the CSS
 pub const FADE: f64 = 14.0;
+/// The most a search lists
+const SEARCH_RESULTS: usize = 100;
 
 // types {{{
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1356,6 +1358,8 @@ pub fn SearchWindow(
                         .then(a.2.cmp(&b.2))
                         .then(a.1.id().cmp(&b.1.id()))
                 });
+                // the best only, as every plan's items are more than a list can draw quickly
+                found.truncate(SEARCH_RESULTS);
                 Some(
                     found
                         .into_iter()
