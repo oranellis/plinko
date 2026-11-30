@@ -747,6 +747,7 @@ fn RuleForm(
             // the rest of the rule once it has a day to start on
             <Show when=move || default || draft.start.get().is_some()>
                 <Show when=move || kind.get() == "weekly">
+                    <WeekPresets week=draft.week max=max />
                     <div class="weekrow">
                         {(0..7).map(|i| view! {
                             <div class="field">
@@ -814,6 +815,56 @@ fn RuleForm(
                 <button type="submit" class="primary" disabled=move || !default && !draft.ready()>"Save"</button>
             </div>
         </form>
+    }
+}
+// }}}
+
+// WeekPresets {{{
+/// Sets every day of the week at once. "All" gives each day the highest level already on one,
+/// or the most there is.
+#[component]
+fn WeekPresets(week: RwSignal<[u8; 7]>, max: u8) -> impl IntoView {
+    use wasm_bindgen::JsCast;
+    let set = move |weekdays_only: bool| {
+        week.update(|w| {
+            let level = w.iter().copied().max().filter(|l| *l > 0).unwrap_or(max);
+            for (i, day) in w.iter_mut().enumerate() {
+                *day = if weekdays_only && i >= 5 { 0 } else { level };
+            }
+        });
+    };
+    let none = move || week.set([0; 7]);
+    crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
+        if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+            return;
+        }
+        let typing = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| t.closest("input, textarea, select").ok().flatten().is_some());
+        if typing {
+            return;
+        }
+        match ev.key().as_str() {
+            "a" => set(false),
+            "n" => none(),
+            "w" => set(true),
+            _ => return,
+        }
+        ev.prevent_default();
+    });
+    view! {
+        <div class="weekpresets">
+            <button type="button" class="plain" on:click=move |_| set(false)>
+                <crate::ui::KeyLabel text="All" key='a' />
+            </button>
+            <button type="button" class="plain" on:click=move |_| none()>
+                <crate::ui::KeyLabel text="None" key='n' />
+            </button>
+            <button type="button" class="plain" on:click=move |_| set(true)>
+                <crate::ui::KeyLabel text="Weekdays" key='w' />
+            </button>
+        </div>
     }
 }
 // }}}

@@ -465,6 +465,9 @@ button.pickday.on { outline: 2px solid var(--accent); outline-offset: -2px; colo
 /* the days of a rule being made */
 button.day.drafted { box-shadow: inset 0 0 0 2px #c8e63c; }
 .weekrow { display: grid; gap: 6px; }
+.weekpresets { display: flex; gap: 4px; }
+.weekpresets button { background: var(--soft); }
+.weekpresets button:hover { background: var(--raised); }
 .weekrow .field { grid-template-columns: 44px 1fr; align-items: center; }
 .rule-editor { overflow-x: hidden; }
 .rulepane.editing .rule-list, .rulepane.editing .rule-default { display: none; }
