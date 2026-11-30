@@ -36,17 +36,21 @@ pub fn Preferences() -> impl IntoView {
 fn Profile() -> impl IntoView {
     let sync = use_sync();
     let me = sync.me.get_untracked().map(|m| m.id).unwrap_or_default();
-    let (old_name, old_email) = sync
-        .tenant
-        .with_untracked(|t| {
-            let user = t.as_ref()?.users().get(&me)?;
-            Some((user.name().to_string(), user.email().to_string()))
-        })
-        .unwrap_or_default();
-    let name = RwSignal::new(old_name.clone());
-    let email = RwSignal::new(old_email.clone());
+    // as saved now, which a save since the page opened has changed
+    let saved = move || {
+        sync.tenant
+            .with_untracked(|t| {
+                let user = t.as_ref()?.users().get(&me)?;
+                Some((user.name().to_string(), user.email().to_string()))
+            })
+            .unwrap_or_default()
+    };
+    let (old_name, old_email) = saved();
+    let name = RwSignal::new(old_name);
+    let email = RwSignal::new(old_email);
     let save = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
+        let (old_name, old_email) = saved();
         let (name, email) = (name.get_untracked(), email.get_untracked());
         let patch = TenantLoginUserPatch {
             id: me,

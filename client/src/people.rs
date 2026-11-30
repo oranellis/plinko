@@ -688,7 +688,10 @@ pub fn PersonForm(which: Option<Uuid>, mode: FormMode, on_close: Callback<()>) -
                         role: (can_promote && *old_admin != admin.get_untracked()).then_some(role),
                         ..Default::default()
                     };
-                    sync.send(TenantUpdateType::User(Crud::Update(patch)));
+                    // nothing changed is nothing to send, solve and share
+                    if patch.name.is_some() || patch.email.is_some() || patch.role.is_some() {
+                        sync.send(TenantUpdateType::User(Crud::Update(patch)));
+                    }
                 }
                 if !sets_password {
                     on_close.run(());
@@ -817,12 +820,17 @@ fn GroupForm(
             Some(old) => {
                 let new_members = members.get_untracked();
                 let old_members: HashSet<Uuid> = old.members.iter().copied().collect();
-                TenantUpdateType::UserGroup(Crud::Update(TenantUserGroupPatch {
+                let patch = TenantUserGroupPatch {
                     id: old.id,
                     name: (old.name != name.get_untracked()).then(|| name.get_untracked()),
                     parent: (old.parent != parent.get_untracked()).then(|| parent.get_untracked()),
                     users: (old_members != new_members).then_some(new_members),
-                }))
+                };
+                if patch.name.is_none() && patch.parent.is_none() && patch.users.is_none() {
+                    on_close.run(());
+                    return;
+                }
+                TenantUpdateType::UserGroup(Crud::Update(patch))
             }
             None => TenantUpdateType::UserGroup(Crud::Add(NewTenantUserGroup {
                 id: Uuid::nil(),

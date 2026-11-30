@@ -362,11 +362,20 @@ fn Links(incoming: Signal<Vec<Link>>, send: Callback<BlockContent>) -> impl Into
 // helpers {{{
 /// Money is kept in minor units; shown as the main unit with two decimals
 fn shown(minor: i64) -> String {
-    format!("{}.{:02}", minor / 100, (minor % 100).abs())
+    let sign = if minor < 0 { "-" } else { "" };
+    let minor = minor.unsigned_abs();
+    format!("{sign}{}.{:02}", minor / 100, minor % 100)
 }
 
+/// A comma is the decimal point where there is no point, as some keyboards offer only a comma,
+/// and otherwise separates thousands
 fn parsed(text: &str) -> i64 {
-    let value: f64 = text.trim().parse().unwrap_or(0.0);
+    let text = text.trim();
+    let text = match text.contains('.') {
+        true => text.replace(',', ""),
+        false => text.replace(',', "."),
+    };
+    let value: f64 = text.parse().unwrap_or(0.0);
     (value * 100.0).round() as i64
 }
 // }}}
@@ -432,8 +441,13 @@ mod tests {
         assert_eq!(parsed("12.5"), 1250);
         assert_eq!(parsed(" 3 "), 300);
         assert_eq!(parsed("nonsense"), 0);
+        assert_eq!(parsed("12,50"), 1250);
+        assert_eq!(parsed("1,234.50"), 123450);
         assert_eq!(shown(1250), "12.50");
         assert_eq!(shown(5), "0.05");
+        assert_eq!(shown(-5), "-0.05");
+        assert_eq!(shown(-1250), "-12.50");
+        assert_eq!(parsed(&shown(-5)), -5);
     }
 
     #[test]
