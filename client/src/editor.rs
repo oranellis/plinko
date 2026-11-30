@@ -293,7 +293,7 @@ pub fn WorkersWindow(
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
             {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
             <BaseField plan=plan draft=draft open=pick_base workers=cursor keys=affine />
-            <Affinities plan=plan chosen=affinities keys=affine workers=cursor label=if task { "Task Affinity" } else { "Affinity" } />
+            <Affinities plan=plan chosen=affinities keys=affine workers=cursor label=if task { "Additional Affinities" } else { "Affinity" } />
         </div>
     }
 }
