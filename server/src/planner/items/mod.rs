@@ -1,3 +1,4 @@
+pub mod core;
 pub mod dependency;
 pub mod milestone;
 pub mod parent;

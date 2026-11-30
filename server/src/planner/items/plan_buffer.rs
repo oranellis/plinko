@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     common::{dates::DateRange, error::PlinkoResult},
     helpers::functions::check_id_match,
+    planner::items::core::{ItemCore, core_accessors},
     planner::items::{dependency::PlanNode, parent::Parent},
     planner::resources::affinity::{ItemAffinities, ItemAffinitiesPatch},
     traits::patch::Patchable,
@@ -15,9 +16,7 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlanBuffer {
-    id: Uuid,
-    parent: Parent,
-    dependencies: Vec<PlanNode>,
+    core: ItemCore,
     set_start_day: Option<NaiveDate>,
     duration: u32,
     #[serde(default)]
@@ -26,17 +25,7 @@ pub struct PlanBuffer {
 
 // impl PlanBuffer {{{
 impl PlanBuffer {
-    pub fn parent(&self) -> Parent {
-        self.parent
-    }
-
-    pub fn id(&self) -> &Uuid {
-        &self.id
-    }
-
-    pub fn dependencies(&self) -> &Vec<PlanNode> {
-        &self.dependencies
-    }
+    core_accessors!();
 
     pub fn set_start_day(&self) -> &Option<NaiveDate> {
         &self.set_start_day
@@ -54,9 +43,7 @@ impl PlanBuffer {
 impl From<NewPlanBuffer> for PlanBuffer {
     fn from(new: NewPlanBuffer) -> Self {
         Self {
-            id: new.id,
-            parent: new.parent,
-            dependencies: Vec::new(),
+            core: ItemCore::new(new.id, new.parent),
             set_start_day: None,
             duration: new.duration,
             affinities: ItemAffinities::default(),
@@ -68,7 +55,8 @@ impl Patchable<PlanBufferPatch> for PlanBuffer {
     fn apply_patch(&mut self, patch: PlanBufferPatch) -> PlinkoResult<()> {
         check_id_match(*self.id(), patch.id)?;
 
-        crate::traits::patch::take!(self, patch; parent, dependencies => PlanNode::merged, set_start_day, duration);
+        crate::traits::patch::take!(self.core, patch; parent, dependencies => PlanNode::merged);
+        crate::traits::patch::take!(self, patch; set_start_day, duration);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }

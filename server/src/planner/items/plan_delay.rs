@@ -6,6 +6,7 @@ use crate::helpers::double_option;
 use crate::{
     common::{dates::DateRange, error::PlinkoResult},
     helpers::functions::check_id_match,
+    planner::items::core::{ItemCore, core_accessors},
     planner::items::{dependency::PlanNode, parent::Parent},
     planner::resources::affinity::{ItemAffinities, ItemAffinitiesPatch},
     traits::patch::Patchable,
@@ -15,10 +16,8 @@ use crate::{
 /// A wait of `duration` calendar days from when its dependencies end; nothing else moves it
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlanDelay {
-    id: Uuid,
+    core: ItemCore,
     name: Option<String>,
-    parent: Parent,
-    dependencies: Vec<PlanNode>,
     duration: u32,
     #[serde(default)]
     affinities: ItemAffinities,
@@ -26,20 +25,10 @@ pub struct PlanDelay {
 
 // impl PlanDelay {{{
 impl PlanDelay {
-    pub fn id(&self) -> &Uuid {
-        &self.id
-    }
+    core_accessors!();
 
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
-    }
-
-    pub fn parent(&self) -> Parent {
-        self.parent
-    }
-
-    pub fn dependencies(&self) -> &Vec<PlanNode> {
-        &self.dependencies
     }
 
     pub fn affinities(&self) -> &ItemAffinities {
@@ -54,10 +43,8 @@ impl PlanDelay {
 impl From<NewPlanDelay> for PlanDelay {
     fn from(new: NewPlanDelay) -> Self {
         Self {
-            id: new.id,
+            core: ItemCore::new(new.id, new.parent),
             name: new.name.filter(|n| !n.is_empty()),
-            parent: new.parent,
-            dependencies: Vec::new(),
             duration: new.duration,
             affinities: ItemAffinities::default(),
         }
@@ -71,7 +58,8 @@ impl Patchable<PlanDelayPatch> for PlanDelay {
         if let Some(n) = patch.name {
             self.name = n.filter(|n| !n.is_empty());
         }
-        crate::traits::patch::take!(self, patch; parent, dependencies => PlanNode::merged, duration);
+        crate::traits::patch::take!(self.core, patch; parent, dependencies => PlanNode::merged);
+        crate::traits::patch::take!(self, patch; duration);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }

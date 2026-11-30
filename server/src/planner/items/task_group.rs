@@ -8,6 +8,7 @@ use crate::{
         error::PlinkoResult,
     },
     helpers::functions::check_id_match,
+    planner::items::core::{ItemCore, core_accessors},
     planner::items::{dependency::PlanNode, parent::Parent},
     planner::resources::data_block::DataBlocks,
     traits::patch::Patchable,
@@ -23,10 +24,8 @@ pub const EMPTY_DAYS: i64 = 3;
 /// last member's end
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TaskGroup {
-    id: Uuid,
+    core: ItemCore,
     name: String,
-    dependencies: Vec<PlanNode>,
-    parent: Parent,
     time_constraint: NodeConstraint,
     description: Option<String>,
     data: DataBlocks,
@@ -34,20 +33,10 @@ pub struct TaskGroup {
 
 // impl TaskGroup {{{
 impl TaskGroup {
-    pub fn id(&self) -> &Uuid {
-        &self.id
-    }
+    core_accessors!();
 
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub fn dependencies(&self) -> &Vec<PlanNode> {
-        &self.dependencies
-    }
-
-    pub fn parent(&self) -> Parent {
-        self.parent
     }
 
     pub fn time_constraint(&self) -> NodeConstraint {
@@ -74,10 +63,8 @@ impl TaskGroup {
 impl From<NewTaskGroup> for TaskGroup {
     fn from(new: NewTaskGroup) -> Self {
         Self {
-            id: new.id,
+            core: ItemCore::new(new.id, new.parent),
             name: new.name,
-            dependencies: Vec::new(),
-            parent: new.parent,
             time_constraint: NodeConstraint::default(),
             description: None,
             data: DataBlocks::default(),
@@ -88,7 +75,8 @@ impl From<NewTaskGroup> for TaskGroup {
 impl Patchable<TaskGroupPatch> for TaskGroup {
     fn apply_patch(&mut self, patch: TaskGroupPatch) -> PlinkoResult<()> {
         check_id_match(*self.id(), patch.id)?;
-        crate::traits::patch::take!(self, patch; name, dependencies => PlanNode::merged, parent, time_constraint);
+        crate::traits::patch::take!(self.core, patch; dependencies => PlanNode::merged, parent);
+        crate::traits::patch::take!(self, patch; name, time_constraint);
         Ok(())
     }
 }

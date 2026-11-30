@@ -11,6 +11,7 @@ use crate::{
         error::{PlinkoError, PlinkoResult},
     },
     helpers::functions::check_id_match,
+    planner::items::core::{ItemCore, core_accessors},
     planner::items::{dependency::PlanNode, parent::Parent},
     planner::resources::{
         affinity::{ItemAffinities, ItemAffinitiesPatch},
@@ -22,13 +23,11 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
-    id: Uuid,
+    core: ItemCore,
     name: String,
-    parent: Parent,
     /// Working days, in one unbroken run
     duration: u32,
     time_constraint: NodeConstraint,
-    dependencies: Vec<PlanNode>,
     /// Hours per day
     allocations: HashMap<Worker, Workload>,
     /// Only worked on days every one of them allows
@@ -44,6 +43,8 @@ pub struct Task {
 
 // impl Task {{{
 impl Task {
+    core_accessors!();
+
     /// Gives every worker it asks for or has recorded as `f` makes it, and whether any changed
     pub(crate) fn map_workers(&mut self, f: impl Fn(&Worker) -> Worker) -> bool {
         let mut changed = false;
@@ -86,10 +87,6 @@ impl Task {
         self.time_constraint
     }
 
-    pub fn dependencies(&self) -> &Vec<PlanNode> {
-        &self.dependencies
-    }
-
     pub fn allocations(&self) -> &HashMap<Worker, Workload> {
         &self.allocations
     }
@@ -113,25 +110,15 @@ impl Task {
     pub fn persistent_state(&self) -> PersistentState {
         self.persistent_state
     }
-
-    pub fn parent(&self) -> Parent {
-        self.parent
-    }
-
-    pub fn id(&self) -> &Uuid {
-        &self.id
-    }
 }
 
 impl From<NewTask> for Task {
     fn from(new: NewTask) -> Self {
         Self {
-            id: new.id,
+            core: ItemCore::new(new.id, new.parent),
             name: new.name,
-            parent: new.parent,
             duration: 1,
             time_constraint: NodeConstraint::default(),
-            dependencies: Vec::new(),
             allocations: HashMap::new(),
             affinities: ItemAffinities::default(),
             actual_workers: HashMap::new(),
@@ -149,7 +136,8 @@ impl Patchable<TaskPatch> for Task {
             return Err(PlinkoError::InvalidDuration);
         }
 
-        crate::traits::patch::take!(self, patch; name, parent, duration, time_constraint, dependencies => PlanNode::merged, allocations => current);
+        crate::traits::patch::take!(self.core, patch; parent, dependencies => PlanNode::merged);
+        crate::traits::patch::take!(self, patch; name, duration, time_constraint, allocations => current);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }
