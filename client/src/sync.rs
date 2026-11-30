@@ -14,7 +14,6 @@ use futures_util::{
 };
 use gloo_net::websocket::{Message, futures::WebSocket};
 use leptos::{prelude::*, task::spawn_local};
-use uuid::Uuid;
 use plinko::{
     codec,
     common::short_id::ShortId,
@@ -27,6 +26,7 @@ use plinko::{
     protocol::{ClientMessage, Created, Profile, ServerMessage},
     scheduler::state::TenantVolatileState,
 };
+use uuid::Uuid;
 // }}}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

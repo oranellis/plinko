@@ -805,7 +805,12 @@ fn workers_that_cannot_be_filled_still_take_new_hours() {
     let staff = |workers: &[(Worker, u8)]| {
         let patch = TaskPatch {
             id: task,
-            allocations: Some(workers.iter().map(|(w, hours)| (w.clone(), h(*hours))).collect()),
+            allocations: Some(
+                workers
+                    .iter()
+                    .map(|(w, hours)| (w.clone(), h(*hours)))
+                    .collect(),
+            ),
             ..Default::default()
         };
         let update = PlanUpdate::Task(Crud::Update(patch));
@@ -1564,7 +1569,11 @@ fn a_buffer_set_before_anything_else_counts_its_days_from_where_it_was_set() {
         set_start_day: Some(Some(d(8))),
         ..Default::default()
     })));
-    let next = world.task(1, &[(user(alice), 8)], &[after(PlanNode::PlanBuffer(buffer))]);
+    let next = world.task(
+        1,
+        &[(user(alice), 8)],
+        &[after(PlanNode::PlanBuffer(buffer))],
+    );
     world.saved = true;
     world.apply(TenantUpdateType::SetToday(d(10)));
     let state = world.solve();
@@ -1586,7 +1595,11 @@ fn a_past_date_on_a_milestone_holds_nothing_back() {
         time_constraint: Some(TimeConstraint::Earliest(d(1))),
         ..Default::default()
     })));
-    let next = world.task(1, &[(user(alice), 8)], &[after(PlanNode::Milestone(milestone))]);
+    let next = world.task(
+        1,
+        &[(user(alice), 8)],
+        &[after(PlanNode::Milestone(milestone))],
+    );
     let state = world.solve();
     assert_eq!(span(&state, next), (d(3), d(4)));
 }
