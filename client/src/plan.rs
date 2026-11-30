@@ -699,9 +699,15 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     // a new item is a draft beside the open item, added to the plan only when saved
     let add = move |kind: Kind| {
         guard.then(Callback::new(move |()| {
+            // with nothing open, a single selected group takes it
+            let group = chosen
+                .get_untracked()
+                .filter(|n| matches!(n, PlanNode::TaskGroup(_)))
+                .filter(|_| also.with_untracked(Vec::is_empty));
             let open = node
                 .get_untracked()
-                .filter(|_| adding.get_untracked().is_none());
+                .filter(|_| adding.get_untracked().is_none())
+                .or(group);
             let parent = sync.tenant.with_untracked(|t| {
                 let p = t.as_ref()?.plans().get(&plan)?;
                 Some(card::beside(p, open))
