@@ -42,7 +42,10 @@ Decisions for the web client and the server it talks to. The scheduler is in `sc
 - The schedule is the costly part. It runs off the actor in a blocking task and coalesces: updates
   that arrive during a solve are covered by the next one. Data updates go out at once, the schedule
   follows tagged with the sequence number it reflects, and clients show it as recalculating
-  meanwhile. The schedule is tenant wide, so each client is sent only the slice it may see.
+  meanwhile. The schedule is tenant wide, so each client is sent only the slice it may see. After
+  a snapshot or a resume the slice goes whole; from then on each solve sends what changed since
+  the schedule the client was last sent (items by id, people's days by date), tagged with that
+  schedule's seq, and a client that holds another resyncs.
 - A client that loses the link reconnects with backoff (1 s doubling to 30 s, randomised), at
   once when the browser comes back online or the page is shown again. It asks to resume from the
   last update it has: the server replays what it missed, filtered as live broadcasts are, instead
@@ -90,8 +93,6 @@ Decisions for the web client and the server it talks to. The scheduler is in `sc
 All five steps are built: serde and the `wasm32` check (`check.sh`), the benchmark, the SQLite store
 (`server/src/store`), the server (`server/src/net`) and the client (`client/`). Left to do:
 
-- The schedule is sent whole to every client after each solve (about 300 KiB at a thousand tasks),
-  which could be sent as a difference.
 - Dragging bars on the Gantt, and the data blocks of tasks, are not in the client.
 - Reverting a change, and a history view, need the log exposed to the client.
 - Brute force limits on login, and a way to make a tenant without the environment variables.

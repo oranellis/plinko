@@ -1,5 +1,9 @@
 // modules {{{
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -10,6 +14,7 @@ use chrono::NaiveDate;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::BodyExt;
 use plinko::{
+    availability::workload::Workload,
     codec,
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
@@ -18,10 +23,14 @@ use plinko::{
         user::{NewTenantLoginUser, Role, TenantLoginUser},
     },
     net::{actor, http},
-    planner::items::{parent::Parent, task::NewTask},
+    planner::items::{
+        parent::Parent,
+        task::{NewTask, TaskPatch, Worker},
+    },
     planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
-    protocol::{ClientMessage, Resume, ServerMessage, plans_digest},
+    protocol::{ClientMessage, Created, Resume, ServerMessage, plans_digest},
+    scheduler::state::TenantVolatileState,
     store::Store,
 };
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
@@ -415,7 +424,7 @@ async fn updates_are_applied_in_order_and_shared_with_those_who_may_see_them() {
         .expect("the admin is sent the plan");
     while !matches!(
         next(&mut other).await,
-        ServerMessage::Schedule { seq: 2, .. }
+        ServerMessage::Schedule { seq: 2, .. } | ServerMessage::ScheduleChanges { seq: 2, .. }
     ) {}
     assert!(quiet(&mut other).await);
 
@@ -505,7 +514,7 @@ async fn starring_a_plan_is_only_shared_with_those_who_may_see_it() {
     loop {
         match next(&mut other).await {
             ServerMessage::Update { seq: 4, .. } => break,
-            ServerMessage::Schedule { .. } => {}
+            ServerMessage::Schedule { .. } | ServerMessage::ScheduleChanges { .. } => {}
             _ => panic!("the member was sent the star or a snapshot"),
         }
     }
@@ -636,7 +645,7 @@ async fn a_burst_of_updates_ends_with_a_schedule_for_the_last() {
     // the schedule can trail, but it gets there
     while !matches!(
         next(&mut socket).await,
-        ServerMessage::Schedule { seq: 10, .. }
+        ServerMessage::Schedule { seq: 10, .. } | ServerMessage::ScheduleChanges { seq: 10, .. }
     ) {}
 }
 // }}}
@@ -978,5 +987,143 @@ async fn a_client_too_far_behind_or_from_before_a_snapshot_gets_a_snapshot() {
         panic!("as far back as the limit resumes");
     };
     assert_eq!(updates.len() as u64, actor::LONGEST_RESUME);
+}
+// }}}
+
+// helpers {{{
+/// Reads until the schedule is for `seq` or later, taking changes as the client does, and says
+/// how many changes it took
+async fn follow(
+    socket: &mut Socket,
+    schedule: &mut Option<(u64, TenantVolatileState)>,
+    seq: u64,
+) -> usize {
+    let mut changed = 0;
+    while schedule.as_ref().is_none_or(|(at, _)| *at < seq) {
+        match next(socket).await {
+            ServerMessage::Schedule { seq, schedule: s } => *schedule = Some((seq, *s)),
+            ServerMessage::ScheduleChanges { base, seq, changes } => {
+                let (at, held) = schedule.as_mut().expect("changes follow a whole schedule");
+                assert_eq!(*at, base);
+                held.apply_changes(*changes);
+                *at = seq;
+                changed += 1;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// The id of what request `request` made
+async fn made(socket: &mut Socket, request: u32) -> Uuid {
+    loop {
+        if let ServerMessage::Ack {
+            request: r,
+            created: Some(Created::Item(id)),
+            ..
+        } = next(socket).await
+            && r == request
+        {
+            return id;
+        }
+    }
+}
+// }}}
+
+// a_schedule_sent_as_changes_ends_as_the_whole_one_would {{{
+#[tokio::test]
+async fn a_schedule_sent_as_changes_ends_as_the_whole_one_would() {
+    let server = server().await;
+    let Shared {
+        address,
+        mut admin,
+        plan,
+        member,
+        member_token,
+    } = shared(&server).await;
+    // the member works in this plan, the admin in one the member does not see
+    let new = NewPlan {
+        id: ShortId::new(),
+        name: "Hidden".to_string(),
+    };
+    send(
+        &mut admin,
+        3,
+        TenantUpdateType::Plan(PlanTenantUpdate::Add(new)),
+    )
+    .await;
+    assert_eq!(answer(&mut admin, 3).await.0, Ok(3));
+    let hidden = *server
+        .handle
+        .store
+        .load()
+        .unwrap()
+        .0
+        .plans()
+        .keys()
+        .find(|p| **p != plan)
+        .unwrap();
+    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: member }));
+    let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+    send(&mut admin, 4, update).await;
+    assert_eq!(answer(&mut admin, 4).await.0, Ok(4));
+    let mut other = connect(address, &member_token).await.unwrap();
+    let mut followed = None;
+    follow(&mut other, &mut followed, 4).await;
+
+    let in_plan =
+        |plan, update| TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+    let mut request = 4;
+    let mut tasks = Vec::new();
+    for plan in [plan, hidden, plan, hidden] {
+        request += 1;
+        let new = PlanUpdate::Task(Crud::Add(NewTask {
+            id: Uuid::nil(),
+            name: "Task".to_string(),
+            parent: Parent::Plan,
+        }));
+        send(&mut admin, request, in_plan(plan, new)).await;
+        tasks.push((plan, made(&mut admin, request).await));
+    }
+    for days in [3, 5, 2] {
+        for (plan, task) in &tasks {
+            request += 1;
+            let worker = if *plan == hidden {
+                server.admin
+            } else {
+                member
+            };
+            let patch = TaskPatch {
+                id: *task,
+                duration: Some(days),
+                allocations: Some(HashMap::from([(
+                    Worker::User(worker),
+                    Workload::new_const(4),
+                )])),
+                ..Default::default()
+            };
+            send(
+                &mut admin,
+                request,
+                in_plan(*plan, PlanUpdate::Task(Crud::Update(patch))),
+            )
+            .await;
+            answer(&mut admin, request).await.0.unwrap();
+        }
+    }
+    let last = u64::from(request);
+    assert!(follow(&mut other, &mut followed, last).await > 0);
+
+    let mut fresh = connect(address, &member_token).await.unwrap();
+    let mut whole = None;
+    follow(&mut fresh, &mut whole, last).await;
+    assert_eq!(followed, whole);
+    let (_, schedule) = whole.unwrap();
+    assert_eq!(schedule.plans.keys().collect::<Vec<_>>(), vec![&plan]);
+    // the hidden plan's work is there, unnamed
+    let days = schedule.users[&server.admin].assignments.values().flatten();
+    let plans: HashSet<ShortId> = days.map(|a| a.plan).collect();
+    assert_eq!(plans, HashSet::from([ShortId::default()]));
 }
 // }}}

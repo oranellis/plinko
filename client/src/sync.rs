@@ -344,6 +344,20 @@ impl Sync {
                 self.seq.set(seq);
             }
             ServerMessage::Schedule { seq, schedule } => self.schedule.set(Some((seq, *schedule))),
+            ServerMessage::ScheduleChanges { base, seq, changes } => {
+                let merged = self.schedule.try_update(|schedule| match schedule {
+                    Some((at, schedule)) if *at == base => {
+                        schedule.apply_changes(*changes);
+                        *at = seq;
+                        true
+                    }
+                    _ => false,
+                });
+                // the copy is good, so resuming sends the whole schedule
+                if merged != Some(true) {
+                    self.resync.set_value(true);
+                }
+            }
             ServerMessage::Heartbeat => {}
             ServerMessage::Ack {
                 request, created, ..

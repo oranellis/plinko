@@ -1,6 +1,9 @@
 // modules{{{
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    hash::Hash,
+};
 
 use chrono::NaiveDate;
 use uuid::Uuid;
@@ -32,15 +35,6 @@ impl TenantVolatileState {
     /// Work on hidden plans still takes people's hours, so it stays in their schedules with no
     /// plan or task named
     pub fn visible_to(&self, plans: &HashSet<ShortId>) -> Self {
-        let mut users = self.users.clone();
-        for schedule in users.values_mut() {
-            for assignment in schedule.assignments.values_mut().flatten() {
-                if !plans.contains(&assignment.plan) {
-                    assignment.plan = ShortId::default();
-                    assignment.task = Uuid::nil();
-                }
-            }
-        }
         Self {
             plans: self
                 .plans
@@ -48,7 +42,54 @@ impl TenantVolatileState {
                 .filter(|(id, _)| plans.contains(id))
                 .map(|(id, plan)| (*id, plan.clone()))
                 .collect(),
-            users,
+            users: self
+                .users
+                .iter()
+                .map(|(id, user)| (*id, user.visible_to(plans)))
+                .collect(),
+        }
+    }
+
+    /// What `earlier` needs to become this
+    pub fn changes_since(&self, earlier: &Self) -> ScheduleChanges {
+        let empty = PlanVolatileState::default();
+        let plans = self.plans.iter().filter_map(|(id, plan)| {
+            let before = earlier.plans.get(id);
+            (before != Some(plan))
+                .then(|| (*id, Some(plan.changes_since(before.unwrap_or(&empty)))))
+        });
+        let gone_plans = earlier
+            .plans
+            .keys()
+            .filter(|id| !self.plans.contains_key(id));
+        let nobody = UserSchedule::default();
+        let users = self.users.iter().filter_map(|(id, user)| {
+            let before = earlier.users.get(id);
+            (before != Some(user))
+                .then(|| (*id, Some(user.changes_since(before.unwrap_or(&nobody)))))
+        });
+        let gone_users = earlier
+            .users
+            .keys()
+            .filter(|id| !self.users.contains_key(id));
+        ScheduleChanges {
+            plans: plans.chain(gone_plans.map(|id| (*id, None))).collect(),
+            users: users.chain(gone_users.map(|id| (*id, None))).collect(),
+        }
+    }
+
+    pub fn apply_changes(&mut self, changes: ScheduleChanges) {
+        for (id, plan) in changes.plans {
+            match plan {
+                Some(plan) => plan.apply_to(self.plans.entry(id).or_default()),
+                None => drop(self.plans.remove(&id)),
+            }
+        }
+        for (id, user) in changes.users {
+            match user {
+                Some(user) => user.apply_to(self.users.entry(id).or_default()),
+                None => drop(self.users.remove(&id)),
+            }
         }
     }
 
@@ -85,7 +126,59 @@ impl TenantVolatileState {
 }
 // }}}
 
+// changed {{{
+/// By key, with `None` for what is gone
+type Changes<K, V> = HashMap<K, Option<V>>;
+
+fn changed<K: Copy + Eq + Hash, V: Clone + PartialEq>(
+    earlier: &HashMap<K, V>,
+    later: &HashMap<K, V>,
+) -> Changes<K, V> {
+    let gone = earlier.keys().filter(|k| !later.contains_key(k));
+    let differ = later.iter().filter(|(k, v)| earlier.get(k) != Some(v));
+    gone.map(|k| (*k, None))
+        .chain(differ.map(|(k, v)| (*k, Some(v.clone()))))
+        .collect()
+}
+
+fn merge<K: Eq + Hash, V>(into: &mut HashMap<K, V>, changes: Changes<K, V>) {
+    for (key, value) in changes {
+        match value {
+            Some(value) => into.insert(key, value),
+            None => into.remove(&key),
+        };
+    }
+}
+// }}}
+
 // TenantVolatileState supporting types {{{
+/// From one schedule to another, item by item and day by day, as a scheduling run moves only
+/// what an edit pushes along. `None` is a plan or person that is gone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScheduleChanges {
+    pub plans: HashMap<ShortId, Option<PlanChanges>>,
+    pub users: HashMap<Uuid, Option<UserChanges>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanChanges {
+    pub tasks: Changes<Uuid, task::VolatileState>,
+    pub task_groups: Changes<Uuid, task_group::VolatileState>,
+    pub milestones: Changes<Uuid, milestone::VolatileState>,
+    pub plan_buffers: Changes<Uuid, plan_buffer::VolatileState>,
+    pub plan_delays: Changes<Uuid, plan_delay::VolatileState>,
+    pub unscheduled: Changes<PlanNode, UnscheduledReason>,
+    pub targets: Changes<Uuid, TargetForecast>,
+    pub plan_end: Option<TargetForecast>,
+    pub constraint_violations: Changes<PlanNode, ConstraintViolation>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UserChanges {
+    pub assignments: BTreeMap<NaiveDate, Option<Vec<UserAssignment>>>,
+    pub bottleneck: f32,
+}
+
 /// Items that could not be scheduled are in `unscheduled` instead of the map for their kind
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlanVolatileState {
@@ -167,6 +260,61 @@ impl PlanVolatileState {
             .chain(milestones)
             .max()
     }
+
+    fn changes_since(&self, earlier: &Self) -> PlanChanges {
+        PlanChanges {
+            tasks: changed(&earlier.tasks, &self.tasks),
+            task_groups: changed(&earlier.task_groups, &self.task_groups),
+            milestones: changed(&earlier.milestones, &self.milestones),
+            plan_buffers: changed(&earlier.plan_buffers, &self.plan_buffers),
+            plan_delays: changed(&earlier.plan_delays, &self.plan_delays),
+            unscheduled: changed(&earlier.unscheduled, &self.unscheduled),
+            targets: changed(&earlier.targets, &self.targets),
+            plan_end: self.plan_end,
+            constraint_violations: changed(
+                &earlier.constraint_violations,
+                &self.constraint_violations,
+            ),
+        }
+    }
+}
+// }}}
+
+// impl PlanChanges {{{
+impl PlanChanges {
+    fn apply_to(self, plan: &mut PlanVolatileState) {
+        merge(&mut plan.tasks, self.tasks);
+        merge(&mut plan.task_groups, self.task_groups);
+        merge(&mut plan.milestones, self.milestones);
+        merge(&mut plan.plan_buffers, self.plan_buffers);
+        merge(&mut plan.plan_delays, self.plan_delays);
+        merge(&mut plan.unscheduled, self.unscheduled);
+        merge(&mut plan.targets, self.targets);
+        plan.plan_end = self.plan_end;
+        merge(&mut plan.constraint_violations, self.constraint_violations);
+    }
+}
+// }}}
+
+// impl UserChanges {{{
+impl UserChanges {
+    fn apply_to(self, user: &mut UserSchedule) {
+        for (day, assignments) in self.assignments {
+            match assignments {
+                Some(assignments) => drop(user.assignments.insert(day, assignments)),
+                None => drop(user.assignments.remove(&day)),
+            }
+        }
+        user.bottleneck = self.bottleneck;
+    }
+
+    fn visible_to(&self, plans: &HashSet<ShortId>) -> Self {
+        let mut changes = self.clone();
+        for assignment in changes.assignments.values_mut().flatten().flatten() {
+            assignment.hide_unless(plans);
+        }
+        changes
+    }
 }
 // }}}
 
@@ -191,11 +339,66 @@ impl ConstraintViolation {
 }
 // }}}
 
+// impl ScheduleChanges {{{
+impl ScheduleChanges {
+    /// As `TenantVolatileState::visible_to`, so changes to a slice made with the same plans give
+    /// the slice of the changed schedule
+    pub fn visible_to(&self, plans: &HashSet<ShortId>) -> Self {
+        Self {
+            plans: self
+                .plans
+                .iter()
+                .filter(|(id, _)| plans.contains(id))
+                .map(|(id, plan)| (*id, plan.clone()))
+                .collect(),
+            users: self
+                .users
+                .iter()
+                .map(|(id, user)| (*id, user.as_ref().map(|u| u.visible_to(plans))))
+                .collect(),
+        }
+    }
+}
+// }}}
+
 // impl UserSchedule {{{
 impl UserSchedule {
+    fn visible_to(&self, plans: &HashSet<ShortId>) -> Self {
+        let mut schedule = self.clone();
+        for assignment in schedule.assignments.values_mut().flatten() {
+            assignment.hide_unless(plans);
+        }
+        schedule
+    }
+
     pub fn booked_on(&self, day: NaiveDate) -> u32 {
         let assignments = self.assignments.get(&day).into_iter().flatten();
         assignments.map(|a| u32::from(a.hours.get())).sum()
+    }
+
+    fn changes_since(&self, earlier: &Self) -> UserChanges {
+        let gone = earlier.assignments.keys();
+        let gone = gone.filter(|day| !self.assignments.contains_key(day));
+        let differ = self.assignments.iter();
+        let differ = differ.filter(|(day, a)| earlier.assignments.get(day) != Some(a));
+        UserChanges {
+            assignments: gone
+                .map(|day| (*day, None))
+                .chain(differ.map(|(day, a)| (*day, Some(a.clone()))))
+                .collect(),
+            bottleneck: self.bottleneck,
+        }
+    }
+}
+// }}}
+
+// impl UserAssignment {{{
+impl UserAssignment {
+    fn hide_unless(&mut self, plans: &HashSet<ShortId>) {
+        if !plans.contains(&self.plan) {
+            self.plan = ShortId::default();
+            self.task = Uuid::nil();
+        }
     }
 }
 // }}}

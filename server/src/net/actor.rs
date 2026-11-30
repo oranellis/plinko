@@ -131,6 +131,8 @@ struct Connection {
     out: mpsc::Sender<ServerMessage>,
     /// Its client is too far behind or gone, so it is dropped once the command is done
     stalled: Cell<bool>,
+    /// The update of the schedule it was last sent, which the next can be sent as changes to
+    schedule: Cell<Option<u64>>,
 }
 
 struct Actor {
@@ -280,6 +282,7 @@ impl Actor {
             seq: *seq,
             schedule: Box::new(schedule),
         });
+        connection.schedule.set(Some(*seq));
     }
 
     fn subscribe(
@@ -300,6 +303,7 @@ impl Actor {
             token,
             out,
             stalled: Cell::new(false),
+            schedule: Cell::new(None),
         };
         let missed = resume.and_then(|r| self.missed(user, r));
         connection.send(match missed {
@@ -452,9 +456,26 @@ impl Actor {
         if let Some(Err(error)) = solution.map(|s| self.store.save_schedule(seq, &s)) {
             eprintln!("the schedule of update {seq} was not saved: {error}");
         }
+        let earlier = self.schedule.as_ref();
+        let changes = earlier.map(|(base, earlier)| (*base, schedule.changes_since(earlier)));
         self.schedule = Some((seq, schedule));
         for connection in self.connections.values() {
-            self.send_schedule(connection);
+            let Some((base, changes)) = changes
+                .as_ref()
+                .filter(|(base, _)| connection.schedule.get() == Some(*base))
+            else {
+                self.send_schedule(connection);
+                continue;
+            };
+            // what the client sees has not changed since it was sent the base, or it would have
+            // been sent a snapshot and the schedule again
+            let visible = self.tenant.visible_plans(&connection.user);
+            connection.send(ServerMessage::ScheduleChanges {
+                base: *base,
+                seq,
+                changes: Box::new(changes.visible_to(&visible)),
+            });
+            connection.schedule.set(Some(seq));
         }
     }
 }

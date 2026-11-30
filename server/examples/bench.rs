@@ -118,6 +118,8 @@ fn main() {
             TenantUpdateType::User(Crud::Update(patch)),
         );
     }
+    // the task in the middle of the first plan, and its days
+    let mut edited = None;
     for _ in 0..plans {
         let plan = ShortId::from_str_checked(&format!("plan{:04}", ids.0)).unwrap();
         ids.0 += 1;
@@ -169,9 +171,13 @@ fn main() {
                 let date = today + chrono::Days::new(30 + random.below(60));
                 TimeConstraint::Latest(date)
             });
+            let duration = 1 + random.below(4) as u32;
+            if i == per_plan / 2 && edited.is_none() {
+                edited = Some((plan, id, duration));
+            }
             let patch = TaskPatch {
                 id,
-                duration: Some(1 + random.below(4) as u32),
+                duration: Some(duration),
                 time_constraint: constraint.map(Into::into),
                 dependencies: Some(on),
                 allocations: Some(HashMap::from([(worker, hours)])),
@@ -228,5 +234,34 @@ fn main() {
     );
     let bytes = plinko::codec::encode(&state).unwrap();
     println!("schedule on the wire: {} KiB", bytes.len() / 1024);
+
+    // what a client is sent after one task is made a day longer, scheduled as the server does
+    let Some((plan, task, days)) = edited else {
+        return;
+    };
+    scheduler::schedule(&mut tenant);
+    let before = tenant.schedule().cloned().unwrap_or_default();
+    let patch = TaskPatch {
+        id: task,
+        duration: Some(days + 1),
+        ..Default::default()
+    };
+    let update = PlanUpdate::Task(Crud::Update(patch));
+    let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+    apply(&mut tenant, root, update);
+    scheduler::schedule(&mut tenant);
+    let after = tenant.schedule().cloned().unwrap_or_default();
+    let changes = after.changes_since(&before);
+    let tasks: usize = changes
+        .plans
+        .values()
+        .flatten()
+        .map(|p| p.tasks.len())
+        .sum();
+    let bytes = plinko::codec::encode(&changes).unwrap();
+    println!(
+        "changes after one edit: {} KiB, {tasks} tasks moved",
+        bytes.len() / 1024
+    );
 }
 // }}}

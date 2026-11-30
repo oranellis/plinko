@@ -11,7 +11,7 @@ use crate::{
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
     },
     planner::plan_update::PlanUpdate,
-    scheduler::state::TenantVolatileState,
+    scheduler::state::{ScheduleChanges, TenantVolatileState},
 };
 // }}}
 
@@ -48,6 +48,12 @@ pub enum ServerMessage {
     Schedule {
         seq: u64,
         schedule: Box<TenantVolatileState>,
+    },
+    /// What changed from the schedule for `base` the client was sent, which only applies to that
+    ScheduleChanges {
+        base: u64,
+        seq: u64,
+        changes: Box<ScheduleChanges>,
     },
     /// Sent every so often, so a client can tell a quiet link from a dead one and a proxy does
     /// not close it for being idle
