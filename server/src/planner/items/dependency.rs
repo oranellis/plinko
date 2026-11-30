@@ -51,13 +51,8 @@ impl PlanNode {
 
     /// Deduplicates, keeping first-seen order
     pub fn merged(nodes: Vec<PlanNode>) -> Vec<PlanNode> {
-        let mut out: Vec<PlanNode> = Vec::new();
-        for node in nodes {
-            if !out.contains(&node) {
-                out.push(node);
-            }
-        }
-        out
+        let mut seen = std::collections::HashSet::with_capacity(nodes.len());
+        nodes.into_iter().filter(|node| seen.insert(*node)).collect()
     }
 }
 // }}}

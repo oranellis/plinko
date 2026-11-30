@@ -30,6 +30,11 @@ use crate::{
 // constants {{{
 const COOKIE: &str = "plinko_session";
 const MIN_PASSWORD_LENGTH: usize = 8;
+/// Far more than any change a person makes, and little enough that no one change holds the
+/// tenant up
+const MAX_MESSAGE: usize = 1 << 20;
+/// Each hash takes tens of megabytes, so only this many at once
+const HASHES_AT_ONCE: usize = 4;
 // }}}
 
 #[derive(Clone)]
@@ -37,6 +42,7 @@ struct AppState {
     handle: Handle,
     /// Off only for local tests over plain HTTP
     secure_cookies: bool,
+    hashing: Arc<tokio::sync::Semaphore>,
 }
 
 // AppState supporting types {{{
@@ -61,6 +67,7 @@ pub fn router(handle: Handle, files: Option<PathBuf>, secure_cookies: bool) -> R
     let state = AppState {
         handle,
         secure_cookies,
+        hashing: Arc::new(tokio::sync::Semaphore::new(HASHES_AT_ONCE)),
     };
     let app = Router::new()
         .route("/api/login", post(login))
@@ -123,6 +130,15 @@ async fn blocking<T: Send + 'static>(
         .await
         .ok()?
 }
+
+/// `blocking`, waiting its turn among the others that hash a password
+async fn hashing<T: Send + 'static>(
+    state: &AppState,
+    call: impl FnOnce(&Store) -> crate::common::error::PlinkoResult<T> + Send + 'static,
+) -> Option<T> {
+    let _turn = state.hashing.acquire().await.ok()?;
+    blocking(&state.handle.store, call).await
+}
 // }}}
 
 // login {{{
@@ -136,7 +152,7 @@ async fn login(
     }
     let user = state.handle.user_by_email(login.email).await;
     let store = state.handle.store.clone();
-    let checked = blocking(&store, move |s| {
+    let checked = hashing(&state, move |s| {
         s.check_password(user.unwrap_or_default(), &login.password)
     })
     .await;
@@ -200,7 +216,7 @@ async fn password(
     let store = state.handle.store.clone();
     if target == me {
         let current = change.current.unwrap_or_default();
-        let checked = blocking(&store, move |s| s.check_password(me, &current)).await;
+        let checked = hashing(&state, move |s| s.check_password(me, &current)).await;
         if checked != Some(true) {
             return StatusCode::FORBIDDEN.into_response();
         }
@@ -208,7 +224,7 @@ async fn password(
         return StatusCode::FORBIDDEN.into_response();
     }
     let new = change.new;
-    let set = blocking(&store, move |s| {
+    let set = hashing(&state, move |s| {
         s.set_password(target, &new)?;
         s.end_sessions_of(target)
     })
@@ -250,7 +266,10 @@ async fn socket(
     let (Some(token), Some(user)) = (token(&headers), user_of(&state, &headers).await) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    upgrade.on_upgrade(move |socket| serve(state.handle, user, token, socket))
+    upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| serve(state.handle, user, token, socket))
 }
 // }}}
 
