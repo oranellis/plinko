@@ -94,12 +94,20 @@ pub fn AllPlans() -> impl IntoView {
                 })
             })
         };
+    // tracked, as the plan's page reads them, so the lines follow a change to the links
     let links = Callback::new(move |mark: Mark| {
-        let found = std::cell::RefCell::new(Vec::new());
-        with_plan(mark, &|plan, state| {
-            *found.borrow_mut() = gantt::links::links(plan, state, mark);
-        });
-        found.into_inner()
+        let Some(id) = owner(mark) else {
+            return Vec::new();
+        };
+        sync.schedule
+            .with(|schedule| {
+                sync.tenant.with(|t| {
+                    let plan = t.as_ref()?.plans().get(&id)?;
+                    let state = schedule.as_ref().and_then(|(_, s)| s.plans.get(&id));
+                    Some(gantt::links::links(plan, state, mark))
+                })
+            })
+            .unwrap_or_default()
     });
     let violation = Callback::new(move |mark: Mark| {
         let said = std::cell::RefCell::new(Vec::new());

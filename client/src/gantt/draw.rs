@@ -1,6 +1,8 @@
 //! Stateless chart painting, returning where everything landed for hit testing.
 
 // modules {{{
+use std::collections::{HashMap, HashSet};
+
 use crate::gantt::pen::Pen;
 use chrono::{Datelike, NaiveDate, Weekday};
 use plinko::planner::items::dependency::PlanNode;
@@ -136,8 +138,10 @@ struct Geometry {
 struct Marked {
     before: Vec<Mark>,
     after: Vec<Mark>,
-    /// Everything inside the hovered group
+    /// Everything inside the hovered group, in the order placed
     inside: Vec<Mark>,
+    /// The same, to look up
+    within: HashSet<Mark>,
     /// The group the edited item is in
     holds: Option<Mark>,
     chain: Vec<Mark>,
@@ -255,6 +259,18 @@ impl Marked {
             Some(staged) => (staged.before.clone(), staged.after.clone()),
             None => (before.collect(), after.collect()),
         };
+        // a group's block takes the lanes under its name over its days, and deeper; the lanes
+        // are used by others before and after it
+        let inside: Vec<Mark> = group
+            .map(|g| {
+                placed
+                    .iter()
+                    .filter(|p| p.lane > g.lane && p.lane < g.lane + g.lanes)
+                    .filter(|p| p.depth > g.depth && p.span.0 >= g.span.0 && p.span.1 <= g.span.1)
+                    .map(|p| p.mark)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             holds: frame.staged.and_then(|s| s.group),
             before,
@@ -262,16 +278,8 @@ impl Marked {
             chain: linked(Role::Chain)
                 .flat_map(|l| [mark_of(l.from), mark_of(l.to)])
                 .collect(),
-            // a group's block takes the lanes under its name
-            inside: group
-                .map(|g| {
-                    placed
-                        .iter()
-                        .filter(|p| p.lane > g.lane && p.lane < g.lane + g.lanes)
-                        .map(|p| p.mark)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            within: inside.iter().copied().collect(),
+            inside,
         }
     }
 }
@@ -297,7 +305,7 @@ fn border(frame: &Frame, mark: Mark, target: bool, marked: &Marked) -> Option<(S
         || frame.also.contains(&mark)
     {
         (HOVERED, 3.5)
-    } else if marked.inside.contains(&mark) || marked.holds == Some(mark) {
+    } else if marked.within.contains(&mark) || marked.holds == Some(mark) {
         (INSIDE, 3.0)
     } else if marked.before.contains(&mark) {
         (BEFORE, 3.0)
@@ -713,16 +721,23 @@ pub fn paint_marks(ctx: &Pen, frame: &Frame, labels: &[Label], by: (f64, f64)) {
         .into_iter()
         .flatten(),
     );
-    for list in [&marked.chain, &marked.inside, &marked.before, &marked.after] {
+    for list in [&marked.chain, &marked.before, &marked.after] {
         marks.extend(list.iter().copied());
     }
-    let mut seen: Vec<Mark> = Vec::new();
+    marks.extend(marked.inside.iter().copied());
+    // one pass over what is placed, as a hovered group can mark hundreds
+    let mut copies: HashMap<Mark, Vec<&Placed>> = marks.iter().map(|m| (*m, Vec::new())).collect();
+    for p in &frame.scene.arrangement.placed {
+        if let Some(found) = copies.get_mut(&p.mark) {
+            found.push(p);
+        }
+    }
+    let mut seen: HashSet<Mark> = HashSet::new();
     for mark in marks {
-        if seen.contains(&mark) {
+        if !seen.insert(mark) {
             continue;
         }
-        seen.push(mark);
-        for p in frame.scene.copies(mark) {
+        for p in copies.get(&mark).into_iter().flatten().copied() {
             let shape = Shape::of(frame, p);
             if !shape.shows(frame.width, frame.height) {
                 continue;

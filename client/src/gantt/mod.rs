@@ -35,6 +35,8 @@ const TAP_MOUSE: f64 = 4.0;
 const TAP_TOUCH: f64 = 10.0;
 /// Fraction of a flick's speed kept each frame
 const FRICTION: f64 = 0.85;
+/// A pan with no movement for this long before it is let go does not flick
+const STILL_MS: f64 = 100.0;
 // }}}
 
 /// An item whose handles show, and its picked dot: true for the right
@@ -315,7 +317,13 @@ pub fn Gantt(
         );
     });
 
-    let hit = move |x: f64, y: f64| hits.with_value(|h| h.hit(x, y));
+    // rows scrolled up under the header are hidden by it
+    let under_header = |y: f64| y < layout::HEADER_HEIGHT;
+    let hit = move |x: f64, y: f64| {
+        (!under_header(y))
+            .then(|| hits.with_value(|h| h.hit(x, y)))
+            .flatten()
+    };
     if let Some(probe) = probe {
         probe.set(Some(Callback::new(move |(x, y): (f64, f64)| {
             let canvas = canvas.try_get_untracked()??;
@@ -1041,7 +1049,11 @@ pub fn Gantt(
     let moved = move |ev: PointerEvent| {
         let (x, y) = (f64::from(ev.offset_x()), f64::from(ev.offset_y()));
         pointer.set((x, y));
-        shift.set(ev.shift_key() && !readonly);
+        // set only on a change, as each set redraws
+        let shifted = ev.shift_key() && !readonly;
+        if shift.get_untracked() != shifted {
+            shift.set(shifted);
+        }
         if drag.get_untracked().is_some() {
             return;
         }
@@ -1068,9 +1080,12 @@ pub fn Gantt(
                         .find(|(_, r)| shift::near(*r, x, y))
                         .map(|(m, _)| m)
                 });
-                nearby.set(found);
+                let found = found.filter(|_| !under_header(y));
+                if nearby.get_untracked() != found {
+                    nearby.set(found);
+                }
             }
-        } else {
+        } else if nearby.with_untracked(Option::is_some) {
             nearby.set(None);
         }
         if ev.pointer_type() == "mouse" {
@@ -1147,6 +1162,10 @@ pub fn Gantt(
                 .find(|(_, _, row)| row.contains(x, y))
                 .map(|(mark, name, _)| (*mark, name.contains(x, y)))
         });
+        let (person, plan_row) = match under_header(y) {
+            true => (None, None),
+            false => (person, plan_row),
+        };
         if let Some(who) = person {
             open_person.run(who);
         } else if let Some((mark, on_name)) = plan_row {
@@ -1218,7 +1237,9 @@ pub fn Gantt(
                             .map(|(m, _)| m)
                             .collect()
                     });
-                    inside.dedup();
+                    // a task split across people is there once for each
+                    let mut seen = std::collections::HashSet::new();
+                    inside.retain(|n| seen.insert(*n));
                     if let Some(on_box) = on_box {
                         on_box.run(inside);
                     }
@@ -1248,12 +1269,21 @@ pub fn Gantt(
             }
             return;
         }
-        let (tapped, velocity, generation) = gesture
+        let (tapped, released, velocity, generation) = gesture
             .try_update_value(|g| {
                 let limit = if g.touch { TAP_TOUCH } else { TAP_MOUSE };
-                let tap = g.touches.len() == 1 && g.travelled < limit;
-                g.touches.remove(&ev.pointer_id());
-                (tap, g.velocity, g.generation)
+                let count = g.touches.len();
+                // a press the chart did not take as a pan, like a drag let go, is not one
+                let released = g.touches.remove(&ev.pointer_id()).is_some();
+                let tap = released && count == 1 && g.travelled < limit;
+                // a pan held still before letting go has stopped
+                let still = now() - g.last_time > STILL_MS;
+                let velocity = match g.touches.is_empty() {
+                    true => std::mem::take(&mut g.velocity),
+                    false => g.velocity,
+                };
+                let velocity = if still { (0.0, 0.0) } else { velocity };
+                (tap, released, velocity, g.generation)
             })
             .unwrap_or_default();
         if tapped {
@@ -1261,7 +1291,7 @@ pub fn Gantt(
             return;
         }
         let empty = gesture.with_value(|g| g.touches.is_empty());
-        if empty {
+        if released && empty {
             flick(
                 viewport,
                 bounds,
@@ -1272,10 +1302,14 @@ pub fn Gantt(
         }
     };
 
+    // a drag the browser took away ends here, or its scrolling at the edge would go on
     let cancelled = move |ev: PointerEvent| {
         gesture.update_value(|g| {
             g.touches.remove(&ev.pointer_id());
         });
+        if drag.with_untracked(Option::is_some) {
+            drag.set(None);
+        }
         hover.set(None);
     };
 
@@ -1294,7 +1328,13 @@ pub fn Gantt(
         let b = bounds.get_untracked();
         let x = f64::from(ev.offset_x());
         let zoom = if ev.shift_key() {
-            Some(if ev.delta_y() > 0.0 { 0.9 } else { 1.1 })
+            // some browsers turn a shifted wheel sideways
+            let delta = if ev.delta_y() != 0.0 {
+                ev.delta_y()
+            } else {
+                ev.delta_x()
+            };
+            (delta != 0.0).then_some(if delta > 0.0 { 0.9 } else { 1.1 })
         } else if ev.ctrl_key() || ev.meta_key() {
             Some((-ev.delta_y() / 300.0).exp())
         } else {
@@ -1331,6 +1371,8 @@ pub fn Gantt(
                 }
             }
             on:pointercancel=cancelled
+            // after any pointerup, which has ended its drag already
+            on:lostpointercapture=move |_| if drag.with_untracked(Option::is_some) { drag.set(None) }
             on:pointerleave=move |ev| {
                 if ev.pointer_type() == "mouse" {
                     hover.set(None);

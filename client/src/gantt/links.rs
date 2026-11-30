@@ -78,10 +78,21 @@ pub fn links(plan: &Plan, state: Option<&PlanVolatileState>, node: Mark) -> Vec<
 // chain {{{
 /// The longest dependency chain between two items, in either direction
 pub fn chain(plan: &Plan, a: PlanNode, b: PlanNode) -> Vec<Link> {
-    let nodes = model::nodes(plan);
+    // what waits on each, in the plan's order, so each step is a lookup
+    let mut waiting: HashMap<PlanNode, Vec<PlanNode>> = HashMap::new();
+    for node in model::nodes(plan) {
+        for before in model::dependencies(plan, node) {
+            waiting.entry(before).or_default().push(node);
+        }
+    }
     let longest = |from: PlanNode, to: PlanNode| {
         let mut known = HashMap::new();
-        path(plan, &nodes, from, to, &mut known)
+        reach(&waiting, from, to, &mut known)?;
+        let mut steps = vec![from];
+        while let Some(Some((_, next))) = known.get(steps.last()?) {
+            steps.push(*next);
+        }
+        Some(steps)
     };
     let steps = [longest(a, b), longest(b, a)]
         .into_iter()
@@ -99,34 +110,31 @@ pub fn chain(plan: &Plan, a: PlanNode, b: PlanNode) -> Vec<Link> {
 }
 // }}}
 
-// path {{{
-/// Memoised in `known` by start node
-fn path(
-    plan: &Plan,
-    nodes: &[PlanNode],
+// reach {{{
+/// The steps of the longest path from `from` to `to`, if there is one. `known` keeps, for each
+/// node reached, the steps from it and the next node on that path, `None` at `to` itself.
+fn reach(
+    waiting: &HashMap<PlanNode, Vec<PlanNode>>,
     from: PlanNode,
     to: PlanNode,
-    known: &mut HashMap<PlanNode, Option<Vec<PlanNode>>>,
-) -> Option<Vec<PlanNode>> {
+    known: &mut HashMap<PlanNode, Option<(usize, PlanNode)>>,
+) -> Option<usize> {
     if from == to {
-        return Some(vec![from]);
+        return Some(0);
     }
     if let Some(done) = known.get(&from) {
-        return done.clone();
+        return done.map(|(steps, _)| steps);
     }
-    let mut best: Option<Vec<PlanNode>> = None;
-    for next in nodes
-        .iter()
-        .filter(|n| model::dependencies(plan, **n).contains(&from))
-    {
-        if let Some(rest) = path(plan, nodes, *next, to, known)
-            && best.as_ref().is_none_or(|b| rest.len() + 1 > b.len())
+    let mut best: Option<(usize, PlanNode)> = None;
+    for next in waiting.get(&from).into_iter().flatten() {
+        if let Some(steps) = reach(waiting, *next, to, known)
+            && best.is_none_or(|(b, _)| steps + 1 > b)
         {
-            best = Some([vec![from], rest].concat());
+            best = Some((steps + 1, *next));
         }
     }
-    known.insert(from, best.clone());
-    best
+    known.insert(from, best);
+    best.map(|(steps, _)| steps)
 }
 // }}}
 

@@ -13,6 +13,7 @@ use plinko::{
         dependency::PlanNode,
         parent::Parent,
         plan_buffer::PlanBufferPatch,
+        plan_delay::PlanDelayPatch,
         task::{PersistentState, Status, TaskPatch},
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
@@ -70,6 +71,7 @@ fn duration_of(plan: &Plan, node: PlanNode) -> Option<u32> {
             }
         }
         PlanNode::PlanBuffer(id) => plan.plan_buffers().get(&id).map(|b| *b.duration()),
+        PlanNode::PlanDelay(id) => plan.plan_delays().get(&id).map(|d| *d.duration()),
         _ => None,
     }
 }
@@ -233,6 +235,11 @@ pub fn editing(plan: ShortId) -> Editing {
                     ..Default::default()
                 })),
                 PlanNode::PlanBuffer(id) => PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
+                    id,
+                    duration: Some(duration),
+                    ..Default::default()
+                })),
+                PlanNode::PlanDelay(id) => PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
                     id,
                     duration: Some(duration),
                     ..Default::default()
