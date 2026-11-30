@@ -227,15 +227,17 @@ fn Todos(items: Vec<TodoItem>, send: Callback<BlockContent>) -> impl IntoView {
         <div class="list">
             <For each=move || 0..items.with(Vec::len) key=|i| *i children=move |i| view! {
                 <div class="row line">
-                    <input
-                        type="checkbox"
-                        prop:checked=move || items.with(|l| l.get(i).is_some_and(|t| t.done))
-                        on:change=move |ev| {
-                            let done = event_target_checked(&ev);
-                            items.update(|l| if let Some(t) = l.get_mut(i) { t.done = done });
-                            save();
-                        }
-                    />
+                    <label class="tick">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || items.with(|l| l.get(i).is_some_and(|t| t.done))
+                            on:change=move |ev| {
+                                let done = event_target_checked(&ev);
+                                items.update(|l| if let Some(t) = l.get_mut(i) { t.done = done });
+                                save();
+                            }
+                        />
+                    </label>
                     <input
                         type="text"
                         prop:value=move || items.with(|l| l.get(i).map(|t| t.text.clone()).unwrap_or_default())

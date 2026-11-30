@@ -492,6 +492,8 @@ a.icon, button.icon { display: inline-grid; place-items: center; width: 32px; he
 a.icon:hover, button.icon:hover { background: var(--raised); border-color: var(--line); }
 .icon.spacer { visibility: hidden; }
 .row.line { align-items: center; flex-wrap: nowrap; padding: 4px 8px; background: var(--panel); border-radius: var(--radius); min-height: 40px; }
+.row.line > .tick { flex: 0 0 40px; align-self: stretch; display: grid; place-items: center; margin: -4px -6px -4px -8px; cursor: pointer; }
+.row.line > .tick input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
 .row.line .small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions-right { margin-left: auto; display: flex; gap: 2px; align-items: center; flex: none; }
 .row.line > span:not(.small):not(.actions-right) { flex: 1; }
