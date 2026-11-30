@@ -1360,7 +1360,7 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
             let within = |what: &str| t.closest(what).ok().flatten().is_some();
             within("input, textarea, select, a, .modal")
                 || within("button") && !within(".contextbar")
-        });
+        }) || window_open();
         if !taken {
             ev.prevent_default();
             run.run(());
@@ -1381,13 +1381,13 @@ pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
         let target = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        // a window's keys are its own
+        // a window's keys are its own, even with focus fallen out of it
         let typing = target.is_some_and(|t| {
             t.closest("input, textarea, select, .modal")
                 .ok()
                 .flatten()
                 .is_some()
-        });
+        }) || window_open();
         // shift letters are for the chart's handles
         let capital = letter.is_ascii_uppercase() && ev.shift_key();
         if !typing && !capital && !ev.default_prevented() && run(letter.to_ascii_lowercase()) {

@@ -88,13 +88,20 @@ pub fn DatePicker(
     let week = use_preferences().week_start;
     let today = use_today();
     let open = RwSignal::new(false);
-    crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
     let shown = RwSignal::new(today.get_untracked());
     // the one day of the month tab stops on, which the arrows move
     let cursor = RwSignal::new(today.get_untracked());
     let days_box = NodeRef::<html::Div>::new();
     let anchor = RwSignal::new((0.0, 0.0));
     let button = NodeRef::<html::Button>::new();
+    // a closed list takes the focus with it, so it goes back to the button
+    let close = move || {
+        open.set(false);
+        if let Some(b) = button.get_untracked() {
+            let _ = b.focus();
+        }
+    };
+    crate::escape::on_escape(move || open.get(), Callback::new(move |()| close()));
     let show = move |_| {
         if let Some(b) = button.get_untracked() {
             let r = b.get_bounding_client_rect();
@@ -130,7 +137,7 @@ pub fn DatePicker(
         }
     };
     let pick = move |day: Option<NaiveDate>| {
-        open.set(false);
+        close();
         on_change.run(day);
     };
     // the popover can sit inside a label, which would press the button again

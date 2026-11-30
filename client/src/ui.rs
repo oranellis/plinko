@@ -151,6 +151,25 @@ pub fn Modal(
             std::time::Duration::ZERO,
         );
     });
+    // focus can still leave, as when what has it is taken away, so a key pressed outside the
+    // topmost window brings it back in
+    window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
+        let Some(Some(modal)) = modal.try_get_untracked() else {
+            return;
+        };
+        let windows = document().query_selector_all(".modal").ok();
+        let top = windows.and_then(|w| w.item(w.length().checked_sub(1)?));
+        if !top.is_some_and(|t| modal.is_same_node(Some(&t)))
+            || focused().is_some_and(|f| modal.contains(Some(&f)))
+        {
+            return;
+        }
+        if ev.key() == "Tab" {
+            keep_focus_in(&modal, &ev);
+        } else {
+            let _ = modal.focus();
+        }
+    });
     on_cleanup(move || {
         use wasm_bindgen::JsCast;
         let back = focused_before.try_get_value().flatten();

@@ -180,7 +180,7 @@ pub fn ViewButton(
                 .ok()
                 .flatten()
                 .is_some()
-        });
+        }) || crate::plan::window_open();
         let Some(true) = open.try_get_untracked().map(|o| o || ev.key() == "v") else {
             return;
         };
