@@ -482,6 +482,14 @@ pub fn Gantt(
                 })
             });
             if !same {
+                // days count from the first, so when that moves the view moves with it, keeping
+                // each day where it was on the screen
+                let before = drawn.with_value(|d| d.as_ref().map(|(origin, ..)| *origin));
+                let moved = before.map_or(0, |before| (before - s.origin).num_days());
+                if let Some(mut vp) = viewport.get_untracked().filter(|_| moved != 0) {
+                    vp.scroll_x += moved as f64 * vp.day_width;
+                    viewport.set(Some(vp));
+                }
                 drawn.set_value(Some((s.origin, s.arrangement.clone(), s.sections.clone())));
                 scene_gen.update_value(|g| *g += 1);
             }
