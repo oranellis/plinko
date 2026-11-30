@@ -49,14 +49,13 @@ await click(a, "Save"); await a.waitForFunction(() => !document.querySelector(".
 await sleep(1000);
 
 // tapping a row in the chart selects it, and its bar opens the editor
-// a new task starts on the first working day after the plan starts, in the first or second lane
-// depending on how far off that is, so try them until one opens it
-const box = await a.evaluate(() => { const r = document.querySelector("canvas.gantt").getBoundingClientRect(); return { x: r.x, y: r.y }; });
-for (let day = 1; day < 5 && !(await a.$(".contextbar")); day++) {
-  for (const lane of [0, 1]) {
-    if (await a.$(".contextbar")) break;
-    await a.mouse.click(box.x + 38 * day + 19, box.y + 64 + 40 * lane + 20);
-    await sleep(300);
+// the chart opens on today, and the new task's bar is somewhere in its first lanes, so tap along
+// them until one opens it
+const box = await a.evaluate(() => { const r = document.querySelector("canvas.gantt").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width }; });
+for (const lane of [0, 1, 2]) {
+  for (let x = 20; x < box.w - 20 && !(await a.$(".contextbar")); x += 12) {
+    await a.mouse.click(box.x + x, box.y + 64 + 40 * lane + 20);
+    await sleep(40);
   }
 }
 expect(await a.evaluate(() => !!document.querySelector(".contextbar")), "tapping a row in the chart shows its bar");
@@ -103,19 +102,16 @@ expect((await text(m)).includes("not in any plans"), "a member with no plans see
 await a.evaluate(() => document.querySelector("a[href='#/']").click()); await sleep(400);
 await a.evaluate(() => document.querySelector("a.card:not(.allcard)").click()); await a.waitForSelector(".plan");
 await click(a, "Plan settings"); await sleep(500);
-await a.evaluate(() => {
-  const sel = [...document.querySelectorAll("section select")].find((s) => [...s.options].some((o) => o.textContent === "Mia Member"));
-  sel.value = [...sel.options].find((o) => o.textContent === "Mia Member").value; sel.dispatchEvent(new Event("change", { bubbles: true }));
-});
-await click(a, "Add"); await sleep(1500);
+await a.focus(".addpeople input.search"); await a.keyboard.type("Mia");
+await a.keyboard.press("Enter"); await sleep(1500);
 expect((await text(m)).includes("Collab plan"), "adding the member to the plan shows it to them live");
 
 // a default start node: no start date in the settings, and new items depend on the node
 expect(!(await text(a)).includes("Start Date"), "plan settings have no start date");
-await a.evaluate(() => document.querySelector("section button.picker").click());
+await a.evaluate(() => [...document.querySelectorAll("button.picker")].find((b) => b.textContent.includes("Add an item")).click());
 await a.waitForSelector(".popover");
 await a.evaluate(() => [...document.querySelectorAll(".popover li button")].find((b) => b.textContent === "Design v2").click());
-await click(a, "Save Plan Settings"); await sleep(800);
+await sleep(800);
 await click(a, "Back"); await sleep(400);
 await add(a, "Add task"); await a.waitForSelector("textarea.namebox");
 expect(await a.evaluate(() => document.querySelector(".draftcard-knob.before").getAttribute("aria-label").includes("(1 linked)")), "a new item depends on the default start node");
