@@ -97,7 +97,7 @@ pub fn DatePicker(
         cursor.set(start);
         state.show(Some((272.0, 320.0)));
         request_animation_frame(move || {
-            if let Some(days) = days_box.get_untracked() {
+            if let Some(Some(days)) = days_box.try_get_untracked() {
                 focus_day(days.into(), start);
             }
         });

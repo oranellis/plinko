@@ -75,6 +75,10 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> SearchList<T> {
 
     /// ↑ and ↓ move the mark, and return picks the marked one. Returns whether it took the key.
     pub fn key(self, ev: &web_sys::KeyboardEvent, pick: impl FnOnce(T)) -> bool {
+        // an input method's keys are its own while it composes
+        if ev.is_composing() {
+            return false;
+        }
         let last = self.shown.with_untracked(Vec::len).saturating_sub(1);
         match ev.key().as_str() {
             "ArrowDown" => self.at.update(|a| *a = (*a + 1).min(last)),

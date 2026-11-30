@@ -278,7 +278,8 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl In
                     fit();
                 }
                 on:keydown=move |ev| match ev.key().as_str() {
-                    "Enter" => {
+                    // not while an input method is composing, whose enter takes what it made
+                    "Enter" if !ev.is_composing() => {
                         ev.prevent_default();
                         on_save.run(());
                     }
