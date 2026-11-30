@@ -10,6 +10,7 @@ use plinko::{
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
 };
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::{
@@ -169,8 +170,15 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
                     on:input=move |ev| description.set(event_target_value(&ev))
                     on:change=move |_| describe()
                 ></textarea>
-                <For each=move || state.get().map(|s| s.1).unwrap_or_default() key=|b| format!("{b:?}") children=move |block| {
-                    view! { <BlockEditor plan=plan node=node block=block /> }
+                <For each=move || state.get().map(|s| s.1).unwrap_or_default() key=|b| *b.id() children=move |block| {
+                    let id = *block.id();
+                    let content = Signal::derive(move || {
+                        state.with(|s| {
+                            let blocks = &s.as_ref()?.1;
+                            blocks.iter().find(|b| *b.id() == id).map(|b| b.content().clone())
+                        })
+                    });
+                    view! { <BlockEditor plan=plan node=node block=block content=content /> }
                 } />
             </div>
         </Modal>
@@ -180,7 +188,13 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
 
 // BlockEditor {{{
 #[component]
-fn BlockEditor(plan: ShortId, node: PlanNode, block: DataBlock) -> impl IntoView {
+/// Kept while its contents change, which reach the fields not being typed in
+fn BlockEditor(
+    plan: ShortId,
+    node: PlanNode,
+    block: DataBlock,
+    content: Signal<Option<BlockContent>>,
+) -> impl IntoView {
     let sync = use_sync();
     let id = *block.id();
     let title = block.title().to_string();
@@ -196,14 +210,26 @@ fn BlockEditor(plan: ShortId, node: PlanNode, block: DataBlock) -> impl IntoView
         sync.plan(plan, PlanUpdate::Data(node, Crud::Remove(id)));
     });
     let body = match block.content().clone() {
-        BlockContent::TodoList(items) => {
-            view! { <Todos items=items send=Callback::new(send) /> }.into_any()
+        BlockContent::TodoList(first) => {
+            let incoming = Signal::derive(move || match content.get() {
+                Some(BlockContent::TodoList(items)) => items,
+                _ => first.clone(),
+            });
+            view! { <Todos incoming=incoming send=Callback::new(send) /> }.into_any()
         }
-        BlockContent::Links(links) => {
-            view! { <Links links=links send=Callback::new(send) /> }.into_any()
+        BlockContent::Links(first) => {
+            let incoming = Signal::derive(move || match content.get() {
+                Some(BlockContent::Links(links)) => links,
+                _ => first.clone(),
+            });
+            view! { <Links incoming=incoming send=Callback::new(send) /> }.into_any()
         }
-        BlockContent::Budget(budget) => {
-            view! { <Money budget=budget send=Callback::new(send) /> }.into_any()
+        BlockContent::Budget(first) => {
+            let incoming = Signal::derive(move || match content.get() {
+                Some(BlockContent::Budget(budget)) => budget,
+                _ => first.clone(),
+            });
+            view! { <Money incoming=incoming send=Callback::new(send) /> }.into_any()
         }
     };
     view! {
@@ -218,11 +244,45 @@ fn BlockEditor(plan: ShortId, node: PlanNode, block: DataBlock) -> impl IntoView
 }
 // }}}
 
+// follow {{{
+/// Takes each new version of a list into `local`, except the rows typed in or added since the
+/// last save, which it returns to be marked and cleared
+fn follow<T: Clone + PartialEq + Send + Sync + 'static>(
+    incoming: Signal<Vec<T>>,
+    local: RwSignal<Vec<T>>,
+) -> StoredValue<BTreeSet<usize>> {
+    let unsaved = StoredValue::new(BTreeSet::<usize>::new());
+    Effect::new(move |_| {
+        let now = incoming.get();
+        let next = local.with_untracked(|l| merged(now, l, &unsaved.get_value()));
+        if local.with_untracked(|l| *l != next) {
+            local.set(next);
+        }
+    });
+    unsaved
+}
+
+fn merged<T: Clone>(mut incoming: Vec<T>, local: &[T], unsaved: &BTreeSet<usize>) -> Vec<T> {
+    for &i in unsaved {
+        let Some(row) = local.get(i) else { continue };
+        match incoming.get_mut(i) {
+            Some(slot) => *slot = row.clone(),
+            None => incoming.push(row.clone()),
+        }
+    }
+    incoming
+}
+// }}}
+
 // Todos {{{
 #[component]
-fn Todos(items: Vec<TodoItem>, send: Callback<BlockContent>) -> impl IntoView {
-    let items = RwSignal::new(items);
-    let save = move || send.run(BlockContent::TodoList(items.get_untracked()));
+fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<BlockContent>) -> impl IntoView {
+    let items = RwSignal::new(incoming.get_untracked());
+    let unsaved = follow(incoming, items);
+    let save = move || {
+        unsaved.set_value(BTreeSet::new());
+        send.run(BlockContent::TodoList(items.get_untracked()));
+    };
     view! {
         <div class="list">
             <For each=move || 0..items.with(Vec::len) key=|i| *i children=move |i| view! {
@@ -243,6 +303,7 @@ fn Todos(items: Vec<TodoItem>, send: Callback<BlockContent>) -> impl IntoView {
                         prop:value=move || items.with(|l| l.get(i).map(|t| t.text.clone()).unwrap_or_default())
                         on:input=move |ev| {
                             let text = event_target_value(&ev);
+                            unsaved.update_value(|u| { u.insert(i); });
                             items.update(|l| if let Some(t) = l.get_mut(i) { t.text = text });
                         }
                         on:change=move |_| save()
@@ -255,6 +316,7 @@ fn Todos(items: Vec<TodoItem>, send: Callback<BlockContent>) -> impl IntoView {
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
+            unsaved.update_value(|u| { u.insert(items.with_untracked(Vec::len)); });
             items.update(|l| l.push(TodoItem { text: String::new(), done: false }));
         }>"+ Add item"</button>
     }
@@ -263,9 +325,13 @@ fn Todos(items: Vec<TodoItem>, send: Callback<BlockContent>) -> impl IntoView {
 
 // Links {{{
 #[component]
-fn Links(links: Vec<Link>, send: Callback<BlockContent>) -> impl IntoView {
-    let links = RwSignal::new(links);
-    let save = move || send.run(BlockContent::Links(links.get_untracked()));
+fn Links(incoming: Signal<Vec<Link>>, send: Callback<BlockContent>) -> impl IntoView {
+    let links = RwSignal::new(incoming.get_untracked());
+    let unsaved = follow(incoming, links);
+    let save = move || {
+        unsaved.set_value(BTreeSet::new());
+        send.run(BlockContent::Links(links.get_untracked()));
+    };
     view! {
         <div class="list">
             <For each=move || 0..links.with(Vec::len) key=|i| *i children=move |i| view! {
@@ -276,6 +342,7 @@ fn Links(links: Vec<Link>, send: Callback<BlockContent>) -> impl IntoView {
                         prop:value=move || links.with(|l| l.get(i).map(|t| t.name.clone()).unwrap_or_default())
                         on:input=move |ev| {
                             let name = event_target_value(&ev);
+                            unsaved.update_value(|u| { u.insert(i); });
                             links.update(|l| if let Some(t) = l.get_mut(i) { t.name = name });
                         }
                         on:change=move |_| save()
@@ -286,6 +353,7 @@ fn Links(links: Vec<Link>, send: Callback<BlockContent>) -> impl IntoView {
                         prop:value=move || links.with(|l| l.get(i).map(|t| t.url.clone()).unwrap_or_default())
                         on:input=move |ev| {
                             let url = event_target_value(&ev);
+                            unsaved.update_value(|u| { u.insert(i); });
                             links.update(|l| if let Some(t) = l.get_mut(i) { t.url = url });
                         }
                         on:change=move |_| save()
@@ -298,6 +366,7 @@ fn Links(links: Vec<Link>, send: Callback<BlockContent>) -> impl IntoView {
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
+            unsaved.update_value(|u| { u.insert(links.with_untracked(Vec::len)); });
             links.update(|l| l.push(Link { name: String::new(), url: String::new() }));
         }>"+ Add link"</button>
     }
@@ -318,11 +387,30 @@ fn parsed(text: &str) -> i64 {
 
 // Money {{{
 #[component]
-fn Money(budget: Budget, send: Callback<BlockContent>) -> impl IntoView {
+fn Money(incoming: Signal<Budget>, send: Callback<BlockContent>) -> impl IntoView {
+    let budget = incoming.get_untracked();
     let planned = RwSignal::new(shown(budget.planned));
     let actual = RwSignal::new(shown(budget.actual));
     let currency = RwSignal::new(budget.currency);
+    // planned, actual and currency, typed in since the last save
+    let unsaved = StoredValue::new([false; 3]);
+    Effect::new(move |_| {
+        let now = incoming.get();
+        let typing = unsaved.get_value();
+        let fields = [
+            (planned, shown(now.planned)),
+            (actual, shown(now.actual)),
+            (currency, now.currency),
+        ];
+        for ((field, value), typing) in fields.into_iter().zip(typing) {
+            if !typing && field.with_untracked(|f| *f != value) {
+                field.set(value);
+            }
+        }
+    });
+    let typed = move |at: usize| unsaved.update_value(|u| u[at] = true);
     let save = move || {
+        unsaved.set_value([false; 3]);
         send.run(BlockContent::Budget(Budget {
             planned: parsed(&planned.get_untracked()),
             actual: parsed(&actual.get_untracked()),
@@ -333,16 +421,16 @@ fn Money(budget: Budget, send: Callback<BlockContent>) -> impl IntoView {
         <div class="cols">
             <label class="field"><span>"Planned"</span>
                 <input type="text" inputmode="decimal" prop:value=move || planned.get()
-                    on:input=move |ev| planned.set(event_target_value(&ev)) on:change=move |_| save() />
+                    on:input=move |ev| { typed(0); planned.set(event_target_value(&ev)) } on:change=move |_| save() />
             </label>
             <label class="field"><span>"Actual"</span>
                 <input type="text" inputmode="decimal" prop:value=move || actual.get()
-                    on:input=move |ev| actual.set(event_target_value(&ev)) on:change=move |_| save() />
+                    on:input=move |ev| { typed(1); actual.set(event_target_value(&ev)) } on:change=move |_| save() />
             </label>
         </div>
         <label class="field"><span>"Currency"</span>
             <input type="text" maxlength="3" prop:value=move || currency.get()
-                on:input=move |ev| currency.set(event_target_value(&ev)) on:change=move |_| save() />
+                on:input=move |ev| { typed(2); currency.set(event_target_value(&ev)) } on:change=move |_| save() />
         </label>
     }
 }
@@ -360,6 +448,19 @@ mod tests {
         assert_eq!(parsed("nonsense"), 0);
         assert_eq!(shown(1250), "12.50");
         assert_eq!(shown(5), "0.05");
+    }
+
+    #[test]
+    fn rows_being_typed_in_survive_a_new_version() {
+        let unsaved = BTreeSet::from([1, 3]);
+        let local = ["a", "typed", "c", "added"];
+        // someone else changed row 0 and row 1
+        let incoming = vec!["A", "B", "c"];
+        assert_eq!(
+            merged(incoming, &local, &unsaved),
+            vec!["A", "typed", "c", "added"]
+        );
+        assert_eq!(merged(vec!["x"], &local, &BTreeSet::new()), vec!["x"]);
     }
 
     #[test]
