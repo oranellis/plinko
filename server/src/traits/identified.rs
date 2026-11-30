@@ -16,7 +16,7 @@ use crate::{
     },
     planner::resources::{
         affinity::{AffinityPatch, NewAffinity},
-        data_block::{DataBlockPatch, NewDataBlock},
+        data_block::{DataBlockPatch, Link, NewDataBlock, TodoItem},
         tag::{NewTag, TagPatch},
         target::{NewTarget, TargetPatch},
         user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch, PlanUserGroupPatch},
@@ -49,6 +49,8 @@ identified!(
     AffinityPatch,
     NewDataBlock,
     DataBlockPatch,
+    TodoItem,
+    Link,
     NewTask,
     TaskPatch,
     NewTaskGroup,

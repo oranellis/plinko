@@ -20,7 +20,10 @@ use plinko::{
     },
     planner::resources::{
         affinity::{AffinityPatch, BaseAffinity, ItemAffinitiesPatch, NewAffinity},
-        data_block::{BlockContent, DataBlockPatch, NewDataBlock, TodoItem},
+        data_block::{
+            BlockContent, DataBlock, DataBlockPatch, Link, LinkPatch, NewDataBlock, Row, RowPatch,
+            RowUpdate, TodoItem, TodoPatch,
+        },
         target::{NewTarget, TargetPatch},
     },
     planner::{plan::*, plan_update::PlanUpdate},
@@ -304,10 +307,68 @@ fn plan_priority_defaults_to_zero_and_is_patched() {
 // todo {{{
 fn todo(items: &[(&str, bool)]) -> BlockContent {
     let items = items.iter().map(|&(text, done)| TodoItem {
+        id: Uuid::nil(),
         text: text.to_string(),
         done,
     });
     BlockContent::TodoList(items.collect())
+}
+
+fn items(plan: &Plan, task: Uuid, block: Uuid) -> Vec<TodoItem> {
+    match plan.tasks()[&task].data().blocks()[&block].content() {
+        BlockContent::TodoList(items) => items.clone(),
+        _ => panic!("a to-do list"),
+    }
+}
+
+fn texts(plan: &Plan, task: Uuid, block: Uuid) -> Vec<(String, bool)> {
+    let items = items(plan, task, block);
+    items.into_iter().map(|i| (i.text, i.done)).collect()
+}
+
+fn row(plan: &mut Plan, task: Uuid, block: Uuid, update: RowUpdate) -> PlinkoResult<()> {
+    let patch = DataBlockPatch {
+        id: block,
+        row: Some(update),
+        ..Default::default()
+    };
+    plan.apply_update(PlanUpdate::Data(PlanNode::Task(task), Crud::Update(patch)))
+}
+
+/// A task with a to-do list of `rows`, returned with the ids of the task and the block
+fn listed(rows: &[&str]) -> (Plan, Uuid, Uuid) {
+    let mut plan = new_plan();
+    let task = add_task(&mut plan, Parent::Plan);
+    let block = Uuid::new_v4();
+    let rows: Vec<(&str, bool)> = rows.iter().map(|&r| (r, false)).collect();
+    let new = NewDataBlock {
+        id: block,
+        title: "Checklist".to_string(),
+        content: todo(&rows),
+    };
+    plan.apply_update(PlanUpdate::Data(PlanNode::Task(task), Crud::Add(new)))
+        .unwrap();
+    (plan, task, block)
+}
+
+fn todo_patch(id: Uuid, text: Option<&str>, done: Option<bool>) -> RowUpdate {
+    RowUpdate::Update(RowPatch::Todo(TodoPatch {
+        id,
+        text: text.map(str::to_string),
+        done,
+    }))
+}
+
+fn new_row(id: Uuid, text: &str, after: Option<Uuid>) -> RowUpdate {
+    let item = TodoItem {
+        id,
+        text: text.to_string(),
+        done: false,
+    };
+    RowUpdate::Add {
+        after,
+        row: Row::Todo(item),
+    }
 }
 // }}}
 
@@ -334,10 +395,7 @@ fn tasks_and_milestones_hold_data_blocks() {
     };
     plan.apply_update(PlanUpdate::Data(node, Crud::Update(patch)))
         .unwrap();
-    let content = plan.tasks()[&task].data().blocks()[&block]
-        .content()
-        .clone();
-    assert_eq!(content, todo(&[("write", true)]));
+    assert_eq!(texts(&plan, task, block), [("write".to_string(), true)]);
     plan.apply_update(PlanUpdate::Data(node, Crud::Remove(block)))
         .unwrap();
     assert!(plan.tasks()[&task].data().blocks().is_empty());
@@ -555,5 +613,238 @@ fn tasks_milestones_and_groups_have_a_description_and_data_buffers_have_neither(
     plan.apply_update(on(PlanNode::TaskGroup(group))).unwrap();
     assert_eq!(plan.task_groups()[&group].data().blocks().len(), 1);
     assert!(plan.apply_update(on(PlanNode::PlanBuffer(buffer))).is_err());
+}
+// }}}
+
+// rows_changed_at_once_by_different_people_end_the_same_in_any_order {{{
+#[test]
+fn rows_changed_at_once_by_different_people_end_the_same_in_any_order() {
+    let (start, task, block) = listed(&["a", "b", "c"]);
+    let ids: Vec<Uuid> = items(&start, task, block).iter().map(|i| i.id).collect();
+    let added = Uuid::new_v4();
+    let updates = [
+        new_row(added, "after a", Some(ids[0])),
+        RowUpdate::Remove(ids[1]),
+        todo_patch(ids[2], Some("C"), None),
+        todo_patch(ids[2], None, Some(true)),
+    ];
+    let orders = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]];
+    let ends: Vec<Vec<TodoItem>> = orders
+        .iter()
+        .map(|order| {
+            let mut plan = start.clone();
+            for &at in order {
+                row(&mut plan, task, block, updates[at].clone()).unwrap();
+            }
+            items(&plan, task, block)
+        })
+        .collect();
+    assert!(ends.iter().all(|end| *end == ends[0]));
+    let texts: Vec<(&str, bool)> = ends[0].iter().map(|i| (&*i.text, i.done)).collect();
+    assert_eq!(texts, [("a", false), ("after a", false), ("C", true)]);
+
+    // an edit of a row someone removes leaves it removed either way
+    for order in [[0, 1], [1, 0]] {
+        let mut plan = start.clone();
+        let updates = [
+            todo_patch(ids[1], Some("B"), None),
+            RowUpdate::Remove(ids[1]),
+        ];
+        for at in order {
+            row(&mut plan, task, block, updates[at].clone()).unwrap();
+        }
+        assert!(items(&plan, task, block).iter().all(|i| i.id != ids[1]));
+    }
+}
+// }}}
+
+// changes_to_rows_that_are_gone_do_nothing {{{
+#[test]
+fn changes_to_rows_that_are_gone_do_nothing() {
+    let (mut plan, task, block) = listed(&["a", "b"]);
+    let ids: Vec<Uuid> = items(&plan, task, block).iter().map(|i| i.id).collect();
+    let gone = Uuid::new_v4();
+    let before = items(&plan, task, block);
+    for update in [
+        todo_patch(gone, Some("x"), Some(true)),
+        RowUpdate::Remove(gone),
+        RowUpdate::Move {
+            id: gone,
+            after: None,
+        },
+    ] {
+        row(&mut plan, task, block, update).unwrap();
+        assert_eq!(items(&plan, task, block), before);
+    }
+
+    // added after a row that is gone it goes last, and with no row first
+    row(
+        &mut plan,
+        task,
+        block,
+        new_row(Uuid::new_v4(), "last", Some(gone)),
+    )
+    .unwrap();
+    row(
+        &mut plan,
+        task,
+        block,
+        new_row(Uuid::new_v4(), "first", None),
+    )
+    .unwrap();
+    let order = |plan: &Plan| -> Vec<String> {
+        items(plan, task, block)
+            .into_iter()
+            .map(|i| i.text)
+            .collect()
+    };
+    assert_eq!(order(&plan), ["first", "a", "b", "last"]);
+
+    // moved after another row, first, after itself, or after a row that is gone
+    let moved = |after| RowUpdate::Move { id: ids[0], after };
+    row(&mut plan, task, block, moved(Some(ids[1]))).unwrap();
+    assert_eq!(order(&plan), ["first", "b", "a", "last"]);
+    row(&mut plan, task, block, moved(None)).unwrap();
+    assert_eq!(order(&plan), ["a", "first", "b", "last"]);
+    row(&mut plan, task, block, moved(Some(ids[0]))).unwrap();
+    assert_eq!(order(&plan), ["a", "first", "b", "last"]);
+    row(&mut plan, task, block, moved(Some(gone))).unwrap();
+    assert_eq!(order(&plan), ["first", "b", "last", "a"]);
+
+    // a row taken twice, or of the wrong kind, is refused and changes nothing
+    let before = items(&plan, task, block);
+    assert!(row(&mut plan, task, block, new_row(ids[1], "again", None)).is_err());
+    let link = Link {
+        id: Uuid::new_v4(),
+        name: "Docs".to_string(),
+        url: "https://example.com".to_string(),
+    };
+    let wrong = RowUpdate::Add {
+        after: None,
+        row: Row::Link(link),
+    };
+    assert!(row(&mut plan, task, block, wrong).is_err());
+    let wrong = RowUpdate::Update(RowPatch::Link(LinkPatch {
+        id: ids[1],
+        ..Default::default()
+    }));
+    assert!(row(&mut plan, task, block, wrong).is_err());
+    assert_eq!(items(&plan, task, block), before);
+}
+// }}}
+
+// rows_saved_without_ids_are_named_alike_by_a_snapshot_and_the_log {{{
+#[derive(serde::Serialize)]
+struct OldTodo {
+    text: String,
+    done: bool,
+}
+
+#[derive(serde::Serialize)]
+enum OldContent {
+    TodoList(Vec<OldTodo>),
+}
+
+#[derive(serde::Serialize)]
+struct OldBlock {
+    id: Uuid,
+    title: String,
+    content: OldContent,
+}
+
+#[derive(serde::Serialize)]
+struct OldPatch {
+    id: Uuid,
+    title: Option<String>,
+    content: Option<OldContent>,
+}
+
+fn old_rows(texts: &[&str]) -> OldContent {
+    let rows = texts.iter().map(|t| OldTodo {
+        text: t.to_string(),
+        done: false,
+    });
+    OldContent::TodoList(rows.collect())
+}
+
+#[test]
+fn rows_saved_without_ids_are_named_alike_by_a_snapshot_and_the_log() {
+    use plinko::codec::{decode, encode};
+    let mut start = new_plan();
+    let task = add_task(&mut start, Parent::Plan);
+    let block = Uuid::new_v4();
+    let log = [
+        Crud::<OldBlock, OldPatch>::Add(OldBlock {
+            id: block,
+            title: "Checklist".to_string(),
+            content: old_rows(&["a"]),
+        }),
+        Crud::Update(OldPatch {
+            id: block,
+            title: None,
+            content: Some(old_rows(&["a", "b", "c"])),
+        }),
+    ];
+    let log: Vec<Vec<u8>> = log.iter().map(|u| encode(u).unwrap()).collect();
+    let replay = || {
+        let mut plan = start.clone();
+        for bytes in &log {
+            let update = decode(bytes).unwrap();
+            plan.apply_update(PlanUpdate::Data(PlanNode::Task(task), update))
+                .unwrap();
+        }
+        plan
+    };
+    let plan = replay();
+    let rows = items(&plan, task, block);
+    assert_eq!(items(&replay(), task, block), rows);
+    let ids: Vec<Uuid> = rows.iter().map(|i| i.id).collect();
+    assert!(ids.iter().all(|id| !id.is_nil()));
+    assert!((1..ids.len()).all(|at| !ids[..at].contains(&ids[at])));
+
+    // a block in an old snapshot gets the ids the log would have given it
+    let old = OldBlock {
+        id: block,
+        title: "Checklist".to_string(),
+        content: old_rows(&["a", "b", "c"]),
+    };
+    let snapshot: DataBlock = decode(&encode(&old).unwrap()).unwrap();
+    assert_eq!(snapshot.content(), &BlockContent::TodoList(rows.clone()));
+
+    // the ids are kept by a snapshot taken now, and rows are then changed by them
+    let mut plan: Plan = decode(&encode(&plan).unwrap()).unwrap();
+    assert_eq!(items(&plan, task, block), rows);
+    row(&mut plan, task, block, RowUpdate::Remove(ids[1])).unwrap();
+    assert_eq!(
+        texts(&plan, task, block),
+        [("a".to_string(), false), ("c".to_string(), false)]
+    );
+}
+// }}}
+
+// staging_gives_added_rows_fresh_ids {{{
+#[test]
+fn staging_gives_added_rows_fresh_ids() {
+    let client = Uuid::nil();
+    let node = PlanNode::Task(Uuid::new_v4());
+    let staged = |update: RowUpdate| {
+        let patch = DataBlockPatch {
+            id: Uuid::new_v4(),
+            row: Some(update),
+            ..Default::default()
+        };
+        let mut update = PlanUpdate::Data(node, Crud::Update(patch));
+        update.assign_ids();
+        let PlanUpdate::Data(_, Crud::Update(patch)) = update else {
+            panic!("a data block update");
+        };
+        patch.row.unwrap()
+    };
+    let added = staged(new_row(client, "new", None));
+    assert!(matches!(&added, RowUpdate::Add { row: Row::Todo(item), .. } if !item.id.is_nil()));
+    let again = staged(new_row(client, "new", None));
+    assert_ne!(added, again);
+    let edit = todo_patch(Uuid::from_u128(7), Some("x"), None);
+    assert_eq!(staged(edit.clone()), edit);
 }
 // }}}

@@ -144,6 +144,7 @@ impl PlanUpdate {
             PlanUpdate::Target(update) => update.assign_id(),
             PlanUpdate::Affinity(update) => update.assign_id(),
             PlanUpdate::AffinityRules(_, update) => update.assign_ids(),
+            PlanUpdate::Data(_, Crud::Update(patch)) => patch.assign_row_id(),
             PlanUpdate::Data(_, update) => update.assign_id(),
             PlanUpdate::Describe(..) => {}
             PlanUpdate::Availability(update) => update.assign_ids(),

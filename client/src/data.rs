@@ -6,11 +6,12 @@ use plinko::{
     common::{crud::Crud, short_id::ShortId},
     planner::items::dependency::PlanNode,
     planner::resources::data_block::{
-        BlockContent, Budget, DataBlock, DataBlockPatch, Link, NewDataBlock, TodoItem,
+        BlockContent, Budget, DataBlock, DataBlockPatch, Link, LinkPatch, NewDataBlock, Row,
+        RowPatch, RowUpdate, TodoItem, TodoPatch,
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
 };
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::{
@@ -192,6 +193,14 @@ fn BlockEditor(
         };
         sync.plan(plan, PlanUpdate::Data(node, Crud::Update(patch)));
     };
+    let row = Callback::new(move |update: RowUpdate| {
+        let patch = DataBlockPatch {
+            id,
+            row: Some(update),
+            ..Default::default()
+        };
+        sync.plan(plan, PlanUpdate::Data(node, Crud::Update(patch)));
+    });
     let remove = Callback::new(move |()| {
         sync.plan(plan, PlanUpdate::Data(node, Crud::Remove(id)));
     });
@@ -201,14 +210,14 @@ fn BlockEditor(
                 Some(BlockContent::TodoList(items)) => items,
                 _ => first.clone(),
             });
-            view! { <Todos incoming=incoming send=Callback::new(send) /> }.into_any()
+            view! { <Todos incoming=incoming send=row /> }.into_any()
         }
         BlockContent::Links(first) => {
             let incoming = Signal::derive(move || match content.get() {
                 Some(BlockContent::Links(links)) => links,
                 _ => first.clone(),
             });
-            view! { <Links incoming=incoming send=Callback::new(send) /> }.into_any()
+            view! { <Links incoming=incoming send=row /> }.into_any()
         }
         BlockContent::Budget(first) => {
             let incoming = Signal::derive(move || match content.get() {
@@ -231,79 +240,146 @@ fn BlockEditor(
 // }}}
 
 // follow {{{
-/// Takes each new version of a list into `local`, except the rows typed in or added since the
-/// last save, which it returns to be marked and cleared
-fn follow<T: Clone + PartialEq + Send + Sync + 'static>(
-    incoming: Signal<Vec<T>>,
-    local: RwSignal<Vec<T>>,
-) -> StoredValue<BTreeSet<usize>> {
-    let unsaved = StoredValue::new(BTreeSet::<usize>::new());
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Field {
+    Text,
+    Name,
+    Url,
+}
+
+/// What is typed in each box of a row since it was last sent, by row id
+type Typing = HashMap<(Uuid, Field), String>;
+
+trait Fields: Clone + PartialEq + Send + Sync + 'static {
+    fn id(&self) -> Uuid;
+    fn field(&mut self, field: Field) -> Option<&mut String>;
+}
+
+impl Fields for TodoItem {
+    fn id(&self) -> Uuid {
+        self.id
+    }
+    fn field(&mut self, field: Field) -> Option<&mut String> {
+        (field == Field::Text).then_some(&mut self.text)
+    }
+}
+
+impl Fields for Link {
+    fn id(&self) -> Uuid {
+        self.id
+    }
+    fn field(&mut self, field: Field) -> Option<&mut String> {
+        match field {
+            Field::Name => Some(&mut self.name),
+            Field::Url => Some(&mut self.url),
+            Field::Text => None,
+        }
+    }
+}
+
+/// Takes each new version of a list into `local`, but for what is being typed, which stays
+/// until it is sent
+fn follow<T: Fields>(incoming: Signal<Vec<T>>, local: RwSignal<Vec<T>>) -> StoredValue<Typing> {
+    let typing = StoredValue::new(Typing::new());
     Effect::new(move |_| {
         let now = incoming.get();
-        let next = local.with_untracked(|l| merged(now, l, &unsaved.get_value()));
+        typing.update_value(|t| t.retain(|(id, _), _| now.iter().any(|r| r.id() == *id)));
+        let next = typing.with_value(|t| merged(now, t));
         if local.with_untracked(|l| *l != next) {
             local.set(next);
         }
     });
-    unsaved
+    typing
 }
 
-fn merged<T: Clone>(mut incoming: Vec<T>, local: &[T], unsaved: &BTreeSet<usize>) -> Vec<T> {
-    for &i in unsaved {
-        let Some(row) = local.get(i) else { continue };
-        match incoming.get_mut(i) {
-            Some(slot) => *slot = row.clone(),
-            None => incoming.push(row.clone()),
+fn merged<T: Fields>(mut incoming: Vec<T>, typing: &Typing) -> Vec<T> {
+    for row in &mut incoming {
+        let id = row.id();
+        for ((at, field), text) in typing {
+            if *at == id
+                && let Some(slot) = row.field(*field)
+            {
+                *slot = text.clone();
+            }
         }
     }
     incoming
+}
+
+fn edit<T: Fields>(rows: RwSignal<Vec<T>>, id: Uuid, change: impl FnOnce(&mut T)) {
+    rows.update(|l| {
+        if let Some(row) = l.iter_mut().find(|r| r.id() == id) {
+            change(row);
+        }
+    });
+}
+
+fn typed<T: Fields>(
+    rows: RwSignal<Vec<T>>,
+    typing: StoredValue<Typing>,
+    id: Uuid,
+    field: Field,
+    text: String,
+) {
+    typing.update_value(|t| {
+        t.insert((id, field), text.clone());
+    });
+    edit(rows, id, |row| {
+        if let Some(slot) = row.field(field) {
+            *slot = text;
+        }
+    });
+}
+
+fn ids<T: Fields>(rows: RwSignal<Vec<T>>) -> Vec<Uuid> {
+    rows.with(|l| l.iter().map(Fields::id).collect())
+}
+
+fn last<T: Fields>(rows: RwSignal<Vec<T>>) -> Option<Uuid> {
+    rows.with_untracked(|l| l.last().map(Fields::id))
 }
 // }}}
 
 // Todos {{{
 #[component]
-fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<BlockContent>) -> impl IntoView {
+fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<RowUpdate>) -> impl IntoView {
     let items = RwSignal::new(incoming.get_untracked());
-    let unsaved = follow(incoming, items);
-    let save = move || {
-        unsaved.set_value(BTreeSet::new());
-        send.run(BlockContent::TodoList(items.get_untracked()));
-    };
+    let typing = follow(incoming, items);
+    let item = move |id: Uuid| items.with(|l| l.iter().find(|t| t.id == id).cloned());
+    let patch = move |patch: TodoPatch| send.run(RowUpdate::Update(RowPatch::Todo(patch)));
     view! {
         <div class="list">
-            <For each=move || 0..items.with(Vec::len) key=|i| *i children=move |i| view! {
+            <For each=move || ids(items) key=|id| *id children=move |id| view! {
                 <div class="row line">
                     <label class="tick">
                         <input
                             type="checkbox"
-                            prop:checked=move || items.with(|l| l.get(i).is_some_and(|t| t.done))
+                            prop:checked=move || item(id).is_some_and(|t| t.done)
                             on:change=move |ev| {
                                 let done = event_target_checked(&ev);
-                                items.update(|l| if let Some(t) = l.get_mut(i) { t.done = done });
-                                save();
+                                edit(items, id, |t| t.done = done);
+                                patch(TodoPatch { id, done: Some(done), ..Default::default() });
                             }
                         />
                     </label>
                     <input
                         type="text"
-                        prop:value=move || items.with(|l| l.get(i).map(|t| t.text.clone()).unwrap_or_default())
-                        on:input=move |ev| {
-                            let text = event_target_value(&ev);
-                            unsaved.update_value(|u| { u.insert(i); });
-                            items.update(|l| if let Some(t) = l.get_mut(i) { t.text = text });
+                        prop:value=move || item(id).map(|t| t.text).unwrap_or_default()
+                        on:input=move |ev| typed(items, typing, id, Field::Text, event_target_value(&ev))
+                        on:change=move |ev| {
+                            typing.update_value(|t| { t.remove(&(id, Field::Text)); });
+                            patch(TodoPatch { id, text: Some(event_target_value(&ev)), ..Default::default() });
                         }
-                        on:change=move |_| save()
                     />
                     <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
-                        items.update(|l| { if i < l.len() { l.remove(i); } });
-                        save();
+                        send.run(RowUpdate::Remove(id));
                     }) />
                 </div>
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
-            unsaved.update_value(|u| { u.insert(items.with_untracked(Vec::len)); });
-            items.update(|l| l.push(TodoItem { text: String::new(), done: false }));
+            let new = TodoItem { id: Uuid::nil(), text: String::new(), done: false };
+            send.run(RowUpdate::Add { after: last(items), row: Row::Todo(new) });
         }>"+ Add item"</button>
     }
 }
@@ -311,49 +387,55 @@ fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<BlockContent>) -> impl 
 
 // Links {{{
 #[component]
-fn Links(incoming: Signal<Vec<Link>>, send: Callback<BlockContent>) -> impl IntoView {
+fn Links(incoming: Signal<Vec<Link>>, send: Callback<RowUpdate>) -> impl IntoView {
     let links = RwSignal::new(incoming.get_untracked());
-    let unsaved = follow(incoming, links);
-    let save = move || {
-        unsaved.set_value(BTreeSet::new());
-        send.run(BlockContent::Links(links.get_untracked()));
+    let typing = follow(incoming, links);
+    let link = move |id: Uuid| links.with(|l| l.iter().find(|t| t.id == id).cloned());
+    let sent = move |id: Uuid, field: Field, text: String| {
+        typing.update_value(|t| {
+            t.remove(&(id, field));
+        });
+        let patch = match field {
+            Field::Url => LinkPatch {
+                id,
+                url: Some(text),
+                ..Default::default()
+            },
+            _ => LinkPatch {
+                id,
+                name: Some(text),
+                ..Default::default()
+            },
+        };
+        send.run(RowUpdate::Update(RowPatch::Link(patch)));
     };
     view! {
         <div class="list">
-            <For each=move || 0..links.with(Vec::len) key=|i| *i children=move |i| view! {
+            <For each=move || ids(links) key=|id| *id children=move |id| view! {
                 <div class="row line">
                     <input
                         type="text"
                         placeholder="Name"
-                        prop:value=move || links.with(|l| l.get(i).map(|t| t.name.clone()).unwrap_or_default())
-                        on:input=move |ev| {
-                            let name = event_target_value(&ev);
-                            unsaved.update_value(|u| { u.insert(i); });
-                            links.update(|l| if let Some(t) = l.get_mut(i) { t.name = name });
-                        }
-                        on:change=move |_| save()
+                        prop:value=move || link(id).map(|t| t.name).unwrap_or_default()
+                        on:input=move |ev| typed(links, typing, id, Field::Name, event_target_value(&ev))
+                        on:change=move |ev| sent(id, Field::Name, event_target_value(&ev))
                     />
                     <input
                         type="text"
                         placeholder="https://"
-                        prop:value=move || links.with(|l| l.get(i).map(|t| t.url.clone()).unwrap_or_default())
-                        on:input=move |ev| {
-                            let url = event_target_value(&ev);
-                            unsaved.update_value(|u| { u.insert(i); });
-                            links.update(|l| if let Some(t) = l.get_mut(i) { t.url = url });
-                        }
-                        on:change=move |_| save()
+                        prop:value=move || link(id).map(|t| t.url).unwrap_or_default()
+                        on:input=move |ev| typed(links, typing, id, Field::Url, event_target_value(&ev))
+                        on:change=move |ev| sent(id, Field::Url, event_target_value(&ev))
                     />
                     <IconButton kind=IconKind::Close label="Remove" on_click=Callback::new(move |()| {
-                        links.update(|l| { if i < l.len() { l.remove(i); } });
-                        save();
+                        send.run(RowUpdate::Remove(id));
                     }) />
                 </div>
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
-            unsaved.update_value(|u| { u.insert(links.with_untracked(Vec::len)); });
-            links.update(|l| l.push(Link { name: String::new(), url: String::new() }));
+            let new = Link { id: Uuid::nil(), name: String::new(), url: String::new() };
+            send.run(RowUpdate::Add { after: last(links), row: Row::Link(new) });
         }>"+ Add link"</button>
     }
 }
@@ -450,17 +532,51 @@ mod tests {
         assert_eq!(parsed(&shown(-5)), -5);
     }
 
+    fn todo(id: u128, text: &str) -> TodoItem {
+        TodoItem {
+            id: Uuid::from_u128(id),
+            text: text.to_string(),
+            done: false,
+        }
+    }
+
+    fn link(id: u128, name: &str, url: &str) -> Link {
+        Link {
+            id: Uuid::from_u128(id),
+            name: name.to_string(),
+            url: url.to_string(),
+        }
+    }
+
     #[test]
-    fn rows_being_typed_in_survive_a_new_version() {
-        let unsaved = BTreeSet::from([1, 3]);
-        let local = ["a", "typed", "c", "added"];
-        // someone else changed row 0 and row 1
-        let incoming = vec!["A", "B", "c"];
+    fn typing_stays_in_its_own_row_whatever_others_do_to_the_list() {
+        let typing = Typing::from([((Uuid::from_u128(2), Field::Text), "typed".to_string())]);
+        // someone else added a row above, edited row 2's text and done, and removed row 3
+        let mut edited = todo(2, "theirs");
+        edited.done = true;
+        let incoming = vec![todo(9, "new"), todo(1, "A"), edited];
+        let mut kept = todo(2, "typed");
+        kept.done = true;
         assert_eq!(
-            merged(incoming, &local, &unsaved),
-            vec!["A", "typed", "c", "added"]
+            merged(incoming, &typing),
+            vec![todo(9, "new"), todo(1, "A"), kept]
         );
-        assert_eq!(merged(vec!["x"], &local, &BTreeSet::new()), vec!["x"]);
+        // typing in a row someone removed comes to nothing
+        assert_eq!(merged(vec![todo(1, "a")], &typing), vec![todo(1, "a")]);
+        assert_eq!(
+            merged(vec![todo(2, "x")], &Typing::new()),
+            vec![todo(2, "x")]
+        );
+    }
+
+    #[test]
+    fn a_link_keeps_only_the_box_being_typed_in() {
+        let typing = Typing::from([((Uuid::from_u128(1), Field::Name), "mine".to_string())]);
+        let incoming = vec![link(1, "theirs", "https://new"), link(2, "b", "u")];
+        assert_eq!(
+            merged(incoming, &typing),
+            vec![link(1, "mine", "https://new"), link(2, "b", "u")]
+        );
     }
 
     #[test]
