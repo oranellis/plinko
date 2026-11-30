@@ -58,6 +58,11 @@ async fn main() {
         .await
         .expect("the address binds");
     eprintln!("listening on http://{listen}");
+    // an update and its answer are small writes in a row, which would otherwise wait on the
+    // other end's delayed acknowledgement
+    let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
     axum::serve(listener, app).await.expect("the server runs");
 }
 // }}}
