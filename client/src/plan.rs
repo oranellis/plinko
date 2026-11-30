@@ -582,11 +582,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             }),
         );
     }
-    on_key(
-        "Enter",
-        move || deleting.try_get_untracked().flatten().is_some(),
-        delete,
-    );
     let workers_card = Memo::new(move |_| {
         draft.with(|d| {
             d.as_ref().map(|d| d.node).filter(|n| {
@@ -1022,25 +1017,13 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 <ConfirmLeave guard=guard on_save=on_save />
                 {move || deleting.get().map(|nodes| {
                     let name = match nodes.as_slice() {
-                        [node] => sync.tenant.with_untracked(|t| {
-                            let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
-                            plan.map(|p| model::node_name(p, *node)).unwrap_or_default()
-                        }),
+                        [node] => sync
+                            .with_plan_untracked(plan, |p| Some(model::node_name(p, *node)))
+                            .unwrap_or_default(),
                         many => format!("{} items", many.len()),
                     };
-                    let keep = Callback::new(move |()| deleting.set(None));
-                    // closing it any other way keeps the item
                     view! {
-                        <Modal title=format!("Delete {name}?") on_close=keep>
-                            <div class="choices">
-                                <button type="button" class="ctx" title="Keep it" aria-label="Keep it" on:click=move |_| keep.run(())>
-                                    <Icon kind=IconKind::Close size=40 />
-                                </button>
-                                <button type="button" class="ctx cancel" title="Delete it" aria-label="Delete it" on:click=move |_| delete.run(())>
-                                    <Icon kind=IconKind::Bin size=48 />
-                                </button>
-                            </div>
-                        </Modal>
+                        <crate::ui::ConfirmDelete what=name on_delete=delete on_keep=Callback::new(move |()| deleting.set(None)) />
                     }
                 })}
                 <Show when=move || searching.get()>
@@ -1400,11 +1383,7 @@ pub fn SearchWindow(
 ) -> impl IntoView {
     let sync = use_sync();
     let input = NodeRef::<leptos::html::Input>::new();
-    Effect::new(move |_| {
-        if let Some(input) = input.get() {
-            let _ = input.focus();
-        }
-    });
+    crate::ui::focus_when_drawn(input);
     let found = crate::searchlist::SearchList::new(move |wanted| {
         let several = plans.len() > 1;
         sync.tenant

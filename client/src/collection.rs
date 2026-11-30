@@ -152,23 +152,15 @@ pub fn CollectionWindow(
     let pick_group = move |id: Option<Uuid>| {
         group.set(id);
         groups.reset();
-        if let Some(input) = tag_box.get_untracked() {
-            let _ = input.focus();
-        }
+        crate::ui::focus(tag_box);
     };
     let add_tag = move |id: Uuid| {
         tags.update(|t| t.push(id));
         offered.reset();
-        if let Some(input) = tag_box.get_untracked() {
-            let _ = input.focus();
-        }
+        crate::ui::focus(tag_box);
     };
     // tab goes between the two searches only, as the arrows move through their lists
-    let to = |input: NodeRef<html::Input>| {
-        if let Some(input) = input.get_untracked() {
-            let _ = input.focus();
-        }
-    };
+    let to = crate::ui::focus::<html::Input>;
     let on_group_key = move |ev: web_sys::KeyboardEvent| match ev.key().as_str() {
         "Tab" => {
             ev.prevent_default();
@@ -205,11 +197,7 @@ pub fn CollectionWindow(
             offered.key(&ev, |(id, _)| add_tag(id));
         }
     };
-    request_animation_frame(move || {
-        if let Some(input) = group_box.get_untracked() {
-            let _ = input.focus();
-        }
-    });
+    crate::ui::focus_when_drawn(group_box);
     view! {
         <crate::ui::Modal title="Workers from a collection" on_close=on_close>
             <div class="collectwin">

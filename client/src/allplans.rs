@@ -30,7 +30,7 @@ use crate::{
     model,
     nav::{PlanTab, Route, navigate},
     plan::{Mode, ModeStack, SearchWindow, on_key, on_letter, preview_of, staged_of, window_open},
-    ui::{Modal, use_sync},
+    ui::use_sync,
     views::{ViewButton, bands, load_of, use_view},
 };
 // }}}
@@ -366,11 +366,6 @@ pub fn AllPlans() -> impl IntoView {
             close.run(());
         }
     });
-    on_key(
-        "Enter",
-        move || deleting.try_get_untracked().flatten().is_some(),
-        delete,
-    );
     for key in ["Delete", "Backspace"] {
         on_key(
             key,
@@ -639,22 +634,11 @@ pub fn AllPlans() -> impl IntoView {
                 <SearchWindow plans=search_plans() on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
             })}
             {move || deleting.get().map(|(plan, node)| {
-                let name = sync.tenant.with_untracked(|t| {
-                    let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
-                    plan.map(|p| model::node_name(p, node)).unwrap_or_default()
-                });
-                let keep = Callback::new(move |()| deleting.set(None));
+                let name = sync
+                    .with_plan_untracked(plan, |p| Some(model::node_name(p, node)))
+                    .unwrap_or_default();
                 view! {
-                    <Modal title=format!("Delete {name}?") on_close=keep>
-                        <div class="choices">
-                            <button type="button" class="ctx" title="Keep it" aria-label="Keep it" on:click=move |_| keep.run(())>
-                                <Icon kind=IconKind::Close size=40 />
-                            </button>
-                            <button type="button" class="ctx cancel" title="Delete it" aria-label="Delete it" on:click=move |_| delete.run(())>
-                                <Icon kind=IconKind::Bin size=48 />
-                            </button>
-                        </div>
-                    </Modal>
+                    <crate::ui::ConfirmDelete what=name on_delete=delete on_keep=Callback::new(move |()| deleting.set(None)) />
                 }
             })}
         </div>

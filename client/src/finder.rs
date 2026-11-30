@@ -50,11 +50,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
     let open_popup = use_open_popup();
     let sync = use_sync();
     let input = NodeRef::<leptos::html::Input>::new();
-    Effect::new(move |_| {
-        if let Some(input) = input.get() {
-            let _ = input.focus();
-        }
-    });
+    crate::ui::focus_when_drawn(input);
     let places = Memo::new(move |_| {
         let me = sync
             .me

@@ -14,16 +14,13 @@ use plinko::{
     planner::{items::dependency::PlanNode, plan::PlanSchedulerDataPatch, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
-use wasm_bindgen::JsCast;
 
 use crate::{
     availability::{AffinityWindow, AvailabilityWindow},
-    icons::{Icon, IconKind},
+    icons::IconKind,
     model::{self, node_name},
     nav::{Availability, Route, navigate},
-    ui::{
-        Choice, Field, IconButton, Modal, Number, Picker, Select, Text, use_sync, window_listener,
-    },
+    ui::{Choice, Field, IconButton, Number, Picker, Select, Text, use_sync},
 };
 // }}}
 
@@ -77,30 +74,8 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
             </Show>
             {move || deleting.get().then(|| {
                 let name = sync.with_plan_untracked(plan, |p| Some(p.name().to_string()));
-                let keep = Callback::new(move |()| deleting.set(false));
-                window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
-                    // a focused button in the dialog handles Enter itself
-                    let on_button = ev
-                        .target()
-                        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                        .is_some_and(|t| t.closest(".modal button").ok().flatten().is_some());
-                    if ev.key() == "Enter" && !ev.default_prevented() && !on_button {
-                        ev.prevent_default();
-                        remove.run(());
-                    }
-                });
-                // closing the dialog any other way keeps the plan
                 view! {
-                    <Modal title=format!("Delete {}?", name.unwrap_or_default()) on_close=keep>
-                        <div class="choices">
-                            <button type="button" class="ctx" title="Keep it" aria-label="Keep it" on:click=move |_| keep.run(())>
-                                <Icon kind=IconKind::Close size=40 />
-                            </button>
-                            <button type="button" class="ctx cancel" title="Delete it" aria-label="Delete it" on:click=move |_| remove.run(())>
-                                <Icon kind=IconKind::Bin size=48 />
-                            </button>
-                        </div>
-                    </Modal>
+                    <crate::ui::ConfirmDelete what=name.unwrap_or_default() on_delete=remove on_keep=Callback::new(move |()| deleting.set(false)) />
                 }
             })}
         </div>

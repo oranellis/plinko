@@ -226,6 +226,81 @@ pub fn Modal(
 }
 // }}}
 
+// ConfirmDelete {{{
+/// Asks before deleting `what`: return or the bin deletes it, and escape, the cross or a click
+/// outside keeps it
+#[component]
+pub fn ConfirmDelete(
+    #[prop(into)] what: String,
+    on_delete: Callback<()>,
+    on_keep: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Modal title=format!("Delete {what}?") on_close=on_keep>
+            <ReturnDoes run=on_delete />
+            <div class="choices">
+                <button type="button" class="ctx" title="Keep it" aria-label="Keep it" on:click=move |_| on_keep.run(())>
+                    <Icon kind=IconKind::Close size=40 />
+                </button>
+                <button type="button" class="ctx cancel" title="Delete it" aria-label="Delete it" on:click=move |_| on_delete.run(())>
+                    <Icon kind=IconKind::Bin size=48 />
+                </button>
+            </div>
+        </Modal>
+    }
+}
+
+/// Return runs `run` while the window it is in is on top, unless a button in it has focus and
+/// takes return itself
+#[component]
+fn ReturnDoes(run: Callback<()>) -> impl IntoView {
+    use wasm_bindgen::JsCast;
+    let scope = crate::keyscope::current();
+    window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
+        let on_button = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| t.closest(".modal button").ok().flatten().is_some());
+        if ev.key() == "Enter" && !ev.default_prevented() && !on_button && scope.on_top() {
+            ev.prevent_default();
+            run.run(());
+        }
+    });
+}
+// }}}
+
+// focus {{{
+/// Focuses what `node` refers to whenever it is drawn
+pub fn focus_when_drawn<E>(node: NodeRef<E>)
+where
+    E: leptos::tachys::html::element::ElementType,
+    E::Output: wasm_bindgen::JsCast + Clone + Send + std::marker::Sync + 'static,
+{
+    Effect::new(move |_| {
+        if let Some(element) = node.get() {
+            focus_element(&element);
+        }
+    });
+}
+
+/// Focuses what `node` refers to now, if it is drawn
+pub fn focus<E>(node: NodeRef<E>)
+where
+    E: leptos::tachys::html::element::ElementType,
+    E::Output: wasm_bindgen::JsCast + Clone + Send + std::marker::Sync + 'static,
+{
+    if let Some(element) = node.get_untracked() {
+        focus_element(&element);
+    }
+}
+
+fn focus_element(element: &impl wasm_bindgen::JsCast) {
+    if let Some(element) = element.dyn_ref::<web_sys::HtmlElement>() {
+        let _ = element.focus();
+    }
+}
+// }}}
+
 // keep_focus_in {{{
 /// Tab past either end of a window comes back round to its other end, so the page behind it
 /// never has focus while it is open
@@ -440,6 +515,7 @@ pub fn Picker(
         choices.with(|all| crate::fuzzy::ranked(typed, all, |c| &c.label))
     });
     let search = NodeRef::<html::Input>::new();
+    focus_when_drawn(search);
     let current = Memo::new(move |_| {
         let v = value.get();
         choices.with(|all| all.iter().find(|c| c.value == v).cloned())
@@ -447,14 +523,6 @@ pub fn Picker(
     let show = move || {
         found.reset();
         state.show(None);
-        set_timeout(
-            move || {
-                if let Some(i) = search.get_untracked() {
-                    let _ = i.focus();
-                }
-            },
-            std::time::Duration::from_millis(0),
-        );
     };
     if let Some((asked, row)) = opener {
         Effect::new(move |_| {
