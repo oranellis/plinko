@@ -144,8 +144,9 @@ pub fn ViewButton(
     list: Option<(Signal<bool>, Callback<bool>)>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
+    // its own, as the page's key handlers come before its own and would take its letters
     let scope = crate::keyscope::Scope::new(
-        crate::keyscope::Kind::Mode,
+        crate::keyscope::Kind::Own,
         move || open.get(),
         Callback::new(move |()| open.set(false)),
     );
@@ -198,7 +199,9 @@ pub fn ViewButton(
             },
             "m" => flip(mine, set_mine),
             "s" => flip(split, set_split),
-            // any other key closes it and goes on to the page
+            // closed as the top scope, so nothing under it closes too
+            "Escape" => return,
+            // any other key closes it
             _ => {
                 open.set(false);
                 return;
