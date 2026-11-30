@@ -238,7 +238,7 @@ pub fn AllPlans() -> impl IntoView {
             return;
         };
         deleting.set(None);
-        editor::remove_item(sync, plan, node);
+        editor::remove_items(sync, plan, &[node]);
         selected.set(None);
         if target.get_untracked().is_some_and(|(_, n)| n == node) {
             close.run(());
@@ -377,6 +377,20 @@ pub fn AllPlans() -> impl IntoView {
         })
     });
     let hovered = RwSignal::new(None::<PlanNode>);
+    // a memo, as the chart reads it many times a frame
+    let staged = Memo::new(move |_| {
+        draft.with(|d| {
+            d.as_ref().map(|d| {
+                let mut staged = staged_of(d);
+                staged.preview = pristine.with_value(|was| {
+                    let (plan, _) = target.get()?;
+                    let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
+                    sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
+                });
+                staged
+            })
+        })
+    });
     // the panel is for what is hovered, or while editing for the edited item and what is hovered
     // in its plan
     let looked_plan = Memo::new(move |_| {
@@ -435,15 +449,7 @@ pub fn AllPlans() -> impl IntoView {
                         selected=Signal::derive(move || bar_of.get().map(|(_, n)| n))
                         on_toggle=on_toggle
                         on_blank=on_blank
-                        staged=Signal::derive(move || draft.with(|d| d.as_ref().map(|d| {
-                            let mut staged = staged_of(d);
-                            staged.preview = pristine.with_value(|was| {
-                                let (plan, _) = target.get()?;
-                                let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                                sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
-                            });
-                            staged
-                        })))
+                        staged=staged
                         probe=probe
                         spot=spot
                         jump=jump

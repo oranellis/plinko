@@ -425,6 +425,19 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let keyed = Memo::new(move |_| bar_of.get().filter(|_| !making.get()));
     let bar_shown = Memo::new(move |_| docked.get() || bar_at.with(Option::is_some));
     let hovered = RwSignal::new(None::<PlanNode>);
+    // a memo, as the chart reads it many times a frame
+    let staged = Memo::new(move |_| {
+        draft.with(|d| {
+            d.as_ref().map(|d| {
+                let mut staged = staged_of(d);
+                staged.preview = pristine.with_value(|was| {
+                    let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
+                    sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
+                });
+                staged
+            })
+        })
+    });
     let guard = session.guard;
     let card_click = move |clicked: Option<PlanNode>| session.card_click(clicked);
     let at_once = chart_edit::editing(plan);
@@ -543,9 +556,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return;
         };
         deleting.set(None);
-        for node in &nodes {
-            editor::remove_item(sync, plan, *node);
-        }
+        editor::remove_items(sync, plan, &nodes);
         selected.set(None);
         if draft.with_untracked(|d| d.as_ref().is_some_and(|d| nodes.contains(&d.node))) {
             leave.run(());
@@ -864,14 +875,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 jump=jump
                                 focus=focus
                                 keep_in_view=keep_in_view
-                                staged=Signal::derive(move || draft.with(|d| d.as_ref().map(|d| {
-                                    let mut staged = staged_of(d);
-                                    staged.preview = pristine.with_value(|was| {
-                                        let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                                        sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
-                                    });
-                                    staged
-                                })))
+                                staged=staged
                                 spot=spot
                                 probe=probe
                                 hovered=hovered
@@ -1237,12 +1241,16 @@ pub fn preview_of(
     let resized = now.duration.filter(|_| now.duration != was.duration);
     let end = match resized {
         Some(days) => {
-            let working = plan.default_availability();
-            let last = start
-                .iter_days()
-                .filter(|d| working.value_on(*d).is_working())
+            // far enough for any working week, and an end to a plan with no working days
+            let until = start.checked_add_days(chrono::Days::new(u64::from(days) * 7 + 366))?;
+            let working = plan.default_availability().calendar(start, until);
+            let (at, _) = working
+                .values()
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| value.is_working())
                 .nth(days.saturating_sub(1) as usize)?;
-            last.succ_opt()?
+            start.checked_add_days(chrono::Days::new(at as u64 + 1))?
         }
         None => span.1 + by(now.moved.1 - was.moved.1),
     };

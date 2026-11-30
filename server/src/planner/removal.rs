@@ -109,5 +109,26 @@ impl Plan {
         updates.push(PlanUpdate::remove(node));
         updates
     }
+
+    /// `removal` for several items, each worked out once those before it are gone, as what
+    /// waited on one may be rejoined to another. Stops at the first that cannot go.
+    pub fn removal_all(&self, nodes: &[PlanNode]) -> Vec<PlanUpdate> {
+        if let [node] = nodes {
+            return self.removal(*node);
+        }
+        let mut after = self.clone();
+        let mut updates = Vec::new();
+        for node in PlanNode::merged(nodes.to_vec()) {
+            let start = updates.len();
+            for update in after.removal(node) {
+                if after.apply_update(update.clone()).is_err() {
+                    updates.truncate(start);
+                    return updates;
+                }
+                updates.push(update);
+            }
+        }
+        updates
+    }
 }
 // }}}

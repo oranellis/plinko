@@ -444,8 +444,10 @@ impl Draft {
         }
         let parent = Some(self.parent).filter(|_| !self.new);
         let dependencies = Some(self.dependencies.clone());
+        let (released, linked) = self.dependent_updates(plan, self.node);
+        updates.extend(released);
         updates.push(PlanUpdate::rewire(self.node, parent, dependencies));
-        updates.extend(self.dependent_updates(plan, self.node));
+        updates.extend(linked);
         updates
     }
 
@@ -486,8 +488,13 @@ impl Draft {
         }
     }
 
-    /// Updates to items that start or stop waiting for it, once it is `node` in the plan
-    pub fn dependent_updates(&self, plan: &Plan, node: PlanNode) -> Vec<PlanUpdate> {
+    /// Updates to items that stop waiting for it, then to those that start, once it is `node` in
+    /// the plan. Its own update goes between, as it may come to wait on one that stops.
+    pub fn dependent_updates(
+        &self,
+        plan: &Plan,
+        node: PlanNode,
+    ) -> (Vec<PlanUpdate>, Vec<PlanUpdate>) {
         let before = match self.new {
             true => Vec::new(),
             false => model::dependents(plan, self.node),
@@ -495,7 +502,7 @@ impl Draft {
         let changed = |other: &&PlanNode| before.contains(other) != self.dependents.contains(other);
         let all = before.iter().chain(&self.dependents).filter(changed);
         let mut seen: Vec<PlanNode> = Vec::new();
-        let mut updates = Vec::new();
+        let (mut released, mut linked) = (Vec::new(), Vec::new());
         for other in all {
             if seen.contains(other) {
                 continue;
@@ -503,12 +510,17 @@ impl Draft {
             seen.push(*other);
             let mut theirs = model::dependencies(plan, *other);
             theirs.retain(|d| *d != self.node && *d != node);
-            if self.dependents.contains(other) {
+            let links = self.dependents.contains(other);
+            if links {
                 theirs.push(node);
             }
-            updates.push(PlanUpdate::set_dependencies(*other, theirs));
+            let update = PlanUpdate::set_dependencies(*other, theirs);
+            match links {
+                true => linked.push(update),
+                false => released.push(update),
+            }
         }
-        updates
+        (released, linked)
     }
 }
 // }}}
@@ -615,10 +627,21 @@ mod tests {
         let (plan, [a, b, c], _) = plan();
         let mut draft = Draft::of(&plan, a).unwrap();
         assert_eq!(draft.dependents, vec![b]);
-        assert!(draft.dependent_updates(&plan, a).is_empty());
+        let (released, linked) = draft.dependent_updates(&plan, a);
+        assert!(released.is_empty() && linked.is_empty());
         draft.toggle(&plan, Pick::After, c).unwrap();
         draft.toggle(&plan, Pick::After, b).unwrap();
-        assert_eq!(draft.dependent_updates(&plan, a).len(), 2);
+        let (released, linked) = draft.dependent_updates(&plan, a);
+        assert_eq!((released.len(), linked.len()), (1, 1));
+    }
+
+    #[test]
+    fn what_waited_for_an_item_can_become_what_it_waits_for() {
+        let (plan, [a, b, _], _) = plan();
+        let mut draft = Draft::of(&plan, a).unwrap();
+        draft.toggle(&plan, Pick::After, b).unwrap();
+        assert!(draft.toggle(&plan, Pick::Before, b).is_ok());
+        assert_eq!(draft.dependencies, vec![b]);
     }
 
     #[test]

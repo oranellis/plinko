@@ -181,10 +181,14 @@ pub fn save(sync: Sync, plan: ShortId, draft: &Draft) {
     let (draft, node) = (draft.clone(), draft.node);
     let adding = draft.new.then(|| draft.adding());
     let finish = move |node: PlanNode| {
+        let (released, linked) = sync
+            .with_plan_untracked(plan, |plan| Some(draft.dependent_updates(plan, node)))
+            .unwrap_or_default();
+        for update in released {
+            sync.plan(plan, update);
+        }
         sync.plan(plan, retarget(patch, node.id()));
-        let waiting =
-            sync.with_plan_untracked(plan, |plan| Some(draft.dependent_updates(plan, node)));
-        for update in waiting.unwrap_or_default() {
+        for update in linked {
             sync.plan(plan, update);
         }
     };
@@ -198,11 +202,11 @@ pub fn save(sync: Sync, plan: ShortId, draft: &Draft) {
     }
 }
 
-/// Rejoins what was around the item once it is gone
-pub fn remove_item(sync: Sync, plan: ShortId, node: PlanNode) {
+/// Rejoins what was around the items once they are gone
+pub fn remove_items(sync: Sync, plan: ShortId, nodes: &[PlanNode]) {
     let updates = sync
-        .with_plan_untracked(plan, |p| Some(p.removal(node)))
-        .unwrap_or_else(|| vec![PlanUpdate::remove(node)]);
+        .with_plan_untracked(plan, |p| Some(p.removal_all(nodes)))
+        .unwrap_or_default();
     for update in updates {
         sync.plan(plan, update);
     }

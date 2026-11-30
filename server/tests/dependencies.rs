@@ -407,6 +407,22 @@ fn removing_a_group_moves_its_members_up_and_what_waited_on_it_waits_on_them() {
     members.sort_by_key(|n| format!("{n:?}"));
     assert_eq!(waits, members);
 }
+
+#[test]
+fn removing_items_in_a_row_joins_what_was_before_them_to_what_was_after() {
+    let mut plan = new_plan();
+    let ids: Vec<Uuid> = (0..4).map(|_| add_task(&mut plan, Parent::Plan)).collect();
+    let (x, a, b, y) = (ids[0], ids[1], ids[2], ids[3]);
+    set_task_deps(&mut plan, a, &[task_node(x)]).unwrap();
+    set_task_deps(&mut plan, b, &[task_node(a)]).unwrap();
+    set_task_deps(&mut plan, y, &[task_node(b)]).unwrap();
+    // each worked out on its own would rejoin y to a, which goes too
+    for update in plan.removal_all(&[task_node(a), task_node(b)]) {
+        plan.apply_update(update).unwrap();
+    }
+    assert!(!plan.tasks().contains_key(&a) && !plan.tasks().contains_key(&b));
+    assert_eq!(plan.tasks()[&y].dependencies(), &[task_node(x)]);
+}
 // }}}
 
 // moving {{{
