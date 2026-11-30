@@ -581,6 +581,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         plan: Signal::stored(Some(plan)),
         draft,
         item: bar_of.into(),
+        also: also.into(),
         mode,
         open_row,
         collect,

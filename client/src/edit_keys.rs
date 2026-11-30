@@ -100,6 +100,8 @@ pub struct EditKeys {
     pub draft: RwSignal<Option<Draft>>,
     /// The item the bar is for, edited or only selected
     pub item: Signal<Option<PlanNode>>,
+    /// Selected along with it, whose statuses its keys set too
+    pub also: Signal<Vec<PlanNode>>,
     pub mode: RwSignal<KeyMode>,
     /// A worker row whose list should open
     pub open_row: RwSignal<Option<usize>>,
@@ -313,8 +315,19 @@ impl EditKeys {
             _ => return false,
         };
         self.mode.set(KeyMode::Bar);
-        if let Some(to) = to {
-            crate::mine::set_status_with(self.sync, plan, task, to);
+        let Some(to) = to else {
+            return true;
+        };
+        crate::mine::set_status_with(self.sync, plan, task, to);
+        // a selection's statuses go together, as a click on one does
+        if self.draft.with_untracked(Option::is_none) {
+            for other in self.also.get_untracked() {
+                if let PlanNode::Task(other) = other
+                    && other != task
+                {
+                    crate::mine::set_status_with(self.sync, plan, other, to);
+                }
+            }
         }
         true
     }

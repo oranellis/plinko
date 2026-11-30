@@ -653,6 +653,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .statusswitch .st:hover { border-color: var(--c); color: var(--c); background: #181818; }
 .statusswitch .st.current { background: color-mix(in srgb, var(--c) 18%, #181818); }
 .statusswitch:not(:hover):not(.open) .st:not(.next) { display: none; }
+.statuscount { position: absolute; right: calc(100% + 6px); top: 8px; white-space: nowrap; padding: 3px 8px; border-radius: 6px; background: #181818; border: 1px solid var(--line); color: var(--text, #ddd); font-size: 12px; pointer-events: none; }
+.statusswitch:not(:hover):not(.open):not(.revealed) .statuscount { display: none; }
 /* open, the column is placed on the screen, so no scrolling box it is in cuts it off */
 .statusswitch:hover .statuscol, .statusswitch.open .statuscol { position: fixed; left: var(--fx, auto); top: var(--fy, auto); z-index: 30; }
 

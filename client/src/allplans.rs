@@ -257,6 +257,7 @@ pub fn AllPlans() -> impl IntoView {
         plan: Signal::derive(move || target.get().or(selected.get()).map(|(p, _)| p)),
         draft,
         item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
+        also: Signal::stored(Vec::new()),
         mode,
         open_row,
         collect,

@@ -530,6 +530,9 @@ fn StatusSwitch(
     #[prop(optional)]
     also: Vec<Uuid>,
 ) -> impl IntoView {
+    // with several, none of their statuses is the selection's
+    let count = also.len() + 1;
+    let several = count > 1;
     let also = StoredValue::new(also);
     let sync = use_sync();
     let status = Memo::new(move |_| {
@@ -560,17 +563,22 @@ fn StatusSwitch(
             style=move || place.get()
         >
             <div class="statuscol">
+                {several.then(|| view! { <span class="statuscount">{format!("{count} items selected")}</span> })}
                 {STATUSES
                     .into_iter()
                     .map(|(to, label, icon, colour)| {
+                        let label = match several {
+                            true => format!("Set {count} items to {}", label.to_lowercase()),
+                            false => label.to_string(),
+                        };
                         view! {
                             <button
                                 type="button"
                                 class="st"
                                 class:next=move || to == next(status.get())
-                                class:current=move || to == status.get()
+                                class:current=move || !several && to == status.get()
                                 style=format!("--c:{colour}")
-                                title=label
+                                title=label.clone()
                                 aria-label=label
                                 on:click=move |_| {
                                     open.set(false);
