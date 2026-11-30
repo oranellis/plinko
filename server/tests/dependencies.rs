@@ -119,6 +119,38 @@ fn dependency_cycles_are_rejected_and_rolled_back() {
 }
 // }}}
 
+// a_draft_is_checked_for_loops_without_changing_the_plan {{{
+#[test]
+fn a_draft_is_checked_for_loops_without_changing_the_plan() {
+    let mut plan = new_plan();
+    let (a, b) = (
+        add_task(&mut plan, Parent::Plan),
+        add_task(&mut plan, Parent::Plan),
+    );
+    set_task_deps(&mut plan, b, &[task_node(a)]).unwrap();
+    let group = add_group(&mut plan, Parent::Plan);
+    let inner = add_group(&mut plan, Parent::Node(group));
+    // a waiting for b, which waits for a
+    assert!(plan.would_loop(&[(task_node(a), Parent::Plan, vec![task_node(b)])]));
+    assert!(!plan.would_loop(&[(task_node(b), Parent::Plan, vec![])]));
+    // the same, made by letting b go of a first is fine
+    assert!(!plan.would_loop(&[
+        (task_node(a), Parent::Plan, vec![task_node(b)]),
+        (task_node(b), Parent::Plan, vec![]),
+    ]));
+    // a group inside its own subgroup, and a new item between a and b both ways round
+    assert!(plan.would_loop(&[(group_node(group), Parent::Node(inner), vec![])]));
+    let new = PlanNode::Task(Uuid::nil());
+    assert!(plan.would_loop(&[
+        (new, Parent::Plan, vec![task_node(b)]),
+        (task_node(a), Parent::Plan, vec![new]),
+    ]));
+    assert!(!plan.would_loop(&[(new, Parent::Node(inner), vec![task_node(b)])]));
+    // nothing changed
+    assert_eq!(plan.tasks()[&a].dependencies(), &[] as &[PlanNode]);
+}
+// }}}
+
 // group_end_waits_on_members {{{
 #[test]
 fn group_end_waits_on_members() {

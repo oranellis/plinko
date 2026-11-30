@@ -319,6 +319,11 @@ impl Plan {
     }
 
     /// Updates dropping the dependencies that `update` made redundant
+    /// See `graph::would_loop`; for checking a draft without copying the plan
+    pub fn would_loop(&self, changes: &[(PlanNode, Parent, Vec<PlanNode>)]) -> bool {
+        graph::would_loop(self, changes)
+    }
+
     pub fn simplifications(&self, update: &PlanUpdate) -> Vec<PlanUpdate> {
         let Some(touched) = update.rewires() else {
             return Vec::new();

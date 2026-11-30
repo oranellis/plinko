@@ -52,6 +52,8 @@ pub(crate) struct Edge {
 pub(crate) struct Graph<'a> {
     plan: &'a Plan,
     members: HashMap<Uuid, Vec<PlanNode>>,
+    /// Parents and dependencies read in place of the plan's, for items yet to change or be added
+    changed: HashMap<PlanNode, (Parent, Vec<PlanNode>)>,
 }
 
 /// Memoised reachability between vertices, `None` standing for today
@@ -73,7 +75,26 @@ impl<'a> Graph<'a> {
         collect_members::<PlanBuffer>(plan, &mut members);
         collect_members::<PlanDelay>(plan, &mut members);
         collect_members::<TaskGroup>(plan, &mut members);
-        Self { plan, members }
+        Self {
+            plan,
+            members,
+            changed: HashMap::new(),
+        }
+    }
+
+    /// The plan as if `changes` were made to it
+    fn with(plan: &'a Plan, changes: &[(PlanNode, Parent, Vec<PlanNode>)]) -> Self {
+        let mut graph = Self::new(plan);
+        for (node, parent, dependencies) in changes {
+            for members in graph.members.values_mut() {
+                members.retain(|m| m != node);
+            }
+            if let Parent::Node(group) = parent {
+                graph.members.entry(*group).or_default().push(*node);
+            }
+            graph.changed.insert(*node, (*parent, dependencies.clone()));
+        }
+        graph
     }
 
     fn waits_on(&self, v: Vertex) -> Vec<Vertex> {
@@ -117,16 +138,20 @@ impl<'a> Graph<'a> {
     }
 
     fn item_edges<T: PlanItem>(&self, id: Uuid) -> Vec<Edge> {
-        let Some(item) = T::entities(self.plan).get(&id) else {
-            return Vec::new();
+        let (parent, dependencies) = match self.changed.get(&T::node(id)) {
+            Some((parent, dependencies)) => (*parent, dependencies.as_slice()),
+            None => match T::entities(self.plan).get(&id) {
+                Some(item) => (item.parent(), item.dependencies()),
+                None => return Vec::new(),
+            },
         };
         // in the item's own order, then its parent's start, which every item waits for: the
         // enclosing group's start, or today at the top level. `simplified` relies on this order.
-        let start = match item.parent() {
+        let start = match parent {
             Parent::Node(group) => Some(Vertex::GroupStart(group)),
             Parent::Plan => None,
         };
-        let dependencies = item.dependencies().iter().map(|d| Some((*d).into()));
+        let dependencies = dependencies.iter().map(|d| Some((*d).into()));
         dependencies
             .chain([start])
             .map(|from| Edge { from })
@@ -147,12 +172,25 @@ fn collect_members<T: PlanItem>(plan: &Plan, members: &mut HashMap<Uuid, Vec<Pla
 // cycle check {{{
 /// Only cycles through the changed node can be new, so this is all an update needs checking
 pub fn has_cycle_through(plan: &Plan, node: PlanNode) -> bool {
-    let graph = Graph::new(plan);
-    let roots: Vec<Vertex> = match node {
-        PlanNode::TaskGroup(id) => vec![Vertex::GroupStart(id), node.into()],
-        _ => vec![node.into()],
-    };
-    roots.into_iter().any(|root| graph.reaches_itself(root))
+    Graph::new(plan).loops_through(node)
+}
+
+/// Whether giving items these parents and dependencies, adding any the plan does not have, would
+/// make a loop. Every new loop goes through one of them, and the plan is neither changed nor
+/// copied.
+pub fn would_loop(plan: &Plan, changes: &[(PlanNode, Parent, Vec<PlanNode>)]) -> bool {
+    let graph = Graph::with(plan, changes);
+    changes.iter().any(|(node, ..)| graph.loops_through(*node))
+}
+
+impl Graph<'_> {
+    fn loops_through(&self, node: PlanNode) -> bool {
+        let roots: Vec<Vertex> = match node {
+            PlanNode::TaskGroup(id) => vec![Vertex::GroupStart(id), node.into()],
+            _ => vec![node.into()],
+        };
+        roots.into_iter().any(|root| self.reaches_itself(root))
+    }
 }
 
 impl Graph<'_> {

@@ -296,12 +296,28 @@ impl Draft {
         if self.dependencies.contains(&self.node) || self.dependents.contains(&self.node) {
             return Err("An item cannot wait for itself".to_string());
         }
-        let mut plan = plan.clone();
-        let loops = |_| "That would make a loop of items waiting for each other".to_string();
-        for update in self.updates(&plan) {
-            plan.apply_update(update).map_err(loops)?;
+        // the item as drafted, and what waits on it once its dependents change, over the plan
+        let mut changes = vec![(self.node, self.parent, self.dependencies.clone())];
+        let before = match self.new {
+            true => Vec::new(),
+            false => model::dependents(plan, self.node),
+        };
+        for other in before.iter().chain(&self.dependents) {
+            let links = self.dependents.contains(other);
+            if before.contains(other) == links || changes.iter().any(|(n, ..)| n == other) {
+                continue;
+            }
+            let mut theirs = model::dependencies(plan, *other);
+            theirs.retain(|d| *d != self.node);
+            if links {
+                theirs.push(self.node);
+            }
+            changes.push((*other, model::parent_of(plan, *other), theirs));
         }
-        Ok(())
+        match plan.would_loop(&changes) {
+            true => Err("That would make a loop of items waiting for each other".to_string()),
+            false => Ok(()),
+        }
     }
 
     /// A milestone is held by its end
@@ -434,21 +450,6 @@ impl Draft {
                 duration: self.duration.unwrap_or(NEW_DAYS),
             })),
         }
-    }
-
-    /// Links and placement only, adding the item first if new; the form saves the other fields
-    fn updates(&self, plan: &Plan) -> Vec<PlanUpdate> {
-        let mut updates = Vec::new();
-        if self.new {
-            updates.push(self.adding());
-        }
-        let parent = Some(self.parent).filter(|_| !self.new);
-        let dependencies = Some(self.dependencies.clone());
-        let (released, linked) = self.dependent_updates(plan, self.node);
-        updates.extend(released);
-        updates.push(PlanUpdate::rewire(self.node, parent, dependencies));
-        updates.extend(linked);
-        updates
     }
 
     /// Replays the changes `self` made to `was` (as opened) onto `now`, so concurrent edits by
