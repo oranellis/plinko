@@ -17,7 +17,7 @@ use crate::{
     context::{ContextBar, InfoPanel},
     data::DataWindow,
     draft::{Draft, Pick},
-    edit_keys::{EditKeys, KeyMode, ModeFlag},
+    edit_keys::EditKeys,
     editor::{self, WorkersWindow},
     format,
     gantt::{
@@ -26,10 +26,11 @@ use crate::{
         layout::Viewport,
         scene,
     },
-    guard::{ConfirmLeave, Guard},
+    guard::ConfirmLeave,
     icons::{Icon, IconKind},
     model::{self, Look, Row},
     nav::{PlanTab, Route, navigate},
+    session::EditSession,
     settings::PlanSettings,
     ui::{Modal, use_sync},
 };
@@ -189,9 +190,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let id = open.get()?;
         sync.with_plan(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id))
     });
+    let session = EditSession::new(sync);
     // the item as it would be saved, and as it was when opened
-    let draft = RwSignal::new(None::<Draft>);
-    let pristine = StoredValue::new(None::<Draft>);
+    let (draft, pristine) = (session.draft, session.pristine);
     let probe: card::Probe = RwSignal::new(None);
     let spot = RwSignal::new(None::<PlanNode>);
     let today = Signal::derive(move || {
@@ -302,30 +303,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let docked = Memo::new(move |_| editing_one.get() || making.get());
     let bar_shown = Memo::new(move |_| docked.get() || bar_at.with(Option::is_some));
     let hovered = RwSignal::new(None::<PlanNode>);
-    let guard = Guard::new();
-    // while a card handle is lit a click links, unlinks or places the edited item and nothing
-    // else. Returns whether the click was used.
-    let card_click = move |clicked: Option<PlanNode>| {
-        let (mut used, mut failure) = (false, None);
-        sync.with_plan_untracked(plan, |p| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    match card::picked(p, d, clicked) {
-                        Ok(card) => used = card,
-                        Err(why) => (used, failure) = (true, Some(why)),
-                    }
-                }
-            });
-            Some(())
-        });
-        if used {
-            guard.dirtied();
-        }
-        if failure.is_some() {
-            sync.notice.set(failure);
-        }
-        used
-    };
+    let guard = session.guard;
+    let card_click = move |clicked: Option<PlanNode>| session.card_click(clicked);
     let at_once = chart_edit::editing(plan);
     // chart edits are staged for the edited item and applied at once to others
     let staged_edits = chart_edit::staging(at_once, plan, draft, guard);
@@ -373,13 +352,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }
     });
     let on_close = Callback::new(move |_| go(tab.get_untracked(), None));
-    // a pick the next item opened starts in, asked for by a key on a selected item
-    let grabbing = StoredValue::new(None::<Pick>);
-    // whether the next item opened starts typing its days
-    let lengthening = StoredValue::new(false);
-    let mode = RwSignal::new(KeyMode::Bar);
-    let typing = ModeFlag::new(mode, KeyMode::Days);
-    let statuses = ModeFlag::new(mode, KeyMode::Statuses);
+    let (grabbing, lengthening, mode) = (session.grabbing, session.lengthening, session.mode);
+    let (typing, statuses) = (session.typing(), session.statuses());
     Effect::new(move |_| {
         added.track();
         // the edited item vanishing while open means someone else deleted it
@@ -392,80 +366,20 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let open = node.get().filter(|_| tab.get() != PlanTab::Settings);
         let new = adding.get_untracked().map(|(_, parent)| parent);
         let next = open.and_then(|node| Draft::open(sync, plan, node, new));
-        match &next {
-            Some(next) => {
-                guard.opened();
-                if !next.new {
-                    selected.set(Some(next.node));
-                }
-            }
-            None => guard.closed(),
+        if let Some(next) = next.as_ref().filter(|d| !d.new) {
+            selected.set(Some(next.node));
         }
-        mode.set(KeyMode::Bar);
-        let grab = grabbing
-            .get_value()
-            .filter(|_| next.as_ref().is_some_and(|d| !d.new));
-        grabbing.set_value(None);
-        pristine.set_value(next.clone());
-        draft.set(next);
-        if lengthening.get_value() {
-            lengthening.set_value(false);
-            if draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some())) {
-                typing.set(true);
-            }
-        }
-        // opened to pick at once; the held day is held first if it is not held
-        if let Some(pick) = grab {
-            let unheld = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.pin().is_none()));
-            if pick == Pick::Day && unheld {
-                crate::context::hold_next(sync, plan, draft);
-            }
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.pick(pick)
-                }
-            });
-        }
-    });
-    // a lit handle alone is not an unsaved change
-    Effect::new(move |_| {
-        let now = draft.with(|d| {
-            d.clone().map(|d| Draft {
-                pick: None,
-                aim: None,
-                ..d
-            })
-        });
-        match pristine.with_value(|was| *was == now) {
-            true => guard.clean(),
-            false => guard.dirtied(),
-        }
+        session.open(Some(plan), next);
     });
     let leave = Callback::new(move |()| {
         guard.clean();
         go(tab.get_untracked(), None);
     });
     let on_save = Callback::new(move |()| {
-        let staffed =
-            draft.with_untracked(|d| d.as_ref().is_none_or(|d| editor::staffable(sync, plan, d)));
-        if !staffed {
-            sync.notice.set(Some(editor::UNSTAFFABLE.to_string()));
-            return;
+        if session.save() {
+            leave.run(());
         }
-        if let Some(mut draft) = draft.get_untracked() {
-            // keep others' concurrent changes; apply only what was changed here
-            let was = pristine.get_value();
-            let now = (!draft.new)
-                .then(|| Draft::open(sync, plan, draft.node, None))
-                .flatten();
-            if let (Some(was), Some(now)) = (was, now) {
-                draft = draft.onto(&was, now);
-            }
-            editor::save(sync, plan, &draft);
-        }
-        leave.run(());
     });
-    guard.watch_clicks();
     let moving = RwSignal::new(None::<(PlanNode, Moving)>);
     Effect::new(move |_| {
         let item = bar_of.get();
@@ -592,20 +506,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         Callback::new(move |()| guard.then(on_close)),
     );
     // but first it ends a pick, leaving the draft as it was
-    let card_picking =
-        Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| d.pick.is_some())));
-    crate::keyscope::Scope::new(
-        crate::keyscope::Kind::Mode,
-        move || card_picking.get(),
-        Callback::new(move |()| {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.pick = None;
-                    d.aim = None;
-                }
-            })
-        }),
-    );
     let on_blank = Callback::new(move |()| {
         if card_click(None) {
             return;

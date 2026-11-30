@@ -34,6 +34,7 @@ mod popup;
 mod preferences;
 mod rulecalendar;
 mod searchlist;
+mod session;
 mod settings;
 mod shell;
 mod sync;
