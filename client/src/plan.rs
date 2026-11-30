@@ -242,12 +242,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     };
     let (view, set_view) = crate::views::use_view(false);
     let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| m.id)));
+    // the rows and the chart follow this plan's changes and the tenant's, not other plans'
     let rows = Memo::new(move |_| {
-        let mut rows = Vec::new();
+        sync.track_plan(plan);
         let only = me.get().filter(|_| view.get().mine);
-        with_state(&mut |state| {
-            rows = collapsed.with(|collapsed| {
-                sync.with_plan(plan, |p| {
+        collapsed.with(|collapsed| {
+            sync.schedule.with_untracked(|s| {
+                let state = s.as_ref().and_then(|(_, s)| s.plans.get(&plan));
+                sync.with_plan_untracked(plan, |p| {
                     let mut rows = model::rows(p, state, collapsed);
                     if let Some(who) = only {
                         let keep = scene::related(p, state, who);
@@ -256,18 +258,18 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     Some(rows)
                 })
                 .unwrap_or_default()
-            });
-        });
-        rows
+            })
+        })
     });
     let scene = Memo::new(move |_| {
+        sync.track_plan(plan);
         let options = view.get();
         let only = me.get().filter(|_| options.mine);
         sync.schedule
-            .with(|schedule| {
+            .with_untracked(|schedule| {
                 let schedule = schedule.as_ref().map(|(_, s)| s);
                 collapsed.with(|collapsed| {
-                    sync.tenant.with(|t| {
+                    sync.tenant.with_untracked(|t| {
                         let t = t.as_ref()?;
                         let shown = [scene::Shown {
                             id: plan,
@@ -290,7 +292,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             .unwrap_or_else(|| {
                 scene::Scene::empty(
                     sync.tenant
-                        .with(|t| t.as_ref().map(|t| t.today()).unwrap_or_default()),
+                        .with_untracked(|t| t.as_ref().map(|t| t.today()).unwrap_or_default()),
                 )
             })
     });
@@ -307,7 +309,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return Some(node);
         }
         let id = open.get()?;
-        sync.with_plan(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id))
+        sync.track_plan(plan);
+        sync.with_plan_untracked(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id))
     });
     let session = EditSession::new(sync);
     // the item as it would be saved, and as it was when opened

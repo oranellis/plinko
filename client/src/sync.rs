@@ -73,6 +73,10 @@ pub struct Sync {
     failures: StoredValue<u32>,
     /// Ends the wait before reconnecting
     wake: StoredValue<Option<oneshot::Sender<()>>>,
+    /// Notified when something of one plan changes, so what shows one plan follows only it
+    plan_changes: StoredValue<HashMap<ShortId, ArcTrigger>>,
+    /// Notified when something every plan reads changes, such as people or the day
+    all_changes: Trigger,
 }
 // }}}
 
@@ -133,6 +137,8 @@ impl Sync {
             stop: StoredValue::new(None),
             failures: StoredValue::new(0),
             wake: StoredValue::new(None),
+            plan_changes: StoredValue::new(HashMap::new()),
+            all_changes: Trigger::new(),
         };
         crate::ui::window_listener("online", move |_: web_sys::Event| sync.wake());
         // fired at the document, and it bubbles up to the window
@@ -296,6 +302,31 @@ impl Sync {
         Some(Resume { seq, user, plans })
     }
 
+    /// Tracks what can change `plan` as shown, for reading the tenant and the schedule untracked:
+    /// its own updates and schedule, and what is the whole tenant's
+    pub fn track_plan(&self, plan: ShortId) {
+        self.all_changes.track();
+        let trigger = self
+            .plan_changes
+            .try_update_value(|t| t.entry(plan).or_default().clone());
+        if let Some(trigger) = trigger {
+            trigger.track();
+        }
+    }
+
+    /// `None` for the whole tenant
+    fn changed(&self, plan: Option<ShortId>) {
+        match plan {
+            Some(plan) => {
+                let trigger = self.plan_changes.with_value(|t| t.get(&plan).cloned());
+                if let Some(trigger) = trigger {
+                    trigger.notify();
+                }
+            }
+            None => self.all_changes.notify(),
+        }
+    }
+
     fn handle(&self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot { seq, user, tenant } => {
@@ -308,6 +339,7 @@ impl Sync {
                 // the schedule that follows is for this snapshot
                 self.schedule.set(None);
                 self.tenant.set(Some(*tenant));
+                self.changed(None);
                 self.seq.set(seq);
                 self.stale.set_value(false);
                 self.live();
@@ -324,6 +356,7 @@ impl Sync {
                 self.live();
             }
             ServerMessage::Update { seq, update } => {
+                let plan = plan_of(&update.update_type);
                 let applied = self.tenant.try_update(|tenant| match tenant {
                     Some(tenant) => tenant.apply_update(update).is_ok(),
                     None => false,
@@ -332,6 +365,7 @@ impl Sync {
                     self.stale.set_value(true);
                     self.resync.set_value(true);
                 }
+                self.changed(plan);
                 // a change of name or role is theirs to see at once
                 let me = self.me.with_untracked(|m| m.as_ref().map(|m| m.id));
                 if let Some(me) = me {
@@ -343,8 +377,14 @@ impl Sync {
                 }
                 self.seq.set(seq);
             }
-            ServerMessage::Schedule { seq, schedule } => self.schedule.set(Some((seq, *schedule))),
+            ServerMessage::Schedule { seq, schedule } => {
+                self.schedule.set(Some((seq, *schedule)));
+                self.changed(None);
+            }
             ServerMessage::ScheduleChanges { base, seq, changes } => {
+                // people's hours show on every plan they work in
+                let plans: Vec<ShortId> = changes.plans.keys().copied().collect();
+                let everyone = !changes.users.is_empty();
                 let merged = self.schedule.try_update(|schedule| match schedule {
                     Some((at, schedule)) if *at == base => {
                         schedule.apply_changes(*changes);
@@ -356,6 +396,10 @@ impl Sync {
                 // the copy is good, so resuming sends the whole schedule
                 if merged != Some(true) {
                     self.resync.set_value(true);
+                }
+                match everyone {
+                    true => self.changed(None),
+                    false => plans.into_iter().for_each(|p| self.changed(Some(p))),
                 }
             }
             ServerMessage::Heartbeat => {}
@@ -491,6 +535,20 @@ impl Sync {
 impl Default for Sync {
     fn default() -> Self {
         Self::new()
+    }
+}
+// }}}
+
+// plan_of {{{
+/// The plan an update is to, `None` for one that every plan can show
+fn plan_of(update: &TenantUpdateType) -> Option<ShortId> {
+    match update {
+        TenantUpdateType::Plan(PlanTenantUpdate::Add(new)) => Some(new.id),
+        TenantUpdateType::Plan(
+            PlanTenantUpdate::Update(plan, _) | PlanTenantUpdate::Remove(plan),
+        )
+        | TenantUpdateType::Favourite(plan, _) => Some(*plan),
+        _ => None,
     }
 }
 // }}}
