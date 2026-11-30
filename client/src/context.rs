@@ -191,8 +191,7 @@ pub fn InfoPanel(
     let edited = Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node)));
     let seen = Memo::new(move |_| {
         let node = looked.get().filter(|_| edited.get().is_none())?;
-        sync.tenant
-            .with(|t| Draft::of(t.as_ref()?.plans().get(&plan)?, node))
+        sync.with_plan(plan, |p| Draft::of(p, node))
     });
     let shown = Signal::derive(move || draft.get().or_else(|| seen.get()));
     let name = move || {
@@ -307,10 +306,7 @@ fn Facts(plan: ShortId, of: Signal<Option<Draft>>) -> impl IntoView {
         let Some(d) = of.get() else {
             return Default::default();
         };
-        sync.tenant.with(|t| {
-            let Some((t, p)) = t.as_ref().and_then(|t| Some((t, t.plans().get(&plan)?))) else {
-                return Default::default();
-            };
+        sync.with_tenant_plan(plan, |t, p| {
             let group = match d.parent {
                 Parent::Plan => "Top level".to_string(),
                 Parent::Node(id) => model::node_name(p, PlanNode::TaskGroup(id)),
@@ -351,8 +347,9 @@ fn Facts(plan: ShortId, of: Signal<Option<Draft>>) -> impl IntoView {
             if !blocks.is_empty() {
                 after.push(format!("Data: {}", blocks.join(", ")));
             }
-            (lines, workers, after)
+            Some((lines, workers, after))
         })
+        .unwrap_or_default()
     };
     let text = |lines: Vec<String>| {
         lines
@@ -534,12 +531,10 @@ fn StatusSwitch(
     let also = StoredValue::new(also);
     let sync = use_sync();
     let status = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
-                Some(task.persistent_state().status)
-            })
-            .unwrap_or_default()
+        sync.with_plan(plan, |p| {
+            Some(p.tasks().get(&task)?.persistent_state().status)
+        })
+        .unwrap_or_default()
     });
     let switch = NodeRef::<leptos::html::Div>::new();
     let place = RwSignal::new(String::new());

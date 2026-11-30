@@ -22,7 +22,7 @@ use plinko::{
         tenant_update::{PlanTenantUpdate, TenantUpdateType},
         user::Role,
     },
-    planner::plan_update::PlanUpdate,
+    planner::{plan::Plan, plan_update::PlanUpdate},
     protocol::{ClientMessage, Created, Profile, ServerMessage},
     scheduler::state::TenantVolatileState,
 };
@@ -61,6 +61,43 @@ pub struct Sync {
 
 // impl Sync {{{
 impl Sync {
+    /// Reads a plan, tracked; `None` while the tenant or the plan is not there
+    pub fn with_plan<R>(&self, plan: ShortId, f: impl FnOnce(&Plan) -> Option<R>) -> Option<R> {
+        self.tenant.with(|t| f(t.as_ref()?.plans().get(&plan)?))
+    }
+
+    /// Reads a plan with the tenant it is in, tracked
+    pub fn with_tenant_plan<R>(
+        &self,
+        plan: ShortId,
+        f: impl FnOnce(&Tenant, &Plan) -> Option<R>,
+    ) -> Option<R> {
+        self.tenant.with(|t| {
+            let t = t.as_ref()?;
+            f(t, t.plans().get(&plan)?)
+        })
+    }
+
+    pub fn with_tenant_plan_untracked<R>(
+        &self,
+        plan: ShortId,
+        f: impl FnOnce(&Tenant, &Plan) -> Option<R>,
+    ) -> Option<R> {
+        self.tenant.with_untracked(|t| {
+            let t = t.as_ref()?;
+            f(t, t.plans().get(&plan)?)
+        })
+    }
+
+    pub fn with_plan_untracked<R>(
+        &self,
+        plan: ShortId,
+        f: impl FnOnce(&Plan) -> Option<R>,
+    ) -> Option<R> {
+        self.tenant
+            .with_untracked(|t| f(t.as_ref()?.plans().get(&plan)?))
+    }
+
     pub fn new() -> Self {
         Self {
             tenant: RwSignal::new(None),

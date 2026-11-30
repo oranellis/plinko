@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
-use leptos::prelude::*;
 use plinko::{
     planner::items::{
         dependency::PlanNode, milestone::DerivedStatus, parent::Parent, task::Status,
@@ -105,12 +104,9 @@ pub fn parent_of_in(
     plan: plinko::common::short_id::ShortId,
     node: PlanNode,
 ) -> Option<Uuid> {
-    sync.tenant.with_untracked(|t| {
-        let plan = t.as_ref()?.plans().get(&plan)?;
-        match parent_of(plan, node) {
-            Parent::Node(group) => Some(group),
-            Parent::Plan => None,
-        }
+    sync.with_plan_untracked(plan, |plan| match parent_of(plan, node) {
+        Parent::Node(group) => Some(group),
+        Parent::Plan => None,
     })
 }
 

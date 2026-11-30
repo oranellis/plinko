@@ -157,10 +157,9 @@ pub fn Card(
     let held = RwSignal::new(None::<Held>);
     let days_box = NodeRef::<html::Input>::new();
     let with_plan = move |f: &mut dyn FnMut(&Plan)| {
-        sync.tenant.with_untracked(|t| {
-            if let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) {
-                f(p);
-            }
+        sync.with_plan_untracked(plan, |p| {
+            f(p);
+            Some(())
         });
     };
     let changed = move || on_change.run(());

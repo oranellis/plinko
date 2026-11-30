@@ -101,16 +101,9 @@ pub fn has_data(node: PlanNode) -> bool {
 #[component]
 pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl IntoView {
     let sync = use_sync();
-    let state = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| data_of(t.as_ref()?.plans().get(&plan)?, node))
-    });
+    let state = Memo::new(move |_| sync.with_plan(plan, |p| data_of(p, node)));
     let title = Signal::derive(move || {
-        let name = sync.tenant.with(|t| {
-            t.as_ref()
-                .and_then(|t| t.plans().get(&plan))
-                .map(|p| node_name(p, node))
-        });
+        let name = sync.with_plan(plan, |p| Some(node_name(p, node)));
         format!("Data of {}", name.unwrap_or_default())
     });
     let adding = RwSignal::new(false);

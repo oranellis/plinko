@@ -94,25 +94,22 @@ pub fn CollectionWindow(
         SearchList::new(move |typed| all_groups.with(|all| ranked(typed, all, |g| &g.name)));
     // the tags someone in the plan has, less those picked
     let all_tags = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let t = t.as_ref()?;
-                let p = t.plans().get(&plan)?;
-                let held = |tag: &Uuid| {
-                    p.users()
-                        .keys()
-                        .any(|u| t.users().get(u).is_some_and(|u| u.tags().contains(tag)))
-                };
-                let mut found: Vec<(Uuid, String)> = t
-                    .tags()
-                    .iter()
-                    .filter(|(id, _)| held(id))
-                    .map(|(id, tag)| (*id, tag.name().to_string()))
-                    .collect();
-                found.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-                Some(found)
-            })
-            .unwrap_or_default()
+        sync.with_tenant_plan(plan, |t, p| {
+            let held = |tag: &Uuid| {
+                p.users()
+                    .keys()
+                    .any(|u| t.users().get(u).is_some_and(|u| u.tags().contains(tag)))
+            };
+            let mut found: Vec<(Uuid, String)> = t
+                .tags()
+                .iter()
+                .filter(|(id, _)| held(id))
+                .map(|(id, tag)| (*id, tag.name().to_string()))
+                .collect();
+            found.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+            Some(found)
+        })
+        .unwrap_or_default()
     });
     let offered = SearchList::new(move |typed| {
         let picked = tags.get();
@@ -127,22 +124,20 @@ pub fn CollectionWindow(
     let chosen = Memo::new(move |_| Collection::new(group.get(), tags.get()));
     let members = Memo::new(move |_| {
         let collection = chosen.get();
-        sync.tenant
-            .with(|t| {
-                let t = t.as_ref()?;
-                let found = t.collection_members(t.plans().get(&plan)?, &collection);
-                let named = |id: Uuid| {
-                    (
-                        id,
-                        t.users()
-                            .get(&id)
-                            .map_or("Someone", |u| u.name())
-                            .to_string(),
-                    )
-                };
-                Some(found.into_iter().map(named).collect::<Vec<_>>())
-            })
-            .unwrap_or_default()
+        sync.with_tenant_plan(plan, |t, p| {
+            let found = t.collection_members(p, &collection);
+            let named = |id: Uuid| {
+                (
+                    id,
+                    t.users()
+                        .get(&id)
+                        .map_or("Someone", |u| u.name())
+                        .to_string(),
+                )
+            };
+            Some(found.into_iter().map(named).collect::<Vec<_>>())
+        })
+        .unwrap_or_default()
     });
     let tag_name = move |id: Uuid| {
         sync.tenant

@@ -101,9 +101,7 @@ pub fn move_all(
     over: Option<PlanNode>,
 ) {
     let (updates, failed) = sync
-        .tenant
-        .with_untracked(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
+        .with_plan_untracked(plan, |p| {
             let nodes: Vec<PlanNode> = nodes.iter().copied().filter(|n| Some(*n) != over).collect();
             let (updates, failed) = p.moving_all(&nodes, parent_for(p, over));
             let failed = failed.len();
@@ -124,14 +122,10 @@ pub fn move_all(
 pub fn editing(plan: ShortId) -> Editing {
     let sync = use_sync();
     let read = move |f: &dyn Fn(&Plan) -> Option<Vec<PlanUpdate>>| {
-        sync.tenant
-            .with_untracked(|t| f(t.as_ref()?.plans().get(&plan)?))
-            .unwrap_or_default()
+        sync.with_plan_untracked(plan, |p| f(p)).unwrap_or_default()
     };
-    let read_one = move |f: &dyn Fn(&Plan) -> Option<bool>| {
-        sync.tenant
-            .with_untracked(|t| f(t.as_ref()?.plans().get(&plan)?))
-    };
+    let read_one =
+        move |f: &dyn Fn(&Plan) -> Option<bool>| sync.with_plan_untracked(plan, |p| f(p));
     let send = move |updates: Vec<PlanUpdate>| {
         for update in updates {
             sync.plan(plan, update);
@@ -160,10 +154,7 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let moved = Callback::new(move |(node, over): (PlanNode, Option<PlanNode>)| {
-        let result = sync.tenant.with_untracked(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
-            Some(p.moving(node, parent_for(p, over)))
-        });
+        let result = sync.with_plan_untracked(plan, |p| Some(p.moving(node, parent_for(p, over))));
         match result {
             Some(Ok(updates)) => send(updates),
             Some(Err(why)) => sync.notice.set(Some(why)),
@@ -171,15 +162,13 @@ pub fn editing(plan: ShortId) -> Editing {
         }
     });
     let dated = Callback::new(move |node: PlanNode| {
-        sync.tenant
-            .with_untracked(|t| {
-                let task = match node {
-                    PlanNode::Task(id) => t.as_ref()?.plans().get(&plan)?.tasks().get(&id),
-                    _ => None,
-                };
-                task.map(|t| t.persistent_state().status != Status::NotStarted)
-            })
-            .unwrap_or(false)
+        let PlanNode::Task(id) = node else {
+            return false;
+        };
+        sync.with_plan_untracked(plan, |p| {
+            Some(p.tasks().get(&id)?.persistent_state().status != Status::NotStarted)
+        })
+        .unwrap_or(false)
     });
     let shift_dates = Callback::new(move |(node, days): (PlanNode, i32)| {
         send(read(&|p| {
@@ -252,22 +241,16 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let duration = Callback::new(move |node: PlanNode| {
-        sync.tenant
-            .with_untracked(|t| duration_of(t.as_ref()?.plans().get(&plan)?, node))
+        sync.with_plan_untracked(plan, |p| duration_of(p, node))
             .unwrap_or(1)
     });
     let chain = Callback::new(move |(a, b): (PlanNode, PlanNode)| {
-        sync.tenant.with_untracked(|t| {
-            t.as_ref()
-                .and_then(|t| t.plans().get(&plan))
-                .map(|p| links::chain(p, a, b))
-                .unwrap_or_default()
-        })
+        sync.with_plan_untracked(plan, |p| Some(links::chain(p, a, b)))
+            .unwrap_or_default()
     });
     // tracked, so the pin follows the plan without holding or releasing redrawing the chart
     let pin = Callback::new(move |node: PlanNode| {
-        sync.tenant.with(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
+        sync.with_plan(plan, |p| {
             let held = match node {
                 PlanNode::Task(id) => p.tasks().get(&id)?.time_constraint(),
                 PlanNode::TaskGroup(id) => p.task_groups().get(&id)?.time_constraint(),
@@ -328,10 +311,9 @@ pub fn staging(
         move |node: PlanNode| draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.node == node));
     let stage = move |f: &dyn Fn(&Plan, &mut Draft) -> Result<(), String>| {
         let mut refusal = None;
-        sync.tenant.with_untracked(|t| {
-            if let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) {
-                draft.update(|d| refusal = d.as_mut().and_then(|d| f(p, d).err()));
-            }
+        sync.with_plan_untracked(plan, |p| {
+            draft.update(|d| refusal = d.as_mut().and_then(|d| f(p, d).err()));
+            Some(())
         });
         guard.dirtied();
         if refusal.is_some() {
@@ -407,10 +389,9 @@ pub fn staging(
         let Some(d) = draft.get_untracked().filter(|_| ours(node)) else {
             return saved;
         };
-        let ended = sync.tenant.with_untracked(|t| {
-            let plan = t.as_ref().and_then(|t| t.plans().get(&plan));
-            plan.is_some_and(|p| finished(p, node))
-        });
+        let ended = sync
+            .with_plan_untracked(plan, |p| Some(finished(p, node)))
+            .unwrap_or(false);
         match ended {
             true => (i64::from(saved) + i64::from(d.moved.1 - d.moved.0)).max(1) as u32,
             false => d.duration.unwrap_or(saved),

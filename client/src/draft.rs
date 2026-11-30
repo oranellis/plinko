@@ -243,18 +243,15 @@ impl Draft {
     pub fn open(sync: Sync, plan: ShortId, node: PlanNode, new: Option<Parent>) -> Option<Self> {
         // whoever adds a task is allocated half a day by default
         let me = sync.me.get_untracked().map(|m| (Worker::User(m.id), 4));
-        sync.tenant.with_untracked(|t| {
-            let plan = t.as_ref()?.plans().get(&plan)?;
-            match new {
-                Some(parent) => {
-                    let mut draft = Self::new(plan, node, parent);
-                    draft
-                        .allocations
-                        .extend(me.filter(|_| matches!(node, PlanNode::Task(_))));
-                    Some(draft)
-                }
-                None => Self::of(plan, node),
+        sync.with_plan_untracked(plan, |plan| match new {
+            Some(parent) => {
+                let mut draft = Self::new(plan, node, parent);
+                draft
+                    .allocations
+                    .extend(me.filter(|_| matches!(node, PlanNode::Task(_))));
+                Some(draft)
             }
+            None => Self::of(plan, node),
         })
     }
 

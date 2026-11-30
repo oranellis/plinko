@@ -31,11 +31,7 @@ use crate::{
 #[component]
 pub fn PlanSettings(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
-    let current = sync.tenant.with_untracked(|t| {
-        t.as_ref()
-            .and_then(|t| t.plans().get(&plan))
-            .map(|p| p.scheduler_data().priority())
-    });
+    let current = sync.with_plan_untracked(plan, |p| Some(p.scheduler_data().priority()));
     let Some(priority) = current else {
         return view! { <p>"This plan is gone."</p> }.into_any();
     };
@@ -80,9 +76,7 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
                 </section>
             </Show>
             {move || deleting.get().then(|| {
-                let name = sync.tenant.with_untracked(|t| {
-                    t.as_ref().and_then(|t| t.plans().get(&plan)).map(|p| p.name().to_string())
-                });
+                let name = sync.with_plan_untracked(plan, |p| Some(p.name().to_string()));
                 let keep = Callback::new(move |()| deleting.set(false));
                 window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
                     // a focused button in the dialog handles Enter itself
@@ -121,8 +115,7 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
 fn Defaults(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let data = Memo::new(move |_| {
-        sync.tenant.with(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
+        sync.with_plan(plan, |p| {
             let named = |nodes: &[PlanNode]| -> Vec<(PlanNode, String)> {
                 nodes.iter().map(|n| (*n, node_name(p, *n))).collect()
             };
@@ -150,8 +143,7 @@ fn Defaults(plan: ShortId) -> impl IntoView {
     };
     let groups = Signal::derive(move || {
         let top = Choice::new("", "The top level", "");
-        let named = sync.tenant.with(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
+        let named = sync.with_plan(plan, |p| {
             let mut named: Vec<Choice> = model::nodes(p)
                 .into_iter()
                 .filter(|n| matches!(n, PlanNode::TaskGroup(_)))
@@ -202,24 +194,21 @@ fn Defaults(plan: ShortId) -> impl IntoView {
                 .get()
                 .map(|d| d.1.into_iter().chain(d.2).map(|(n, _)| n).collect())
                 .unwrap_or_default();
-            sync.tenant
-                .with(|t| {
-                    let p = t.as_ref()?.plans().get(&plan)?;
-                    let mut named: Vec<Choice> = model::nodes(p)
-                        .into_iter()
-                        .filter(|n| !taken.contains(n))
-                        .map(|n| Choice::new(n.id().to_string(), node_name(p, n), ""))
-                        .collect();
-                    named.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
-                    Some(named)
-                })
-                .unwrap_or_default()
+            sync.with_plan(plan, |p| {
+                let mut named: Vec<Choice> = model::nodes(p)
+                    .into_iter()
+                    .filter(|n| !taken.contains(n))
+                    .map(|n| Choice::new(n.id().to_string(), node_name(p, n), ""))
+                    .collect();
+                named.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
+                Some(named)
+            })
+            .unwrap_or_default()
         });
         let add = Callback::new(move |v: String| {
             let mut nodes: Vec<PlanNode> =
                 listed.get_untracked().into_iter().map(|(n, _)| n).collect();
-            let found = sync.tenant.with_untracked(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
+            let found = sync.with_plan_untracked(plan, |p| {
                 model::nodes(p)
                     .into_iter()
                     .find(|n| n.id().to_string() == v)
@@ -268,37 +257,32 @@ fn Defaults(plan: ShortId) -> impl IntoView {
 fn Targets(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let targets = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                let mut targets: Vec<(Uuid, String, i64)> = p
-                    .targets()
-                    .iter()
-                    .map(|(id, t)| (*id, node_name(p, t.node()), i64::from(t.priority())))
-                    .collect();
-                targets.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-                Some(targets)
-            })
-            .unwrap_or_default()
+        sync.with_plan(plan, |p| {
+            let mut targets: Vec<(Uuid, String, i64)> = p
+                .targets()
+                .iter()
+                .map(|(id, t)| (*id, node_name(p, t.node()), i64::from(t.priority())))
+                .collect();
+            targets.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+            Some(targets)
+        })
+        .unwrap_or_default()
     });
     let choices = Signal::derive(move || {
-        sync.tenant
-            .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                let mut named: Vec<(String, String)> = model::nodes(p)
-                    .into_iter()
-                    .map(|n| (format!("{}", n.id()), node_name(p, n)))
-                    .collect();
-                named.sort_by(|a, b| a.1.cmp(&b.1));
-                Some(named)
-            })
-            .unwrap_or_default()
+        sync.with_plan(plan, |p| {
+            let mut named: Vec<(String, String)> = model::nodes(p)
+                .into_iter()
+                .map(|n| (format!("{}", n.id()), node_name(p, n)))
+                .collect();
+            named.sort_by(|a, b| a.1.cmp(&b.1));
+            Some(named)
+        })
+        .unwrap_or_default()
     });
     let adding = RwSignal::new(String::new());
     let add = move |_| {
         let chosen = adding.get_untracked();
-        let node = sync.tenant.with_untracked(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
+        let node = sync.with_plan_untracked(plan, |p| {
             model::nodes(p)
                 .into_iter()
                 .find(|n| n.id().to_string() == chosen)
@@ -358,20 +342,17 @@ fn Targets(plan: ShortId) -> impl IntoView {
 fn People(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let named = move |inside: bool| {
-        sync.tenant
-            .with(|t| {
-                let t = t.as_ref()?;
-                let p = t.plans().get(&plan)?;
-                let mut people: Vec<(Uuid, String)> = t
-                    .users()
-                    .iter()
-                    .filter(|(id, _)| p.users().contains_key(id) == inside)
-                    .map(|(id, u)| (*id, u.name().to_string()))
-                    .collect();
-                people.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-                Some(people)
-            })
-            .unwrap_or_default()
+        sync.with_tenant_plan(plan, |t, p| {
+            let mut people: Vec<(Uuid, String)> = t
+                .users()
+                .iter()
+                .filter(|(id, _)| p.users().contains_key(id) == inside)
+                .map(|(id, u)| (*id, u.name().to_string()))
+                .collect();
+            people.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+            Some(people)
+        })
+        .unwrap_or_default()
     };
     let members = Memo::new(move |_| named(true));
     let outside = Memo::new(move |_| named(false));
@@ -486,33 +467,31 @@ fn People(plan: ShortId) -> impl IntoView {
 fn Affinities(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let all = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                let mut all: Vec<(Uuid, String)> = p
-                    .affinities()
-                    .iter()
-                    .map(|(id, a)| (*id, a.name().to_string()))
-                    .collect();
-                all.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-                Some(all)
-            })
-            .unwrap_or_default()
+        sync.with_plan(plan, |p| {
+            let mut all: Vec<(Uuid, String)> = p
+                .affinities()
+                .iter()
+                .map(|(id, a)| (*id, a.name().to_string()))
+                .collect();
+            all.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+            Some(all)
+        })
+        .unwrap_or_default()
     });
     let name = RwSignal::new(String::new());
     let editing = RwSignal::new(None::<Uuid>);
     // how many items each is on, as a default or turned on
     let used = move |id: Uuid| {
-        sync.tenant.with(|t| {
-            let p = t.as_ref().and_then(|t| t.plans().get(&plan));
-            p.map_or(0, |p| {
-                crate::model::nodes(p)
-                    .into_iter()
+        sync.with_plan(plan, |p| {
+            let items = crate::model::nodes(p).into_iter();
+            Some(
+                items
                     .filter_map(|n| p.item_affinities(n))
                     .filter(|a| a.uses(id))
-                    .count()
-            })
+                    .count(),
+            )
         })
+        .unwrap_or(0)
     };
     view! {
         <section>

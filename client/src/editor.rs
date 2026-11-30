@@ -37,8 +37,7 @@ use crate::{
 
 // helpers {{{
 fn read<R>(plan: ShortId, f: impl FnOnce(&Plan) -> Option<R>) -> Option<R> {
-    let sync = use_sync();
-    sync.tenant.with(|t| f(t.as_ref()?.plans().get(&plan)?))
+    use_sync().with_plan(plan, f)
 }
 
 fn changed<T: PartialEq>(old: &T, new: T) -> Option<T> {
@@ -175,9 +174,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
 
 /// A new item is added first, and the rest is retargeted to the id it was given
 pub fn save(sync: Sync, plan: ShortId, draft: &Draft) {
-    let found = sync
-        .tenant
-        .with_untracked(|t| patch(t.as_ref()?.plans().get(&plan)?, draft));
+    let found = sync.with_plan_untracked(plan, |p| patch(p, draft));
     let Some(patch) = found else {
         return;
     };
@@ -185,10 +182,8 @@ pub fn save(sync: Sync, plan: ShortId, draft: &Draft) {
     let adding = draft.new.then(|| draft.adding());
     let finish = move |node: PlanNode| {
         sync.plan(plan, retarget(patch, node.id()));
-        let waiting = sync.tenant.with_untracked(|t| {
-            let plan = t.as_ref()?.plans().get(&plan)?;
-            Some(draft.dependent_updates(plan, node))
-        });
+        let waiting =
+            sync.with_plan_untracked(plan, |plan| Some(draft.dependent_updates(plan, node)));
         for update in waiting.unwrap_or_default() {
             sync.plan(plan, update);
         }
@@ -206,8 +201,7 @@ pub fn save(sync: Sync, plan: ShortId, draft: &Draft) {
 /// Rejoins what was around the item once it is gone
 pub fn remove_item(sync: Sync, plan: ShortId, node: PlanNode) {
     let updates = sync
-        .tenant
-        .with_untracked(|t| Some(t.as_ref()?.plans().get(&plan)?.removal(node)))
+        .with_plan_untracked(plan, |p| Some(p.removal(node)))
         .unwrap_or_else(|| vec![PlanUpdate::remove(node)]);
     for update in updates {
         sync.plan(plan, update);
@@ -225,10 +219,7 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
     let PlanNode::Task(id) = draft.node else {
         return true;
     };
-    sync.tenant.with_untracked(|t| {
-        let Some((t, p)) = t.as_ref().and_then(|t| Some((t, t.plans().get(&plan)?))) else {
-            return true;
-        };
+    sync.with_tenant_plan_untracked(plan, |t, p| {
         let asked: Vec<&Worker> = draft.allocations.iter().map(|(w, _)| w).collect();
         let saved = p.tasks().get(&id).map(|task| {
             let mut was: Vec<&Worker> = task.allocations().keys().collect();
@@ -237,8 +228,9 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
             now.sort_by_key(|w| forms::worker_value(w));
             was == now
         });
-        saved == Some(true) && !draft.new || t.staffable(p, asked)
+        Some(saved == Some(true) && !draft.new || t.staffable(p, asked))
     })
+    .unwrap_or(true)
 }
 // }}}
 
@@ -375,12 +367,10 @@ fn Workers(
     let collecting = RwSignal::new(None::<Option<usize>>);
     let staffed = Memo::new(move |_| {
         let asked = allocations.get();
-        sync.tenant.with(|t| {
-            let Some((t, p)) = t.as_ref().and_then(|t| Some((t, t.plans().get(&plan)?))) else {
-                return true;
-            };
-            t.staffable(p, asked.iter().map(|(w, _)| w))
+        sync.with_tenant_plan(plan, |t, p| {
+            Some(t.staffable(p, asked.iter().map(|(w, _)| w)))
         })
+        .unwrap_or(true)
     });
     Effect::new(move |_| {
         if collect.get() {

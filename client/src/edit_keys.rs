@@ -194,13 +194,12 @@ impl EditKeys {
         let Some(plan) = self.plan.get_untracked() else {
             return 0;
         };
-        self.sync.tenant.with_untracked(|t| {
-            let p = t.as_ref().and_then(|t| t.plans().get(&plan));
-            self.draft.with_untracked(|d| match (p, d) {
-                (Some(p), Some(d)) => d.affinity_rows(p).len(),
-                _ => 0,
+        self.sync
+            .with_plan_untracked(plan, |p| {
+                self.draft
+                    .with_untracked(|d| Some(d.as_ref()?.affinity_rows(p).len()))
             })
-        })
+            .unwrap_or(0)
     }
 
     fn mark_affinity(&self, by: i32) {
@@ -219,15 +218,13 @@ impl EditKeys {
         let Some(at) = self.mode.get_untracked().affinity() else {
             return;
         };
-        self.sync.tenant.with_untracked(|t| {
-            let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
-                return;
-            };
+        self.sync.with_plan_untracked(plan, |p| {
             self.draft.update(|d| {
                 if let Some(d) = d {
                     d.remove_affinity_row(p, at);
                 }
             });
+            Some(())
         });
     }
 
@@ -399,9 +396,8 @@ impl EditKeys {
         else {
             return false;
         };
-        let now = self.sync.tenant.with_untracked(|t| {
-            let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
-            Some(task.persistent_state().status)
+        let now = self.sync.with_plan_untracked(plan, |p| {
+            Some(p.tasks().get(&task)?.persistent_state().status)
         });
         let to = match key {
             "s" => now.map(crate::context::next),

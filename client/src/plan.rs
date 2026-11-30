@@ -126,17 +126,15 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let only = me.get().filter(|_| view.get().mine);
         with_state(&mut |state| {
             rows = collapsed.with(|collapsed| {
-                sync.tenant.with(|t| {
-                    let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
-                        return Vec::new();
-                    };
+                sync.with_plan(plan, |p| {
                     let mut rows = model::rows(p, state, collapsed);
                     if let Some(who) = only {
                         let keep = scene::related(p, state, who);
                         rows.retain(|r| keep.contains(&r.node));
                     }
-                    rows
+                    Some(rows)
                 })
+                .unwrap_or_default()
             });
         });
         rows
@@ -176,12 +174,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             })
     });
     let name = Memo::new(move |_| {
-        sync.tenant.with(|t| {
-            t.as_ref()
-                .and_then(|t| t.plans().get(&plan))
-                .map(|p| p.name().to_string())
-                .unwrap_or_default()
-        })
+        sync.with_plan(plan, |p| Some(p.name().to_string()))
+            .unwrap_or_default()
     });
     // a new item, not in the plan until saved, and the group it goes in
     let adding = RwSignal::new(None::<(PlanNode, Parent)>);
@@ -192,10 +186,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return Some(node);
         }
         let id = open.get()?;
-        sync.tenant.with(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
-            model::nodes(p).into_iter().find(|n| n.id() == id)
-        })
+        sync.with_plan(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id))
     });
     // the item as it would be saved, and as it was when opened
     let draft = RwSignal::new(None::<Draft>);
@@ -215,10 +206,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let reveal = RwSignal::new(None::<Mark>);
     let asked = expect_context::<crate::nav::Reveal>().0;
     if let Some((_, id)) = asked.get_untracked().filter(|(of, _)| *of == plan) {
-        let node = sync.tenant.with_untracked(|t| {
-            let p = t.as_ref()?.plans().get(&plan)?;
-            model::nodes(p).into_iter().find(|n| n.id() == id)
-        });
+        let node =
+            sync.with_plan_untracked(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id));
         reveal.set(node);
         asked.set(None);
     }
@@ -229,12 +218,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let links = Callback::new(move |mark: Mark| {
         let mut found = Vec::new();
         with_state(&mut |state| {
-            found = sync.tenant.with(|t| {
-                t.as_ref()
-                    .and_then(|t| t.plans().get(&plan))
-                    .map(|p| gantt::links::links(p, state, mark))
-                    .unwrap_or_default()
-            });
+            found = sync
+                .with_plan(plan, |p| Some(gantt::links::links(p, state, mark)))
+                .unwrap_or_default();
         });
         found
     });
@@ -320,10 +306,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     // else. Returns whether the click was used.
     let card_click = move |clicked: Option<PlanNode>| {
         let (mut used, mut failure) = (false, None);
-        sync.tenant.with_untracked(|t| {
-            let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
-                return;
-            };
+        sync.with_plan_untracked(plan, |p| {
             draft.update(|d| {
                 if let Some(d) = d {
                     match card::picked(p, d, clicked) {
@@ -332,6 +315,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     }
                 }
             });
+            Some(())
         });
         if used {
             guard.dirtied();
@@ -713,10 +697,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 .get_untracked()
                 .filter(|_| adding.get_untracked().is_none())
                 .or(group);
-            let parent = sync.tenant.with_untracked(|t| {
-                let p = t.as_ref()?.plans().get(&plan)?;
-                Some(card::beside(p, open))
-            });
+            let parent = sync.with_plan_untracked(plan, |p| Some(card::beside(p, open)));
             // the server assigns the id
             let nil = Uuid::nil();
             let new = match kind {
@@ -935,7 +916,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                     let mut staged = staged_of(d);
                                     staged.preview = pristine.with_value(|was| {
                                         let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                                        sync.tenant.with(|t| preview_of(t.as_ref()?.plans().get(&plan)?, span, was.as_ref()?, d))
+                                        sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
                                     });
                                     staged
                                 })))

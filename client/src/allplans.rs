@@ -213,10 +213,7 @@ pub fn AllPlans() -> impl IntoView {
             return true;
         }
         let (mut used, mut failure) = (false, None);
-        sync.tenant.with_untracked(|t| {
-            let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
-                return;
-            };
+        sync.with_plan_untracked(plan, |p| {
             draft.update(|d| {
                 if let Some(d) = d {
                     match card::picked(p, d, clicked) {
@@ -225,6 +222,7 @@ pub fn AllPlans() -> impl IntoView {
                     }
                 }
             });
+            Some(())
         });
         if failure.is_some() {
             sync.notice.set(failure);
@@ -564,7 +562,7 @@ pub fn AllPlans() -> impl IntoView {
                             staged.preview = pristine.with_value(|was| {
                                 let (plan, _) = target.get()?;
                                 let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                                sync.tenant.with(|t| preview_of(t.as_ref()?.plans().get(&plan)?, span, was.as_ref()?, d))
+                                sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
                             });
                             staged
                         })))
