@@ -77,10 +77,10 @@ pub fn ContextBar(
     draft: RwSignal<Option<Draft>>,
     probe: Probe,
     spot: RwSignal<Option<PlanNode>>,
-    typing: RwSignal<bool>,
+    typing: crate::edit_keys::ModeFlag,
     on_change: Callback<()>,
     /// Whether the status list is open; a key can open it too
-    statuses: RwSignal<bool>,
+    statuses: crate::edit_keys::ModeFlag,
     on_edit: Callback<()>,
     on_data: Callback<()>,
     on_save: Callback<()>,
@@ -526,7 +526,7 @@ fn column_place(el: &web_sys::Element, count: usize, at: usize) -> String {
 fn StatusSwitch(
     plan: ShortId,
     task: Uuid,
-    open: RwSignal<bool>,
+    open: crate::edit_keys::ModeFlag,
     /// Other selected tasks, given the same status
     #[prop(optional)]
     also: Vec<Uuid>,

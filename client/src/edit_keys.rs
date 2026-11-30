@@ -22,6 +22,74 @@ use crate::{
 /// A key's change to a task's workers and to the cursor row
 type Staffing<'a> = dyn Fn(&mut Vec<(Worker, u8)>, &mut usize) + 'a;
 
+// KeyMode {{{
+/// What the edit bar's keys are on. One thing at a time, so entering one leaves the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyMode {
+    #[default]
+    Bar,
+    /// The task's status list is open
+    Statuses,
+    /// Its days are being typed into the card
+    Days,
+    /// On the workers card, with this worker row marked
+    Workers(usize),
+    /// On the card's affinities with this row marked, going back to the worker row after
+    Affinities { worker: usize, at: usize },
+}
+
+impl KeyMode {
+    pub fn on_card(self) -> bool {
+        matches!(self, KeyMode::Workers(_) | KeyMode::Affinities { .. })
+    }
+
+    /// The marked worker row, while the keys are on the workers
+    pub fn worker(self) -> Option<usize> {
+        match self {
+            KeyMode::Workers(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    /// The marked affinity row, while the keys are on the affinities
+    pub fn affinity(self) -> Option<usize> {
+        match self {
+            KeyMode::Affinities { at, .. } => Some(at),
+            _ => None,
+        }
+    }
+}
+
+/// One mode seen as on or off: on enters it, leaving any other, and off goes back to the bar
+#[derive(Clone, Copy)]
+pub struct ModeFlag {
+    mode: RwSignal<KeyMode>,
+    which: KeyMode,
+}
+
+impl ModeFlag {
+    pub fn new(mode: RwSignal<KeyMode>, which: KeyMode) -> Self {
+        Self { mode, which }
+    }
+
+    pub fn get(self) -> bool {
+        self.mode.get() == self.which
+    }
+
+    pub fn get_untracked(self) -> bool {
+        self.mode.get_untracked() == self.which
+    }
+
+    pub fn set(self, on: bool) {
+        if on {
+            self.mode.set(self.which);
+        } else if self.get_untracked() {
+            self.mode.set(KeyMode::Bar);
+        }
+    }
+}
+// }}}
+
 #[derive(Clone, Copy)]
 pub struct EditKeys {
     pub sync: Sync,
@@ -30,15 +98,13 @@ pub struct EditKeys {
     pub draft: RwSignal<Option<Draft>>,
     /// The item the bar is for, edited or only selected
     pub item: Signal<Option<PlanNode>>,
-    /// The workers card row the keys are on, and a row whose worker list should open
-    pub workers: RwSignal<Option<usize>>,
+    pub mode: RwSignal<KeyMode>,
+    /// A worker row whose list should open
     pub open_row: RwSignal<Option<usize>>,
     /// Opens the window that adds workers by collection
     pub collect: RwSignal<bool>,
-    /// The keys on the item's affinities, within the workers
+    /// What the affinities' keys ask of the card
     pub affine: editor::AffinityKeys,
-    pub statuses: RwSignal<bool>,
-    pub typing: RwSignal<bool>,
     pub searching: RwSignal<bool>,
     pub jump: RwSignal<u32>,
     /// A click on nothing, which picks the top level while a group is picked
@@ -49,14 +115,15 @@ pub struct EditKeys {
 impl EditKeys {
     /// The arrow, delete and escape keys that go with the letters, registered once per page
     pub fn listen(self) {
-        let workers = self.workers;
+        let mode = self.mode;
         let draft = self.draft;
         Effect::new(move |_| {
-            if !draft.with(|d| d.as_ref().is_some_and(|d| has_card(d.node))) {
-                workers.set(None);
+            let card = draft.with(|d| d.as_ref().is_some_and(|d| has_card(d.node)));
+            if !card && mode.get_untracked().on_card() {
+                mode.set(KeyMode::Bar);
             }
         });
-        let statuses = self.statuses;
+        let statuses = ModeFlag::new(mode, KeyMode::Statuses);
         Effect::new(move |_| {
             self.item.track();
             statuses.set(false);
@@ -66,8 +133,8 @@ impl EditKeys {
             move || statuses.get(),
             Callback::new(move |()| statuses.set(false)),
         );
-        let affine = self.affine;
-        let on_affinities = move || affine.on.try_get_untracked() == Some(true) && !window_open();
+        let now = move || mode.try_get_untracked().unwrap_or_default();
+        let on_affinities = move || now().affinity().is_some() && !window_open();
         on_key(
             "ArrowDown",
             on_affinities,
@@ -85,11 +152,7 @@ impl EditKeys {
                 Callback::new(move |()| self.remove_affinity()),
             );
         }
-        let on_workers = move || {
-            workers.try_get_untracked().flatten().is_some()
-                && affine.on.try_get_untracked() == Some(false)
-                && !window_open()
-        };
+        let on_workers = move || now().worker().is_some() && !window_open();
         let worker_key = move |f: fn(&mut Vec<(Worker, u8)>, &mut usize)| {
             Callback::new(move |()| self.staff(&f))
         };
@@ -161,16 +224,20 @@ impl EditKeys {
 
     fn mark_affinity(&self, by: i32) {
         let last = self.affinity_rows().saturating_sub(1);
-        self.affine
-            .at
-            .update(|at| *at = at.saturating_add_signed(by as isize).min(last));
+        self.mode.update(|m| {
+            if let KeyMode::Affinities { at, .. } = m {
+                *at = at.saturating_add_signed(by as isize).min(last);
+            }
+        });
     }
 
     fn remove_affinity(&self) {
         let Some(plan) = self.plan.get_untracked() else {
             return;
         };
-        let at = self.affine.at.get_untracked();
+        let Some(at) = self.mode.get_untracked().affinity() else {
+            return;
+        };
         self.sync.tenant.with_untracked(|t| {
             let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
                 return;
@@ -190,11 +257,13 @@ impl EditKeys {
     }
 
     pub fn on_workers(&self) -> bool {
-        self.workers.try_get_untracked().flatten().is_some()
+        self.mode
+            .try_get_untracked()
+            .is_some_and(|m| m.worker().is_some())
     }
 
     fn staff(&self, f: &Staffing<'_>) {
-        let Some(mut at) = self.workers.get_untracked() else {
+        let Some(mut at) = self.mode.get_untracked().worker() else {
             return;
         };
         self.draft.update(|d| {
@@ -203,7 +272,7 @@ impl EditKeys {
                 at = at.min(d.allocations.len().saturating_sub(1));
             }
         });
-        self.workers.set(Some(at));
+        self.mode.set(KeyMode::Workers(at));
     }
 
     fn light(&self, pick: Pick) {
@@ -219,28 +288,26 @@ impl EditKeys {
         let sync = self.sync;
         let plan = self.plan.get_untracked();
         let draft = self.draft;
-        if self.workers.get_untracked().is_some() && self.affine.on.get_untracked() {
+        let mode = self.mode.get_untracked();
+        if let KeyMode::Affinities { at, .. } = mode {
             match key {
                 'j' => self.mark_affinity(1),
                 'k' => self.mark_affinity(-1),
-                'c' => self.affine.open.set(Some(self.affine.at.get_untracked())),
+                'c' => self.affine.open.set(Some(at)),
                 'a' => self.affine.add(),
-                'w' => self.workers.set(None),
+                'w' => self.mode.set(KeyMode::Bar),
                 _ => return false,
             }
             return true;
         }
-        if self.workers.get_untracked().is_some() {
+        if let KeyMode::Workers(worker) = mode {
             let task = draft.with_untracked(|d| {
                 d.as_ref()
                     .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
             });
             match key {
-                'i' => {
-                    self.affine.at.set(0);
-                    self.affine.on.set(true);
-                }
-                'w' => self.workers.set(None),
+                'i' => self.mode.set(KeyMode::Affinities { worker, at: 0 }),
+                'w' => self.mode.set(KeyMode::Bar),
                 // the rest are a task's workers
                 _ if !task => return false,
                 'j' => self.staff(&|_, at| *at += 1),
@@ -262,7 +329,7 @@ impl EditKeys {
                         a.push((next.clone(), 4));
                         *at = a.len() - 1;
                     });
-                    self.open_row.set(self.workers.get_untracked());
+                    self.open_row.set(self.mode.get_untracked().worker());
                 }
                 'p' => self.staff(&|a, at| match a
                     .iter()
@@ -275,7 +342,7 @@ impl EditKeys {
                     }
                 }),
                 // open the row's worker list with the cursor in its search
-                'c' => self.open_row.set(self.workers.get_untracked()),
+                'c' => self.open_row.set(Some(worker)),
                 'f' => self.collect.set(true),
                 _ => return false,
             }
@@ -283,7 +350,7 @@ impl EditKeys {
         }
         let item = self.item.get_untracked();
         if let (true, Some(PlanNode::Task(task)), Some(plan)) =
-            (self.statuses.get_untracked(), item, plan)
+            (mode == KeyMode::Statuses, item, plan)
         {
             let now = sync.tenant.with_untracked(|t| {
                 let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
@@ -298,7 +365,7 @@ impl EditKeys {
                 'd' => Some(Status::Dropped),
                 _ => return false,
             };
-            self.statuses.set(false);
+            self.mode.set(KeyMode::Bar);
             if let Some(to) = to {
                 crate::mine::set_status_with(sync, plan, task, to);
             }
@@ -352,7 +419,7 @@ impl EditKeys {
         match (key, editing) {
             // a task opens its status list; a buffer toggles its pin
             ('s', _) => match (item, plan) {
-                (Some(PlanNode::Task(_)), _) => self.statuses.set(true),
+                (Some(PlanNode::Task(_)), _) => self.mode.set(KeyMode::Statuses),
                 (Some(PlanNode::PlanBuffer(buffer)), Some(plan)) => {
                     crate::context::toggle_pin(sync, plan, buffer)
                 }
@@ -363,9 +430,9 @@ impl EditKeys {
             ('d', Some(_)) => self.light(Pick::Before),
             ('f', Some(_)) => self.light(Pick::After),
             ('g', Some(_)) => self.light(Pick::Group),
-            ('l', Some(_)) if lasts => self.typing.set(true),
+            ('l', Some(_)) if lasts => self.mode.set(KeyMode::Days),
             ('n', Some(_)) => name_box_end(),
-            ('w', Some(_)) if affine => self.workers.set(Some(0)),
+            ('w', Some(_)) if affine => self.mode.set(KeyMode::Workers(0)),
             ('c', Some((node, held))) if can_hold(node) => {
                 if !held && let Some(plan) = plan {
                     crate::context::hold_next(sync, plan, draft);

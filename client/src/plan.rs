@@ -16,7 +16,7 @@ use crate::{
     context::{ContextBar, InfoPanel},
     data::DataWindow,
     draft::{Draft, Pick},
-    edit_keys::EditKeys,
+    edit_keys::{EditKeys, KeyMode, ModeFlag},
     editor::{self, WorkersWindow},
     format,
     gantt::{
@@ -392,7 +392,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let grabbing = StoredValue::new(None::<Pick>);
     // whether the next item opened starts typing its days
     let lengthening = StoredValue::new(false);
-    let typing = RwSignal::new(false);
+    let mode = RwSignal::new(KeyMode::Bar);
+    let typing = ModeFlag::new(mode, KeyMode::Days);
+    let statuses = ModeFlag::new(mode, KeyMode::Statuses);
     Effect::new(move |_| {
         added.track();
         // the edited item vanishing while open means someone else deleted it
@@ -414,7 +416,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             }
             None => guard.closed(),
         }
-        typing.set(false);
+        mode.set(KeyMode::Bar);
         let grab = grabbing
             .get_value()
             .filter(|_| next.as_ref().is_some_and(|d| !d.new));
@@ -554,22 +556,18 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             None => {}
         }
     });
-    let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
-    let affine = crate::editor::AffinityKeys::new();
-    let statuses = RwSignal::new(false);
+    let affine = crate::editor::AffinityKeys::new(mode);
     let keys = EditKeys {
         sync,
         plan: Signal::stored(Some(plan)),
         draft,
         item: bar_of.into(),
-        workers,
+        mode,
         open_row,
         collect,
         affine,
-        statuses,
-        typing,
         searching,
         jump,
         on_nothing: Callback::new(move |()| {
@@ -1000,7 +998,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
                         let task = workers_card.get().filter(|_| tab.get() == PlanTab::Gantt);
-                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine /> })
+                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine /> })
                     }}
                     </div>
                     <Show when=move || tab.get() == PlanTab::Gantt>
@@ -1021,7 +1019,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             if statuses.get() {
                                 modes.push(Mode::Statuses);
                             }
-                            if workers.with(Option::is_some) {
+                            if mode.get().on_card() {
                                 modes.push(Mode::Workers);
                             }
                             if moving.with(Option::is_some) {

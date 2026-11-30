@@ -150,7 +150,7 @@ pub fn Card(
     probe: Probe,
     spot: RwSignal<Option<PlanNode>>,
     /// Whether its days are being typed; a key can start it too
-    typing: RwSignal<bool>,
+    typing: crate::edit_keys::ModeFlag,
     on_change: Callback<()>,
 ) -> impl IntoView {
     let sync = use_sync();

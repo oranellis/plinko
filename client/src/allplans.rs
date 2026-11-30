@@ -16,7 +16,7 @@ use crate::{
     context::{ContextBar, InfoPanel},
     data::DataWindow,
     draft::{Draft, Pick},
-    edit_keys::EditKeys,
+    edit_keys::{EditKeys, KeyMode, ModeFlag},
     editor::{self, WorkersWindow},
     gantt::{
         self, Gantt,
@@ -118,12 +118,12 @@ pub fn AllPlans() -> impl IntoView {
     guard.watch_clicks();
     let probe: card::Probe = RwSignal::new(None);
     let spot = RwSignal::new(None::<PlanNode>);
-    let typing = RwSignal::new(false);
-    let statuses = RwSignal::new(false);
-    let workers = RwSignal::new(None::<usize>);
+    let mode = RwSignal::new(KeyMode::Bar);
+    let typing = ModeFlag::new(mode, KeyMode::Days);
+    let statuses = ModeFlag::new(mode, KeyMode::Statuses);
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
-    let affine = crate::editor::AffinityKeys::new();
+    let affine = crate::editor::AffinityKeys::new(mode);
     let data_of = RwSignal::new(None::<PlanNode>);
     let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
@@ -134,9 +134,7 @@ pub fn AllPlans() -> impl IntoView {
             Some(_) => guard.opened(),
             None => guard.closed(),
         }
-        typing.set(false);
-        statuses.set(false);
-        workers.set(None);
+        mode.set(KeyMode::Bar);
         data_of.set(None);
         if let Some(open) = target.get_untracked() {
             selected.set(Some(open));
@@ -306,12 +304,10 @@ pub fn AllPlans() -> impl IntoView {
         plan: Signal::derive(move || target.get().or(selected.get()).map(|(p, _)| p)),
         draft,
         item: Signal::derive(move || target.get().or(selected.get()).map(|(_, n)| n)),
-        workers,
+        mode,
         open_row,
         collect,
         affine,
-        statuses,
-        typing,
         searching,
         jump,
         on_nothing: Callback::new(move |()| {
@@ -617,7 +613,7 @@ pub fn AllPlans() -> impl IntoView {
                         />
                     })}
                     {move || target.get().filter(|_| workers_card.get().is_some()).map(|(plan, _)| view! {
-                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine />
+                        <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine />
                     })}
                     </div>
                     <ModeStack modes=Signal::derive(move || {
@@ -628,7 +624,7 @@ pub fn AllPlans() -> impl IntoView {
                         if statuses.get() {
                             modes.push(Mode::Statuses);
                         }
-                        if workers.with(Option::is_some) {
+                        if mode.get().on_card() {
                             modes.push(Mode::Workers);
                         }
                         modes.extend(draft.with(|d| d.as_ref().and_then(|d| d.pick)).map(Mode::Picking));

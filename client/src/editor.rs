@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     draft::{Draft, NEW_DAYS},
+    edit_keys::KeyMode,
     forms,
     icons::{Icon, IconKind},
     sync::Sync,
@@ -283,8 +284,8 @@ impl Allocations {
 pub fn WorkersWindow(
     plan: ShortId,
     draft: RwSignal<Option<Draft>>,
-    /// The keyboard row, while the keys are on the card
-    cursor: RwSignal<Option<usize>>,
+    /// Whether the keys are on the card, and on which row
+    mode: RwSignal<KeyMode>,
     /// A row whose worker list should open
     open_row: RwSignal<Option<usize>>,
     /// Set to open the window that adds workers by collection
@@ -299,13 +300,13 @@ pub fn WorkersWindow(
     // the keys are on the card while it has a row marked
     crate::keyscope::provide(crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
-        move || cursor.with(Option::is_some),
-        Callback::new(move |()| cursor.set(None)),
+        move || mode.get().on_card(),
+        Callback::new(move |()| mode.set(KeyMode::Bar)),
     ));
     view! {
-        <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
-            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
-            <Affinities plan=plan draft=draft keys=affine workers=cursor />
+        <div class="workerwin fadein" class:keys=move || mode.get().on_card() on:click=|ev| ev.stop_propagation()>
+            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=Signal::derive(move || mode.get().worker()) open_row=open_row collect=collect /> })}
+            <Affinities plan=plan draft=draft keys=affine />
         </div>
     }
 }
@@ -364,7 +365,7 @@ fn worker_options_of(
 fn Workers(
     plan: ShortId,
     allocations: Allocations,
-    cursor: RwSignal<Option<usize>>,
+    cursor: Signal<Option<usize>>,
     open_row: RwSignal<Option<usize>>,
     collect: RwSignal<bool>,
 ) -> impl IntoView {
@@ -585,12 +586,10 @@ fn Workers(
     }
 }
 
-/// The keys on an item's affinities, a focus nested in the workers card
+/// What the keys ask of an item's affinities, a focus nested in the workers card
 #[derive(Clone, Copy)]
 pub struct AffinityKeys {
-    pub on: RwSignal<bool>,
-    /// The marked row, while there is more than one
-    pub at: RwSignal<usize>,
+    pub mode: RwSignal<KeyMode>,
     /// A row whose list should open
     pub open: RwSignal<Option<usize>>,
     /// A new row, its list open, until it is picked from or closed
@@ -599,16 +598,19 @@ pub struct AffinityKeys {
 }
 
 impl AffinityKeys {
-    pub fn new() -> Self {
-        let on = RwSignal::new(false);
+    pub fn new(mode: RwSignal<KeyMode>) -> Self {
         Self {
-            on,
+            mode,
+            // escape goes back to the worker row the keys came from
             scope: crate::keyscope::Scope::new(
                 crate::keyscope::Kind::Mode,
-                move || on.get(),
-                Callback::new(move |()| on.set(false)),
+                move || mode.get().affinity().is_some(),
+                Callback::new(move |()| {
+                    if let KeyMode::Affinities { worker, .. } = mode.get_untracked() {
+                        mode.set(KeyMode::Workers(worker));
+                    }
+                }),
             ),
-            at: RwSignal::new(0),
             open: RwSignal::new(None),
             adding: RwSignal::new(false),
         }
@@ -638,12 +640,9 @@ fn parse_base(value: &str) -> Option<BaseAffinity> {
 /// The days the item keeps to: the first row any of the built in ones or one of the plan's, and
 /// the rest more of the plan's, each limiting it further
 #[component]
-fn Affinities(
-    plan: ShortId,
-    draft: RwSignal<Option<Draft>>,
-    keys: AffinityKeys,
-    workers: RwSignal<Option<usize>>,
-) -> impl IntoView {
+fn Affinities(plan: ShortId, draft: RwSignal<Option<Draft>>, keys: AffinityKeys) -> impl IntoView {
+    let mode = keys.mode;
+    let marked = move || mode.get().affinity();
     let rows = Memo::new(move |_| {
         draft
             .with(|d| read(plan, |p| Some(d.as_ref()?.affinity_rows(p))))
@@ -712,20 +711,18 @@ fn Affinities(
         });
     };
     let several = move || rows.with(Vec::len) + usize::from(keys.adding.get()) > 1;
-    // leaving the workers leaves these too
-    Effect::new(move |_| {
-        if workers.get().is_none() {
-            keys.on.set(false);
-        }
-    });
     Effect::new(move |_| {
         let last = rows.with(Vec::len).saturating_sub(1);
-        if keys.at.get() > last {
-            keys.at.set(last);
-        }
+        mode.update(|m| {
+            if let KeyMode::Affinities { at, .. } = m
+                && *at > last
+            {
+                *at = last;
+            }
+        });
     });
     view! {
-        <div class="field affinities" class:keys=move || keys.on.get()>
+        <div class="field affinities" class:keys=move || marked().is_some()>
             <span title="Every one limits it further, to the days they all allow. Affinities are set in the plan settings.">
                 <crate::ui::KeyLabel text="Affinities" key='i' />
             </span>
@@ -733,7 +730,7 @@ fn Affinities(
                 <For each=move || 0..rows.with(Vec::len) key=|i| *i children=move |i| {
                     let value = Signal::derive(move || rows.with(|r| r.get(i).map(|b| base_value(*b)).unwrap_or_default()));
                     view! {
-                        <div class="row" class:cursor=move || keys.on.get() && several() && keys.at.get() == i>
+                        <div class="row" class:cursor=move || several() && marked() == Some(i)>
                             <Picker
                                 value=value
                                 choices=Signal::derive(move || choices(Some(i)))
