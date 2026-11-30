@@ -10,7 +10,10 @@ use uuid::Uuid;
 use crate::{
     common::short_id::ShortId,
     multitenancy::tenant::Tenant,
-    planner::items::{dependency::PlanNode, task::Worker},
+    planner::items::{
+        dependency::PlanNode,
+        task::{Status, Task, Worker},
+    },
     scheduler::{
         arc::ArcId,
         network::Network,
@@ -134,7 +137,13 @@ fn over(tenant: &mut Tenant, place: impl Fn(&Context, &Pass) -> (Pass, Hints)) -
         let delays = p.plan_delays().values().map(|d| *d.duration());
         delays.chain(p.plan_buffers().values().map(|b| *b.duration()))
     });
+    // finished work is behind today and takes none of the days ahead
+    let open = |t: &&Task| {
+        let status = t.persistent_state().status;
+        matches!(status, Status::NotStarted | Status::InProgress)
+    };
     let work: u64 = tasks()
+        .filter(open)
         .map(|t| t.duration())
         .chain(waits)
         .map(u64::from)
