@@ -1,7 +1,6 @@
 //! An item's unsaved edits, applied to the plan only on save so they can be discarded whole.
 
 // modules {{{
-use std::collections::HashSet;
 
 use chrono::{Duration, NaiveDate};
 use leptos::prelude::*;
@@ -20,7 +19,11 @@ use plinko::{
         task::{NewTask, PersistentState, Worker},
         task_group::NewTaskGroup,
     },
-    planner::{plan::Plan, plan_update::PlanUpdate, resources::affinity::BaseAffinity},
+    planner::{
+        plan::Plan,
+        plan_update::PlanUpdate,
+        resources::affinity::{BaseAffinity, ItemAffinities},
+    },
 };
 use uuid::Uuid;
 
@@ -49,9 +52,8 @@ pub struct Draft {
     pub chosen: Option<Pin>,
     /// Workers and their hours a day
     pub allocations: Vec<(Worker, u8)>,
-    /// Tasks, delays and buffers only, like `base`
-    pub affinities: HashSet<Uuid>,
-    pub base: BaseAffinity,
+    /// Tasks, delays and buffers only
+    pub affinities: ItemAffinities,
     pub parent: Parent,
     pub dependencies: Vec<PlanNode>,
     pub dependents: Vec<PlanNode>,
@@ -85,17 +87,19 @@ pub enum Pick {
 impl Draft {
     /// Its affinities as rows: the default, then the rest by name
     pub fn affinity_rows(&self, plan: &Plan) -> Vec<BaseAffinity> {
+        let base = self.affinities.base;
         let mut rest: Vec<(String, Uuid)> = self
             .affinities
+            .others
             .iter()
-            .filter(|id| self.base.affinity() != Some(**id))
+            .filter(|id| base.affinity() != Some(**id))
             .map(|id| {
                 let name = plan.affinities().get(id).map(|a| a.name().to_string());
                 (name.unwrap_or_default(), *id)
             })
             .collect();
         rest.sort();
-        std::iter::once(self.base)
+        std::iter::once(base)
             .chain(rest.into_iter().map(|(_, id)| BaseAffinity::Affinity(id)))
             .collect()
     }
@@ -103,16 +107,17 @@ impl Draft {
     /// Only the first row can be one of the built in ones
     pub fn set_affinity_row(&mut self, plan: &Plan, row: usize, to: BaseAffinity) {
         let rows = self.affinity_rows(plan);
+        let affinities = &mut self.affinities;
         if row == 0 {
-            self.base = to;
+            affinities.base = to;
             if let Some(id) = to.affinity() {
-                self.affinities.remove(&id);
+                affinities.others.remove(&id);
             }
         } else if let (Some(was), Some(id)) =
             (rows.get(row).and_then(|r| r.affinity()), to.affinity())
         {
-            self.affinities.remove(&was);
-            self.affinities.insert(id);
+            affinities.others.remove(&was);
+            affinities.others.insert(id);
         }
     }
 
@@ -125,7 +130,7 @@ impl Draft {
         if row == 0 {
             self.set_affinity_row(plan, 0, rows[1]);
         } else if let Some(id) = rows.get(row).and_then(|r| r.affinity()) {
-            self.affinities.remove(&id);
+            self.affinities.others.remove(&id);
         }
     }
     pub fn of(plan: &Plan, node: PlanNode) -> Option<Self> {
@@ -171,22 +176,7 @@ impl Draft {
             })
             .unwrap_or_default();
         allocations.sort_by_key(|(w, _)| forms::worker_value(w));
-        let (affinities, base) = match node {
-            PlanNode::Task(id) => plan
-                .tasks()
-                .get(&id)
-                .map(|t| (t.affinities().clone(), t.base_affinity())),
-            PlanNode::PlanDelay(id) => plan
-                .plan_delays()
-                .get(&id)
-                .map(|d| (d.affinities().clone(), d.base_affinity())),
-            PlanNode::PlanBuffer(id) => plan
-                .plan_buffers()
-                .get(&id)
-                .map(|b| (b.affinities().clone(), b.base_affinity())),
-            PlanNode::Milestone(_) | PlanNode::TaskGroup(_) => None,
-        }
-        .unwrap_or_default();
+        let affinities = plan.item_affinities(node).cloned().unwrap_or_default();
         Some(Self {
             node,
             new: false,
@@ -198,7 +188,6 @@ impl Draft {
             ),
             allocations,
             affinities,
-            base,
             parent: model::parent_of(plan, node),
             dependencies: model::dependencies(plan, node),
             dependents: model::dependents(plan, node),
@@ -230,8 +219,7 @@ impl Draft {
             constraint: NodeConstraint::default(),
             chosen: None,
             allocations: Vec::new(),
-            affinities: HashSet::new(),
-            base: BaseAffinity::default(),
+            affinities: ItemAffinities::default(),
             parent,
             dependencies: Vec::new(),
             dependents: Vec::new(),
@@ -484,15 +472,21 @@ impl Draft {
             now.extend(added);
             now
         }
-        let affinities = |d: &Draft| d.affinities.iter().copied().collect::<Vec<_>>();
-        let merged = merge(&affinities(self), &affinities(was), affinities(&now));
+        let others = |d: &Draft| d.affinities.others.iter().copied().collect::<Vec<_>>();
+        let merged = merge(&others(self), &others(was), others(&now));
         Draft {
             name: pick(&self.name, &was.name, now.name),
             constraint: pick(&self.constraint, &was.constraint, now.constraint),
             chosen: pick(&self.chosen, &was.chosen, now.chosen),
             allocations: pick(&self.allocations, &was.allocations, now.allocations),
-            affinities: merged.into_iter().collect(),
-            base: pick(&self.base, &was.base, now.base),
+            affinities: ItemAffinities {
+                base: pick(
+                    &self.affinities.base,
+                    &was.affinities.base,
+                    now.affinities.base,
+                ),
+                others: merged.into_iter().collect(),
+            },
             parent: pick(&self.parent, &was.parent, now.parent),
             dependencies: merge(&self.dependencies, &was.dependencies, now.dependencies),
             dependents: merge(&self.dependents, &was.dependents, now.dependents),

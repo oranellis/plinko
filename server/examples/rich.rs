@@ -35,7 +35,10 @@ use plinko::{
         task::{Assignee, Collection, NewTask, TaskPatch, Worker},
     },
     planner::resources::{
-        affinity::NewAffinity, tag::NewTag, target::NewTarget, user::NewPlanUser,
+        affinity::{ItemAffinitiesPatch, NewAffinity},
+        tag::NewTag,
+        target::NewTarget,
+        user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler,
@@ -364,7 +367,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 time_constraint: dates.get(&task).copied().map(Into::into),
                 dependencies: Some(on.clone()),
                 allocations: Some(std::mem::take(&mut allocations)),
-                affinities: affinity.map(|a| HashSet::from([affinities[a]])),
+                affinities: affinity.map(|a| ItemAffinitiesPatch::others([affinities[a]])),
                 actual_workers: (!recorded.is_empty()).then_some(recorded),
                 ..Default::default()
             };

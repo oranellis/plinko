@@ -19,7 +19,7 @@ use plinko::{
         task_group::NewTaskGroup,
     },
     planner::resources::{
-        affinity::{AffinityPatch, BaseAffinity, NewAffinity},
+        affinity::{AffinityPatch, BaseAffinity, ItemAffinitiesPatch, NewAffinity},
         data_block::{BlockContent, DataBlockPatch, NewDataBlock, TodoItem},
         target::{NewTarget, TargetPatch},
     },
@@ -64,7 +64,6 @@ fn task_patch(id: Uuid) -> TaskPatch {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
-        base_affinity: None,
     }
 }
 
@@ -120,7 +119,7 @@ fn add_affinity(plan: &mut Plan, weekly: [bool; 7]) -> Uuid {
 
 fn link(plan: &mut Plan, task: Uuid, affinities: &[Uuid]) -> PlinkoResult<()> {
     let patch = TaskPatch {
-        affinities: Some(affinities.iter().copied().collect()),
+        affinities: Some(ItemAffinitiesPatch::others(affinities.iter().copied())),
         ..task_patch(task)
     };
     patch_task(plan, patch)
@@ -157,7 +156,7 @@ fn affinities_must_exist_and_cannot_be_removed_while_linked() {
     let mut plan = new_plan();
     let task = add_task(&mut plan, Parent::Plan);
     assert!(link(&mut plan, task, &[Uuid::new_v4()]).is_err());
-    assert!(plan.tasks()[&task].affinities().is_empty());
+    assert_eq!(plan.tasks()[&task].affinities().ids().count(), 0);
 
     let affinity = add_affinity(&mut plan, [true; 7]);
     link(&mut plan, task, &[affinity]).unwrap();
@@ -201,13 +200,13 @@ fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
     })))
     .unwrap();
     assert_eq!(
-        plan.plan_delays()[&delay].base_affinity(),
+        plan.plan_delays()[&delay].affinities().base,
         BaseAffinity::PlanDefault
     );
     let base = |id: Uuid, to: Uuid| {
         PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
             id,
-            base_affinity: Some(BaseAffinity::Affinity(to)),
+            affinities: Some(ItemAffinitiesPatch::base(BaseAffinity::Affinity(to))),
             ..Default::default()
         }))
     };
@@ -218,7 +217,7 @@ fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
     let others = |set: Vec<Uuid>| {
         PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
             id: buffer,
-            affinities: Some(set.into_iter().collect()),
+            affinities: Some(ItemAffinitiesPatch::others(set)),
             ..Default::default()
         }))
     };

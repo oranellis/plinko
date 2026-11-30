@@ -24,7 +24,7 @@ use crate::{
         task_group::TaskGroup,
     },
     planner::resources::{
-        affinity::Affinity,
+        affinity::{Affinity, ItemAffinities},
         data_block::DataBlock,
         tag::Tag,
         target::Target,
@@ -126,6 +126,16 @@ impl Plan {
         &self.name
     }
 
+    /// The affinities of a task, delay or buffer
+    pub fn item_affinities(&self, node: PlanNode) -> Option<&ItemAffinities> {
+        match node {
+            PlanNode::Task(id) => Some(self.tasks.get(&id)?.affinities()),
+            PlanNode::PlanDelay(id) => Some(self.plan_delays.get(&id)?.affinities()),
+            PlanNode::PlanBuffer(id) => Some(self.plan_buffers.get(&id)?.affinities()),
+            PlanNode::Milestone(_) | PlanNode::TaskGroup(_) => None,
+        }
+    }
+
     pub fn tasks(&self) -> &HashMap<Uuid, Task> {
         &self.tasks
     }
@@ -184,8 +194,8 @@ impl Plan {
         let task = self.tasks.get(task)?;
         let mut affinities = task
             .affinities()
-            .iter()
-            .filter_map(|a| self.affinities.get(a));
+            .ids()
+            .filter_map(|a| self.affinities.get(&a));
         Some(affinities.all(|a| a.allows(day)))
     }
 

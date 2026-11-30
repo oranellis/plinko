@@ -246,9 +246,7 @@ impl Lowering<'_> {
             PlanNode::PlanDelay(id) => {
                 let delay = &plan.plan_delays()[&id];
                 let mut work = Work::wait(*delay.duration(), self.table.full());
-                work.mask = self
-                    .table
-                    .mask(plan, delay.base_affinity(), delay.affinities());
+                work.mask = self.table.mask(plan, delay.affinities());
                 Some(ArcKind::Work(work))
             }
             PlanNode::TaskGroup(id) => self.group(id, start, end),
@@ -343,9 +341,7 @@ impl Lowering<'_> {
     fn buffer(&mut self, buffer: &PlanBuffer) -> Buffer {
         let calendar = self.table.full();
         let plan = self.plan;
-        let mask = self
-            .table
-            .mask(plan, buffer.base_affinity(), buffer.affinities());
+        let mask = self.table.mask(plan, buffer.affinities());
         let until = match buffer.set_start_day() {
             None => Until::Days(*buffer.duration()),
             Some(set) => {
@@ -425,9 +421,7 @@ impl Lowering<'_> {
                 return None;
             }
         };
-        work.mask = self
-            .table
-            .mask(self.plan, task.base_affinity(), task.affinities());
+        work.mask = self.table.mask(self.plan, task.affinities());
         Some(work)
     }
 

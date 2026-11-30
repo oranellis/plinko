@@ -29,7 +29,7 @@ use plinko::{
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
     planner::resources::{
-        affinity::{BaseAffinity, NewAffinity},
+        affinity::{BaseAffinity, ItemAffinitiesPatch, NewAffinity},
         tag::NewTag,
         target::NewTarget,
         user::NewPlanUser,
@@ -203,7 +203,7 @@ impl World {
     fn delay_base(&mut self, id: Uuid, base: BaseAffinity) {
         let patch = PlanDelayPatch {
             id,
-            base_affinity: Some(base),
+            affinities: Some(ItemAffinitiesPatch::base(base)),
             ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanDelay(Crud::Update(patch)));
@@ -212,7 +212,7 @@ impl World {
     fn buffer_base(&mut self, id: Uuid, base: BaseAffinity) {
         let patch = PlanBufferPatch {
             id,
-            base_affinity: Some(base),
+            affinities: Some(ItemAffinitiesPatch::base(base)),
             ..Default::default()
         };
         self.plan_update(PlanUpdate::PlanBuffer(Crud::Update(patch)));
@@ -567,7 +567,9 @@ fn milestones_stay_on_a_day_worked_outside_the_usual_week() {
         &[after(PlanNode::Milestone(marker))],
     );
     for task in [first, next] {
-        world.patch(task, |p| p.base_affinity = Some(BaseAffinity::AllDays));
+        world.patch(task, |p| {
+            p.affinities = Some(ItemAffinitiesPatch::base(BaseAffinity::AllDays))
+        });
     }
     let state = world.solve();
     assert_eq!(span(&state, first), (d(1), d(7)));
@@ -963,9 +965,13 @@ fn affinities_limit_the_days_worked() {
     let late_week = affinity(&mut world, [false, false, false, true, true, false, false]);
     let never = affinity(&mut world, [false; 7]);
     let limited = world.task(2, &[(user(alice), 8)], &[]);
-    world.patch(limited, |p| p.affinities = Some([late_week].into()));
+    world.patch(limited, |p| {
+        p.affinities = Some(ItemAffinitiesPatch::others([late_week]))
+    });
     let impossible = world.task(1, &[(user(alice), 8)], &[]);
-    world.patch(impossible, |p| p.affinities = Some([never].into()));
+    world.patch(impossible, |p| {
+        p.affinities = Some(ItemAffinitiesPatch::others([never]))
+    });
     let state = world.solve();
     assert_eq!(only_days(&state, limited, alice), [4, 5]);
     assert_eq!(
@@ -1061,7 +1067,9 @@ fn items_keep_to_the_plans_days_unless_given_all_days() {
     assert_eq!(span(&state, task), (d(1), d(9)));
     assert_eq!(state.plan_delays[&delay].date_range.end(), d(9));
     assert_eq!(state.plan_buffers[&buffer].date_range.end(), d(9));
-    world.patch(task, |p| p.base_affinity = Some(BaseAffinity::AllDays));
+    world.patch(task, |p| {
+        p.affinities = Some(ItemAffinitiesPatch::base(BaseAffinity::AllDays))
+    });
     world.delay_base(delay, BaseAffinity::AllDays);
     world.buffer_base(buffer, BaseAffinity::AllDays);
     let state = world.solve();

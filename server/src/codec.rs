@@ -35,19 +35,12 @@ mod tests {
     fn patch() -> TaskPatch {
         TaskPatch {
             id: Uuid::new_v4(),
-            name: None,
-            parent: None,
             duration: Some(3),
-            time_constraint: None,
-            dependencies: None,
             allocations: Some(HashMap::from([
                 (Worker::Placeholder, Workload::new_const(4)),
                 (Worker::Tag(Uuid::new_v4()), Workload::new_const(8)),
             ])),
-            affinities: None,
-            actual_workers: None,
-            persistent_state: None,
-            base_affinity: None,
+            ..Default::default()
         }
     }
 

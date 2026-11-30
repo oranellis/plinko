@@ -1,4 +1,6 @@
 // modules{{{
+use std::collections::HashSet;
+
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,6 +31,68 @@ impl BaseAffinity {
             BaseAffinity::Affinity(id) => Some(*id),
             _ => None,
         }
+    }
+}
+
+/// The days a task, delay or buffer keeps to: those of its base and of every other one
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemAffinities {
+    #[serde(default)]
+    pub base: BaseAffinity,
+    #[serde(default)]
+    pub others: HashSet<Uuid>,
+}
+
+impl ItemAffinities {
+    /// The plan's affinities among them
+    pub fn ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.others.iter().copied().chain(self.base.affinity())
+    }
+
+    pub fn uses(&self, affinity: Uuid) -> bool {
+        self.ids().any(|id| id == affinity)
+    }
+
+    pub fn apply(&mut self, patch: ItemAffinitiesPatch) {
+        if let Some(base) = patch.base {
+            self.base = base;
+        }
+        if let Some(others) = patch.others {
+            self.others = others;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemAffinitiesPatch {
+    #[serde(default)]
+    pub base: Option<BaseAffinity>,
+    #[serde(default)]
+    pub others: Option<HashSet<Uuid>>,
+}
+
+impl ItemAffinitiesPatch {
+    pub fn base(base: BaseAffinity) -> Self {
+        Self {
+            base: Some(base),
+            others: None,
+        }
+    }
+
+    pub fn others(others: impl IntoIterator<Item = Uuid>) -> Self {
+        Self {
+            base: None,
+            others: Some(others.into_iter().collect()),
+        }
+    }
+
+    /// What changes from `old` to `new`, if anything
+    pub fn between(old: &ItemAffinities, new: &ItemAffinities) -> Option<Self> {
+        let patch = Self {
+            base: (old.base != new.base).then_some(new.base),
+            others: (old.others != new.others).then(|| new.others.clone()),
+        };
+        (patch != Self::default()).then_some(patch)
     }
 }
 

@@ -1,5 +1,5 @@
 // modules {{{
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::NaiveDate;
 use uuid::Uuid;
@@ -8,7 +8,10 @@ use crate::{
     availability::workload::Workload,
     common::short_id::ShortId,
     multitenancy::tenant::Tenant,
-    planner::{plan::Plan, resources::affinity::BaseAffinity},
+    planner::{
+        plan::Plan,
+        resources::affinity::{BaseAffinity, ItemAffinities},
+    },
     scheduler::{
         bits::{Bits, Valid},
         day::Day,
@@ -147,14 +150,9 @@ impl Table {
 
     /// Shared by tasks with the same set. `None` when there are no affinities, so any day goes.
     /// The days an item's base affinity and its others all allow, `None` for every day
-    pub fn mask(
-        &mut self,
-        plan: &Plan,
-        base: BaseAffinity,
-        others: &HashSet<Uuid>,
-    ) -> Option<MaskId> {
-        let plan_days = base == BaseAffinity::PlanDefault;
-        let affinities: BTreeSet<Uuid> = others.iter().copied().chain(base.affinity()).collect();
+    pub fn mask(&mut self, plan: &Plan, item: &ItemAffinities) -> Option<MaskId> {
+        let plan_days = item.base == BaseAffinity::PlanDefault;
+        let affinities: BTreeSet<Uuid> = item.ids().collect();
         if affinities.is_empty() && !plan_days {
             return None;
         }

@@ -105,7 +105,7 @@ macro_rules! plan_item {
 
 plan_item!(Task, Task, NewTask, TaskPatch, tasks,
     workers: |t: &Task| t.allocations().keys().cloned().collect(),
-    affinities: |t: &Task| t.affinities().iter().copied().chain(t.base_affinity().affinity()).collect(),
+    affinities: |t: &Task| t.affinities().ids().collect(),
     recorded: |t: &Task| t.actual_workers().keys().cloned().collect());
 plan_item!(
     Milestone,
@@ -116,11 +116,11 @@ plan_item!(
 );
 plan_item!(PlanBuffer, PlanBuffer, NewPlanBuffer, PlanBufferPatch, plan_buffers,
     workers: |_: &PlanBuffer| Vec::new(),
-    affinities: |i: &PlanBuffer| i.affinities().iter().copied().chain(i.base_affinity().affinity()).collect(),
+    affinities: |i: &PlanBuffer| i.affinities().ids().collect(),
     recorded: |_: &PlanBuffer| Vec::new());
 plan_item!(PlanDelay, PlanDelay, NewPlanDelay, PlanDelayPatch, plan_delays,
     workers: |_: &PlanDelay| Vec::new(),
-    affinities: |i: &PlanDelay| i.affinities().iter().copied().chain(i.base_affinity().affinity()).collect(),
+    affinities: |i: &PlanDelay| i.affinities().ids().collect(),
     recorded: |_: &PlanDelay| Vec::new());
 plan_item!(
     TaskGroup,

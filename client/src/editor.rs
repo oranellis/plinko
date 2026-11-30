@@ -16,7 +16,11 @@ use plinko::{
         task::{Assignee, Collection, NewTask, Task, TaskPatch, Worker},
         task_group::{NewTaskGroup, TaskGroup, TaskGroupPatch},
     },
-    planner::{plan::Plan, plan_update::PlanUpdate, resources::affinity::BaseAffinity},
+    planner::{
+        plan::Plan,
+        plan_update::PlanUpdate,
+        resources::affinity::{BaseAffinity, ItemAffinitiesPatch},
+    },
     protocol::Created,
 };
 use uuid::Uuid;
@@ -92,8 +96,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 time_constraint: changed(&old.time_constraint(), draft.constraint),
                 dependencies: changed(old.dependencies(), dependencies),
                 allocations: changed(old.allocations(), allocations),
-                affinities: changed(old.affinities(), draft.affinities.clone()),
-                base_affinity: changed(&old.base_affinity(), draft.base),
+                affinities: ItemAffinitiesPatch::between(old.affinities(), &draft.affinities),
                 actual_workers: changed(old.actual_workers(), kept),
                 persistent_state: changed(&state, draft.dates(state)),
             }))
@@ -140,8 +143,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 parent: changed(&old.parent(), parent),
                 dependencies: changed(old.dependencies(), dependencies),
                 duration: changed(old.duration(), days(0)),
-                affinities: changed(old.affinities(), draft.affinities.clone()),
-                base_affinity: changed(&old.base_affinity(), draft.base),
+                affinities: ItemAffinitiesPatch::between(old.affinities(), &draft.affinities),
                 ..Default::default()
             }))
         }
@@ -164,8 +166,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 parent: changed(&old.parent(), parent),
                 dependencies: changed(old.dependencies(), dependencies),
                 duration: changed(old.duration(), days(0)),
-                affinities: changed(old.affinities(), draft.affinities.clone()),
-                base_affinity: changed(&old.base_affinity(), draft.base),
+                affinities: ItemAffinitiesPatch::between(old.affinities(), &draft.affinities),
             }))
         }
     })
@@ -759,7 +760,7 @@ fn Affinities(
                             opener=Signal::stored(true)
                             on_change=Callback::new(move |v: String| {
                                 if let Ok(id) = v.parse::<Uuid>() {
-                                    draft.update(|d| if let Some(d) = d { d.affinities.insert(id); });
+                                    draft.update(|d| if let Some(d) = d { d.affinities.others.insert(id); });
                                 }
                             })
                             on_close=Callback::new(move |()| keys.adding.set(false))

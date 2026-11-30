@@ -1,14 +1,13 @@
 //! A plan's settings page.
 
 // modules {{{
-use std::collections::HashSet;
 
 use leptos::prelude::*;
 use plinko::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
     planner::resources::{
-        affinity::{BaseAffinity, NewAffinity},
+        affinity::NewAffinity,
         target::{NewTarget, TargetPatch},
         user::NewPlanUser,
     },
@@ -517,18 +516,11 @@ fn Affinities(plan: ShortId) -> impl IntoView {
         sync.tenant.with(|t| {
             let p = t.as_ref().and_then(|t| t.plans().get(&plan));
             p.map_or(0, |p| {
-                let on = |others: &HashSet<Uuid>, base: BaseAffinity| {
-                    others.contains(&id) || base.affinity() == Some(id)
-                };
-                let tasks = p
-                    .tasks()
-                    .values()
-                    .filter(|i| on(i.affinities(), i.base_affinity()));
-                let delays = p.plan_delays().values();
-                let delays = delays.filter(|i| on(i.affinities(), i.base_affinity()));
-                let buffers = p.plan_buffers().values();
-                let buffers = buffers.filter(|i| on(i.affinities(), i.base_affinity()));
-                tasks.count() + delays.count() + buffers.count()
+                crate::model::nodes(p)
+                    .into_iter()
+                    .filter_map(|n| p.item_affinities(n))
+                    .filter(|a| a.uses(id))
+                    .count()
             })
         })
     };
