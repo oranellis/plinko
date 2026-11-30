@@ -14,6 +14,88 @@ use plinko::{
 use uuid::Uuid;
 // }}}
 
+// NodeKind {{{
+/// What each kind of item has and is called, answered in one place
+pub trait NodeKind: Copy {
+    /// The workers card: workers for a task, and affinities for a task, delay or buffer
+    fn has_card(self) -> bool;
+    /// A number of days, which a new one starts with
+    fn has_days(self) -> bool;
+    /// The fewest days it can be given
+    fn least_days(self) -> i64;
+    /// A day that can be held: a delay's or buffer's follow what they wait for
+    fn can_hold(self) -> bool;
+    /// A description and data blocks
+    fn has_data(self) -> bool;
+    /// A new one's name: none for a delay or buffer, which is shown by its days
+    fn new_name(self) -> &'static str;
+    /// What its card calls it while it has no name
+    fn unnamed(self) -> &'static str;
+    /// Its style class
+    fn class(self) -> &'static str;
+    /// Its mark in lists
+    fn glyph(self) -> &'static str;
+}
+
+impl NodeKind for PlanNode {
+    fn has_card(self) -> bool {
+        !matches!(self, PlanNode::Milestone(_) | PlanNode::TaskGroup(_))
+    }
+
+    fn has_days(self) -> bool {
+        self.has_card()
+    }
+
+    fn least_days(self) -> i64 {
+        i64::from(matches!(self, PlanNode::Task(_)))
+    }
+
+    fn can_hold(self) -> bool {
+        !matches!(self, PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_))
+    }
+
+    fn has_data(self) -> bool {
+        self.can_hold()
+    }
+
+    fn new_name(self) -> &'static str {
+        match self {
+            PlanNode::Task(_) => "New task",
+            PlanNode::Milestone(_) => "New milestone",
+            PlanNode::TaskGroup(_) => "New group",
+            PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => "",
+        }
+    }
+
+    fn unnamed(self) -> &'static str {
+        match self {
+            PlanNode::PlanBuffer(_) => "Buffer",
+            PlanNode::PlanDelay(_) => "Delay",
+            other => other.new_name(),
+        }
+    }
+
+    fn class(self) -> &'static str {
+        match self {
+            PlanNode::Task(_) => "task",
+            PlanNode::Milestone(_) => "milestone",
+            PlanNode::TaskGroup(_) => "group",
+            PlanNode::PlanBuffer(_) => "buffer",
+            PlanNode::PlanDelay(_) => "delay",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            PlanNode::Task(_) => "▬",
+            PlanNode::Milestone(_) => "◇",
+            PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => "▭",
+            PlanNode::TaskGroup(_) => "▢",
+        }
+    }
+}
+// }}}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Look {
     NotStarted,

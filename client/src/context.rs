@@ -14,9 +14,10 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use crate::model::NodeKind;
 use crate::{
     card::{Card, Probe},
-    data::{blocks_said, has_data},
+    data::blocks_said,
     draft::Draft,
     format,
     gantt::shift::Held,
@@ -152,7 +153,7 @@ pub fn ContextBar(
                 </button>
             })}
             // data and editing are for one item, so they go while several are selected
-            {move || (node.is_some_and(has_data) && others.with(Vec::is_empty)).then(|| view! {
+            {move || (node.is_some_and(NodeKind::has_data) && others.with(Vec::is_empty)).then(|| view! {
                 <button type="button" class="ctx" title="Data" aria-label="Data" on:click=move |_| on_data.run(())>
                     <Icon kind=IconKind::Data size=20 />
                 </button>

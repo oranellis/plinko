@@ -11,6 +11,7 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use crate::model::NodeKind;
 use crate::{
     card, chart_edit,
     context::{ContextBar, InfoPanel},
@@ -582,16 +583,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             }),
         );
     }
-    let workers_card = Memo::new(move |_| {
-        draft.with(|d| {
-            d.as_ref().map(|d| d.node).filter(|n| {
-                matches!(
-                    n,
-                    PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_)
-                )
-            })
-        })
-    });
+    let workers_card =
+        Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node).filter(|n| n.has_card())));
     // escape is like clicking off the item
     crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
@@ -788,7 +781,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 Some(node) => moving.set(Some((node, Moving::All))),
                 None => return false,
             },
-            ('c', None, Some(node)) if crate::edit_keys::can_hold(node) => pick_on(Pick::Day, node),
+            ('c', None, Some(node)) if node.can_hold() => pick_on(Pick::Day, node),
             ('d', None, Some(node)) => pick_on(Pick::Before, node),
             ('f', None, Some(node)) => pick_on(Pick::After, node),
             ('g', None, Some(node)) => pick_on(Pick::Group, node),
@@ -1439,12 +1432,7 @@ pub fn SearchWindow(
                     <li class="none">"No results"</li>
                 </Show>
                 <For each=move || found.shown.get().into_iter().enumerate() key=|r| r.clone() children=move |(i, (node, name, plan))| {
-                    let glyph = match node {
-                        PlanNode::Task(_) => "▬",
-                        PlanNode::Milestone(_) => "◇",
-                        PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => "▭",
-                        PlanNode::TaskGroup(_) => "▢",
-                    };
+                    let glyph = node.glyph();
                     view! {
                         <li>
                             <button

@@ -27,6 +27,7 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use crate::model::NodeKind;
 use crate::{
     forms,
     gantt::shift::{Held, Pin},
@@ -202,16 +203,8 @@ impl Draft {
     /// leaving out any that would make a loop
     pub fn new(plan: &Plan, node: PlanNode, parent: Parent) -> Self {
         let defaults = plan.scheduler_data();
-        let duration = match node {
-            PlanNode::Task(_) | PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => Some(NEW_DAYS),
-            PlanNode::Milestone(_) | PlanNode::TaskGroup(_) => None,
-        };
-        let name = match node {
-            PlanNode::Task(_) => "New task",
-            PlanNode::Milestone(_) => "New milestone",
-            PlanNode::TaskGroup(_) => "New group",
-            PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_) => "",
-        };
+        let duration = node.has_days().then_some(NEW_DAYS);
+        let name = node.new_name();
         let mut draft = Self {
             node,
             new: true,

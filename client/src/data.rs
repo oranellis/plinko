@@ -90,13 +90,6 @@ pub fn blocks_said(plan: &Plan, node: PlanNode) -> Vec<&'static str> {
 }
 // }}}
 
-// has_data {{{
-/// Buffers and delays cannot
-pub fn has_data(node: PlanNode) -> bool {
-    !matches!(node, PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_))
-}
-// }}}
-
 // DataWindow {{{
 #[component]
 pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl IntoView {

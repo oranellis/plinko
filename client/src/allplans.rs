@@ -11,6 +11,7 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use crate::model::NodeKind;
 use crate::{
     card,
     context::{ContextBar, InfoPanel},
@@ -333,7 +334,7 @@ pub fn AllPlans() -> impl IntoView {
                 lengthening.set_value(true);
                 None
             }
-            'c' if crate::edit_keys::can_hold(item.1) => Some(Pick::Day),
+            'c' if item.1.can_hold() => Some(Pick::Day),
             'd' => Some(Pick::Before),
             'f' => Some(Pick::After),
             'g' => Some(Pick::Group),
@@ -405,16 +406,8 @@ pub fn AllPlans() -> impl IntoView {
         });
         on_key(key, browsing, go);
     }
-    let workers_card = Memo::new(move |_| {
-        draft.with(|d| {
-            d.as_ref().map(|d| d.node).filter(|n| {
-                matches!(
-                    n,
-                    PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_)
-                )
-            })
-        })
-    });
+    let workers_card =
+        Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node).filter(|n| n.has_card())));
     // the bar is the edited item's, docked once its draft is there as parts of it are chosen
     // from the draft, or the selected item's under it on the chart
     let drafted = Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node)));

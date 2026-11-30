@@ -10,6 +10,7 @@ use plinko::{
     },
 };
 
+use crate::model::NodeKind;
 use crate::{
     draft::{Draft, Pick},
     editor,
@@ -119,7 +120,7 @@ impl EditKeys {
         let mode = self.mode;
         let draft = self.draft;
         Effect::new(move |_| {
-            let card = draft.with(|d| d.as_ref().is_some_and(|d| has_card(d.node)));
+            let card = draft.with(|d| d.as_ref().is_some_and(|d| d.node.has_card()));
             if !card && mode.get_untracked().on_card() {
                 mode.set(KeyMode::Bar);
             }
@@ -309,13 +310,7 @@ impl EditKeys {
         }
         let editing = draft.with_untracked(|d| d.as_ref().map(|d| (d.node, d.pin().is_some())));
         let lasts = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
-        let affine = matches!(
-            editing,
-            Some((
-                PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_),
-                _
-            ))
-        );
+        let affine = editing.is_some_and(|(node, _)| node.has_card());
         match (key, editing) {
             // a task opens its status list; a buffer toggles its pin
             ('s', _) => match (item, plan) {
@@ -333,7 +328,7 @@ impl EditKeys {
             ('l', Some(_)) if lasts => self.mode.set(KeyMode::Days),
             ('n', Some(_)) => name_box_end(),
             ('w', Some(_)) if affine => self.mode.set(KeyMode::Workers(0)),
-            ('c', Some((node, held))) if can_hold(node) => {
+            ('c', Some((node, held))) if node.can_hold() => {
                 if !held && let Some(plan) = plan {
                     crate::context::hold_next(sync, plan, draft);
                 }
@@ -586,17 +581,6 @@ pub const AFFINITY_KEYS: &[Binding] = &[
 // }}}
 
 // helpers {{{
-/// Whether it has a workers card, for its workers or its affinities
-fn has_card(node: PlanNode) -> bool {
-    matches!(
-        node,
-        PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_)
-    )
-}
-
-pub fn can_hold(node: PlanNode) -> bool {
-    !matches!(node, PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_))
-}
 
 /// Clamped to 0..=8 hours a day
 fn hours_by(asked: &mut [(Worker, u8)], at: usize, by: i8) {

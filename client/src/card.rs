@@ -9,6 +9,7 @@ use plinko::{
 };
 use wasm_bindgen::JsCast;
 
+use crate::model::NodeKind;
 use crate::{
     draft::{Draft, Pick},
     model,
@@ -88,32 +89,6 @@ fn dragged_days(from: u32, dx: f64) -> i64 {
     days
 }
 
-pub fn least_days(node: PlanNode) -> i64 {
-    match node {
-        PlanNode::Task(_) => 1,
-        _ => 0,
-    }
-}
-
-fn kind_class(node: PlanNode) -> &'static str {
-    match node {
-        PlanNode::Task(_) => "task",
-        PlanNode::Milestone(_) => "milestone",
-        PlanNode::TaskGroup(_) => "group",
-        PlanNode::PlanBuffer(_) => "buffer",
-        PlanNode::PlanDelay(_) => "delay",
-    }
-}
-
-fn new_name(node: PlanNode) -> &'static str {
-    match node {
-        PlanNode::Task(_) => "New task",
-        PlanNode::Milestone(_) => "New milestone",
-        PlanNode::TaskGroup(_) => "New group",
-        PlanNode::PlanBuffer(_) => "Buffer",
-        PlanNode::PlanDelay(_) => "Delay",
-    }
-}
 // }}}
 
 // Hint {{{
@@ -216,7 +191,7 @@ pub fn Card(
                 draft.update(|d| {
                     if let Some(d) = d {
                         let wanted = dragged_days(now.days, now.at.0 - now.from.0);
-                        let days = wanted.clamp(least_days(d.node), MOST_DAYS) as u32;
+                        let days = wanted.clamp(d.node.least_days(), MOST_DAYS) as u32;
                         d.duration = d.duration.map(|_| days);
                     }
                 });
@@ -280,7 +255,7 @@ pub fn Card(
         typing.set(false);
         draft.update(|d| {
             if let (Some(d), Some(wanted)) = (d, wanted) {
-                let days = wanted.clamp(least_days(d.node), MOST_DAYS) as u32;
+                let days = wanted.clamp(d.node.least_days(), MOST_DAYS) as u32;
                 d.duration = d.duration.map(|_| days);
             }
         });
@@ -292,7 +267,7 @@ pub fn Card(
             return String::new();
         };
         match d.name.is_empty() {
-            true => new_name(d.node).to_string(),
+            true => d.node.unnamed().to_string(),
             false => d.name,
         }
     };
@@ -347,7 +322,7 @@ pub fn Card(
             <div class="stripstage fadein">
                 <div class="draftcard-stage">
                     {knob(Pick::Before, "What it waits for: drag onto an item, or click and pick items")}
-                    <div class=move || format!("draftcard-shape {}", node.get().map_or("", kind_class))>
+                    <div class=move || format!("draftcard-shape {}", node.get().map_or("", NodeKind::class))>
                         <span class="draftcard-name">{name}</span>
                         <button
                                 type="button"
@@ -400,7 +375,7 @@ pub fn Card(
                                         type="number"
                                         class="draftcard-daybox"
                                         node_ref=days_box
-                                        min=move || node.get().map_or(0, least_days)
+                                        min=move || node.get().map_or(0, NodeKind::least_days)
                                         max=MOST_DAYS
                                         placeholder=move || days().unwrap_or(0).to_string()
                                         on:blur=move |_| typed()

@@ -18,6 +18,7 @@ use plinko::{
     planner::{plan::Plan, plan_update::PlanUpdate},
 };
 
+use crate::model::NodeKind;
 use crate::{
     card,
     draft::{Draft, Pick},
@@ -377,7 +378,7 @@ pub fn staging(
                 d.moved.1 += days;
                 return Ok(());
             }
-            let least = card::least_days(d.node);
+            let least = d.node.least_days();
             let grown = |now: u32| (i64::from(now) + i64::from(days)).clamp(least, card::MOST_DAYS);
             d.duration = d.duration.map(|now| grown(now) as u32);
             Ok(())
