@@ -32,6 +32,8 @@ async fn main() {
     std::fs::create_dir_all(&dir).expect("the tenant's folder is made");
     let store = Arc::new(Store::open(&dir.join("tenant.db")).expect("the database opens"));
     if store.is_empty().expect("the database reads") {
+        // read first, as a tenant made without it could never be logged into
+        let password = required("PLINKO_ADMIN_PASSWORD");
         let admin = TenantLoginUser::new(
             "Admin".to_string(),
             required("PLINKO_ADMIN_EMAIL"),
@@ -42,7 +44,7 @@ async fn main() {
         let tenant = Tenant::new_with_login(ShortId::new(), name, today, admin);
         store.create(&tenant).expect("the tenant saves");
         store
-            .set_password(id, &required("PLINKO_ADMIN_PASSWORD"))
+            .set_password(id, &password)
             .expect("the password saves");
     }
     let handle = actor::start(store).expect("the tenant loads");
