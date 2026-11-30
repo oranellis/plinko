@@ -79,6 +79,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
         let mut places = vec![
             page("Home", IconKind::Home, Route::Home),
             page("Plans", IconKind::Gantt, Route::Plans),
+            page("All Plans", IconKind::Gantt, Route::AllPlans),
             page("People", IconKind::Users, Route::People),
             Place {
                 name: "My Tasks".to_string(),
@@ -172,14 +173,15 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                     let plan = matches!(place.to, Route::Plan(..));
                     let popup = place.popup;
                     let mine = place.mine;
+                    let all = place.to == Route::AllPlans;
                     view! {
                         <li>
                             <a
                                 href=place.to.path()
                                 class:at=move || at.get() == i
                                 on:click=move |ev| {
-                                    if mine {
-                                        crate::views::open_view(crate::views::ViewOptions { mine: true, split: false });
+                                    if all {
+                                        crate::views::open_view(crate::views::ViewOptions { mine, split: false });
                                     }
                                     if let Some(popup) = popup {
                                         ev.prevent_default();

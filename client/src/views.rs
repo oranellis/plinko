@@ -30,12 +30,23 @@ pub fn open_view(options: ViewOptions) {
 }
 
 // use_view {{{
-/// Options for the page being built, which start afresh each time it is opened
-pub fn use_view() -> (Signal<ViewOptions>, Callback<ViewOptions>) {
-    let asked = use_context::<AskedView>()
+/// Options for the page being built, which start afresh each time it is opened. A page that
+/// `follows` also takes options asked for while it is open.
+pub fn use_view(follows: bool) -> (Signal<ViewOptions>, Callback<ViewOptions>) {
+    let asked = use_context::<AskedView>();
+    let first = asked
         .and_then(|a| a.0.try_update(Option::take).flatten())
         .unwrap_or_default();
-    let options = RwSignal::new(asked);
+    let options = RwSignal::new(first);
+    if let Some(asked) = asked.filter(|_| follows) {
+        Effect::new(move |_| {
+            if asked.0.with(Option::is_some)
+                && let Some(next) = asked.0.try_update(Option::take).flatten()
+            {
+                options.set(next);
+            }
+        });
+    }
     (options.into(), Callback::new(move |o| options.set(o)))
 }
 // }}}
