@@ -490,12 +490,14 @@ pub fn paint_pie(ctx: &Pen, (cx, cy): (f64, f64), radius: f64, load: Load) {
     let fillable = u32::from(capacity).min(8);
     if booked < fillable {
         sector(booked, fillable, full);
-        if let Ok(shade) = ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, full) {
-            let _ = shade.add_color_stop(0.0, "#48484c");
-            let _ = shade.add_color_stop(1.0, "#3b3b3e");
+        // the path is set already, so moving the drawing only moves the shade
+        ctx.save();
+        let _ = ctx.translate(cx, cy);
+        if let Some(shade) = ctx.pie_shade(full) {
             ctx.set_fill_style_canvas_gradient(&shade);
         }
         ctx.fill();
+        ctx.restore();
     }
     if shown > 0 {
         sector(0, shown, full);
@@ -657,13 +659,23 @@ pub fn paint_nodes(ctx: &Pen, frame: &Frame, found: &mut Found) {
     let start = frame.scene.origin;
     let offset = |date: NaiveDate| (date - start).num_days() as f64;
     let marked = Marked::of(frame);
+    // what is in each lane, and the groups, for where milestones' names stop
+    let mut lanes: HashMap<usize, Vec<&Placed>> = HashMap::new();
+    let mut groups: Vec<&Placed> = Vec::new();
+    for p in &frame.scene.arrangement.placed {
+        match p.kind {
+            Kind::Group => groups.push(p),
+            _ => lanes.entry(p.lane).or_default().push(p),
+        }
+    }
+    let around = Around { lanes, groups };
     for p in &frame.scene.arrangement.placed {
         if p.kind == Kind::Group || !visible(frame, p) {
             continue;
         }
         let (from, to) = (offset(p.span.0), offset(p.span.1));
         match (p.mark, p.kind) {
-            (_, Kind::Milestone) => paint_milestone(ctx, frame, p, from, &marked, found),
+            (_, Kind::Milestone) => paint_milestone(ctx, frame, p, from, &marked, &around, found),
             _ => paint_bar(ctx, frame, p, (from, to), &marked, &mut found.hits),
         }
     }
@@ -1277,12 +1289,19 @@ fn paint_violation(ctx: &Pen, mark: Mark, x: f64, y: f64, hits: &mut Hits) {
 // }}}
 
 // paint_milestone {{{
+/// Items by lane, and the groups, which span lanes
+struct Around<'a> {
+    lanes: HashMap<usize, Vec<&'a Placed>>,
+    groups: Vec<&'a Placed>,
+}
+
 fn paint_milestone(
     ctx: &Pen,
     frame: &Frame,
     p: &Placed,
     from: f64,
     marked: &Marked,
+    around: &Around,
     found: &mut Found,
 ) {
     let (cx, cy) = frame.viewport.start_centre(from, p.lane);
@@ -1296,11 +1315,10 @@ fn paint_milestone(
     // the name runs on to the right until the next thing along its lane
     let vp = frame.viewport;
     let start = frame.scene.origin;
-    let next = frame
-        .scene
-        .arrangement
-        .placed
-        .iter()
+    let in_lane = around.lanes.get(&p.lane).into_iter().flatten();
+    let next = in_lane
+        .chain(&around.groups)
+        .copied()
         .filter(|q| q.mark != p.mark && q.span.0 >= p.span.0)
         .filter_map(|q| {
             let left = match q.kind {

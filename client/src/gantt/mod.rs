@@ -369,6 +369,7 @@ pub fn Gantt(
     let staged_of = move |node: PlanNode| {
         staged.and_then(|s| s.with_untracked(|s| s.clone().filter(|s| s.item == Some(node))))
     };
+    let middles = StoredValue::new_local(None::<((i64, i64), f64, f64)>);
     // its grips, plus the hold buttons on the held day's band for the item being edited
     let handles_of = move |node: PlanNode, gripped: bool| {
         let kind = scene.with_untracked(|s| s.placed(node).map(|p| p.kind));
@@ -391,7 +392,20 @@ pub fn Gantt(
             let (wide, high) = size.get_untracked();
             let reach = shift::HOLD_BUTTON * 1.5;
             let x = (view.cell.x + view.cell.w / 2.0).clamp(reach, (wide - reach).max(reach));
-            let y = free_middle(canvas.get_untracked(), x, reach, high);
+            // the cards round the chart move rarely, so where they leave room is kept a moment
+            // rather than read from the page on every pointer move and frame
+            let key = (x.round() as i64, high.round() as i64);
+            let kept = middles
+                .get_value()
+                .filter(|(k, at, _)| *k == key && now() - at < 250.0);
+            let y = match kept {
+                Some((.., y)) => y,
+                None => {
+                    let y = free_middle(canvas.get_untracked(), x, reach, high);
+                    middles.set_value(Some((key, now(), y)));
+                    y
+                }
+            };
             for (i, way) in [Held::Earliest, Held::Fixed, Held::Latest]
                 .into_iter()
                 .enumerate()
@@ -643,34 +657,40 @@ pub fn Gantt(
                 }
             });
         });
-        // space a pin's sign must avoid
-        let mut taken: Vec<Rect> = hits.with_value(|h| {
-            let strips = h.headers().map(|(_, strip, _)| strip);
-            h.items().map(|(_, r)| r).chain(strips).collect()
-        });
-        taken.extend(pinned.and_then(rect_of));
-        layers.with_value(|layers| {
-            let Some(layers) = layers else {
-                return;
-            };
-            let at = layers.at(vp);
-            for label in &layers.labels {
-                ctx.set_font(label.font);
-                taken.push(Rect {
-                    x: label.x + at.0,
-                    y: label.y + at.1 - 9.0,
-                    w: ctx.text_width(&label.words),
-                    h: 18.0,
+        // space a pin's sign must avoid, measured only when a sign is drawn
+        let taken = std::cell::OnceCell::<Vec<Rect>>::new();
+        let taken = || {
+            taken.get_or_init(|| {
+                let mut taken: Vec<Rect> = hits.with_value(|h| {
+                    let strips = h.headers().map(|(_, strip, _)| strip);
+                    h.items().map(|(_, r)| r).chain(strips).collect()
                 });
-            }
-        });
+                taken.extend(pinned.and_then(rect_of));
+                layers.with_value(|layers| {
+                    let Some(layers) = layers else {
+                        return;
+                    };
+                    let at = layers.at(vp);
+                    for label in &layers.labels {
+                        ctx.set_font(label.font);
+                        taken.push(Rect {
+                            x: label.x + at.0,
+                            y: label.y + at.1 - 9.0,
+                            w: ctx.text_width(&label.words),
+                            h: 18.0,
+                        });
+                    }
+                });
+                taken
+            })
+        };
         // in the free row nearest its item
         let signed = |view: PinView| -> PinView {
             let (left, right) = shift::sign_reach(view.held);
             let free = |y: f64| {
                 let (x0, x1, y0, y1) = (view.x - left, view.x + right, y - 9.0, y + 9.0);
                 let clear = |r: &Rect| r.x >= x1 || r.x + r.w <= x0 || r.y >= y1 || r.y + r.h <= y0;
-                y0 > layout::HEADER_HEIGHT && y1 < height && taken.iter().all(clear)
+                y0 > layout::HEADER_HEIGHT && y1 < height && taken().iter().all(clear)
             };
             let middle = view.row.y + view.row.h / 2.0;
             let rows = (0..12).flat_map(|k| [-f64::from(k), f64::from(k)]);
@@ -1100,7 +1120,9 @@ pub fn Gantt(
         } else if nearby.with_untracked(Option::is_some) {
             nearby.set(None);
         }
-        if ev.pointer_type() == "mouse" {
+        // a pan sweeps bars under the pointer, which are not being looked at
+        let panning = gesture.with_value(|g| !g.touches.is_empty());
+        if ev.pointer_type() == "mouse" && !panning {
             let over = hit(x, y).map(|(m, _)| m);
             if hover.get_untracked() != over {
                 hover.set(over);

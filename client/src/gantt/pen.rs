@@ -2,7 +2,7 @@
 //! parse. Its methods shadow the context's own; the rest are reached through `Deref`.
 
 // modules {{{
-use std::{cell::RefCell, ops::Deref};
+use std::{cell::RefCell, collections::HashMap, ops::Deref};
 
 use wasm_bindgen::{JsValue, intern};
 use web_sys::{CanvasGradient, CanvasRenderingContext2d};
@@ -16,14 +16,25 @@ fn changed<T: PartialEq + Clone>(field: &mut Option<T>, value: &T) -> bool {
     *field = Some(value.clone());
     true
 }
+
+/// `changed` for text, which allocates only when it has changed
+fn changed_str(field: &mut Option<String>, value: &str) -> bool {
+    if field.as_deref() == Some(value) {
+        return false;
+    }
+    *field = Some(value.to_string());
+    true
+}
 // }}}
 
 pub struct Pen {
     ctx: CanvasRenderingContext2d,
     state: RefCell<State>,
     saved: RefCell<Vec<State>>,
-    /// Text widths by font and text
-    widths: RefCell<std::collections::HashMap<(String, String), f64>>,
+    /// Text widths by font, then text
+    widths: RefCell<HashMap<String, HashMap<String, f64>>>,
+    /// The free hours' shade on a pie, round the origin, by radius
+    shades: RefCell<HashMap<u64, CanvasGradient>>,
 }
 
 // Pen supporting types {{{
@@ -54,18 +65,36 @@ impl Pen {
             state: RefCell::default(),
             saved: RefCell::default(),
             widths: RefCell::default(),
+            shades: RefCell::default(),
         }
     }
 
+    /// The shade for a pie of `radius`, made once, centred on the origin: fill with it moved to
+    /// the pie's centre
+    pub fn pie_shade(&self, radius: f64) -> Option<CanvasGradient> {
+        let key = radius.to_bits();
+        if let Some(shade) = self.shades.borrow().get(&key) {
+            return Some(shade.clone());
+        }
+        let shade = self
+            .ctx
+            .create_radial_gradient(0.0, 0.0, 0.0, 0.0, 0.0, radius)
+            .ok()?;
+        let _ = shade.add_color_stop(0.0, "#48484c");
+        let _ = shade.add_color_stop(1.0, "#3b3b3e");
+        self.shades.borrow_mut().insert(key, shade.clone());
+        Some(shade)
+    }
+
     pub fn set_fill_style_str(&self, colour: &str) {
-        if changed(&mut self.state.borrow_mut().fill, &colour.to_string()) {
-            self.ctx.set_fill_style_str(intern(colour));
+        if changed_str(&mut self.state.borrow_mut().fill, colour) {
+            self.ctx.set_fill_style_str(colour);
         }
     }
 
     pub fn set_stroke_style_str(&self, colour: &str) {
-        if changed(&mut self.state.borrow_mut().stroke, &colour.to_string()) {
-            self.ctx.set_stroke_style_str(intern(colour));
+        if changed_str(&mut self.state.borrow_mut().stroke, colour) {
+            self.ctx.set_stroke_style_str(colour);
         }
     }
 
@@ -80,19 +109,19 @@ impl Pen {
     }
 
     pub fn set_font(&self, font: &str) {
-        if changed(&mut self.state.borrow_mut().font, &font.to_string()) {
+        if changed_str(&mut self.state.borrow_mut().font, font) {
             self.ctx.set_font(intern(font));
         }
     }
 
     pub fn set_text_baseline(&self, baseline: &str) {
-        if changed(&mut self.state.borrow_mut().baseline, &baseline.to_string()) {
+        if changed_str(&mut self.state.borrow_mut().baseline, baseline) {
             self.ctx.set_text_baseline(intern(baseline));
         }
     }
 
     pub fn set_text_align(&self, align: &str) {
-        if changed(&mut self.state.borrow_mut().align, &align.to_string()) {
+        if changed_str(&mut self.state.borrow_mut().align, align) {
             self.ctx.set_text_align(intern(align));
         }
     }
@@ -103,22 +132,30 @@ impl Pen {
         }
     }
 
+    /// Not interned, as names are many and the cache keeps every one for good
     pub fn fill_text(&self, text: &str, x: f64, y: f64) -> Result<(), JsValue> {
-        self.ctx.fill_text(intern(text), x, y)
+        self.ctx.fill_text(text, x, y)
     }
 
     pub fn text_width(&self, text: &str) -> f64 {
-        let font = self.state.borrow().font.clone().unwrap_or_default();
-        let key = (font, text.to_string());
-        if let Some(width) = self.widths.borrow().get(&key) {
-            return *width;
+        let state = self.state.borrow();
+        let font = state.font.as_deref().unwrap_or_default();
+        let known = self
+            .widths
+            .borrow()
+            .get(font)
+            .and_then(|w| w.get(text))
+            .copied();
+        if let Some(width) = known {
+            return width;
         }
         let width = self.ctx.measure_text(text).map_or(0.0, |m| m.width());
         let mut widths = self.widths.borrow_mut();
-        if widths.len() > 5000 {
+        if widths.values().map(HashMap::len).sum::<usize>() > 5000 {
             widths.clear();
         }
-        widths.insert(key, width);
+        let of_font = widths.entry(font.to_string()).or_default();
+        of_font.insert(text.to_string(), width);
         width
     }
 
