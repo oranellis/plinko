@@ -118,7 +118,7 @@ pub struct EditKeys {
     pub save: Callback<()>,
     /// Asks to delete the item the bar is for
     pub delete: Callback<()>,
-    /// While a mode of the page's own has the keys
+    /// While a mode of the page's own has the keys, or the chart is not showing
     pub paused: Signal<bool>,
 }
 
@@ -149,8 +149,10 @@ impl EditKeys {
             let Some(name) = crate::keyscope::page_key(&ev) else {
                 return;
             };
+            if self.paused.try_get_untracked().unwrap_or(true) {
+                return;
+            }
             let mode = self.mode.try_get_untracked();
-            let paused = self.paused.try_get_untracked().unwrap_or(true);
             // a selected item's keys still open it from its status list
             let used = self
                 .table()
@@ -158,7 +160,6 @@ impl EditKeys {
                 || (mode == Some(KeyMode::Statuses)
                     && crate::keyscope::run(SELECTED_KEYS, &self, &name))
                 || (mode == Some(KeyMode::Bar)
-                    && !paused
                     && crate::keyscope::run(CHART_KEYS, &self, &name));
             if used {
                 ev.prevent_default();
@@ -707,8 +708,12 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
         about: "Change who the marked one is, from its list or window",
         run: Some(|k, _| {
             let task = k.on_task();
+            let rows = k
+                .draft
+                .with_untracked(|d| d.as_ref().map_or(0, |d| d.allocations.len()));
             if task {
-                k.open_row.set(k.mode.get_untracked().worker());
+                k.open_row
+                    .set(k.mode.get_untracked().worker().filter(|at| *at < rows));
             }
             task
         }),

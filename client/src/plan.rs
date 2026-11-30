@@ -421,6 +421,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let bar_of = Memo::new(move |_| edited.get().or_else(|| chosen.get()));
     let making = Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| d.new)));
     let docked = Memo::new(move |_| editing_one.get() || making.get());
+    // while a new item is made, the keys are not for the selected one under it
+    let keyed = Memo::new(move |_| bar_of.get().filter(|_| !making.get()));
     let bar_shown = Memo::new(move |_| docked.get() || bar_at.with(Option::is_some));
     let hovered = RwSignal::new(None::<PlanNode>);
     let guard = session.guard;
@@ -565,7 +567,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         sync,
         plan: Signal::stored(Some(plan)),
         draft,
-        item: bar_of.into(),
+        item: keyed.into(),
         mode,
         open_row,
         collect,
@@ -595,7 +597,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 bar_of.get_untracked().map(|n| vec![n])
             });
         }),
-        paused: Signal::derive(move || moving.with(Option::is_some) || menu.get()),
+        paused: Signal::derive(move || {
+            moving.with(Option::is_some) || menu.get() || tab.get() != PlanTab::Gantt
+        }),
     };
     keys.listen();
     let workers_card =
@@ -740,7 +744,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         menu,
         add: Callback::new(add),
         move_by,
-        item: bar_of,
+        item: keyed,
     };
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
         if tab.try_get_untracked() != Some(PlanTab::Gantt) {

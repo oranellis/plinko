@@ -289,6 +289,13 @@ pub fn WorkersWindow(
         .as_ref()
         .is_some_and(|d| matches!(d.node, PlanNode::Task(_)));
     let allocations = Allocations(draft);
+    // a list asked for and not yet opened would open on the next item's card
+    on_cleanup(move || {
+        open_row.try_set(None);
+        collect.try_set(false);
+        affine.open.try_set(None);
+        affine.adding.try_set(false);
+    });
     // the keys are on the card while it has a row marked
     crate::keyscope::provide(crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
@@ -477,7 +484,9 @@ fn Workers(
                 let worker = Signal::derive(move || {
                     allocations.with(|a| a.get(i).map(|(w, _)| forms::worker_value(w)).unwrap_or_default())
                 });
-                let collection = Signal::derive(move || {
+                // memos, so the row's picker and face stay as they are while the rest of the
+                // draft changes
+                let collection = Memo::new(move |_| {
                     allocations.with(|a| match a.get(i) {
                         Some((Worker::Collection(c), _)) => Some(c.clone()),
                         _ => None,
@@ -499,7 +508,7 @@ fn Workers(
                         all.iter().filter(|c| !taken.contains(&c.value)).cloned().collect::<Vec<_>>()
                     })
                 });
-                let person = Signal::derive(move || {
+                let person = Memo::new(move |_| {
                     let id = allocations.with(|a| match a.get(i) {
                         Some((Worker::User(id), _)) => Some(*id),
                         _ => None,
