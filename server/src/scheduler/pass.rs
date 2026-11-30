@@ -9,7 +9,7 @@ use crate::{
     common::matching::distinct,
     scheduler::state::UnscheduledReason,
     scheduler::{
-        arc::{ArcId, ArcKind, Buffer, Progress, Work},
+        arc::{ArcId, ArcKind, Buffer, Progress, Slot, Work},
         bits::Valid,
         day::Day,
         ledger::Ledger,
@@ -161,11 +161,15 @@ impl<'a> Context<'a> {
 
 /// One ask per row
 pub fn asks(work: &Work, rows: &[RowId]) -> Vec<Ask> {
+    asks_of(work.slots.iter().zip(rows.iter().copied()))
+}
+
+fn asks_of<'w>(people: impl Iterator<Item = (&'w Slot, RowId)>) -> Vec<Ask> {
     let mut asks: Vec<Ask> = Vec::new();
-    for (slot, row) in work.slots.iter().zip(rows).filter(|(s, _)| s.hours > 0) {
-        match asks.iter_mut().find(|(r, _)| r == row) {
+    for (slot, row) in people.filter(|(s, _)| s.hours > 0) {
+        match asks.iter_mut().find(|(r, _)| *r == row) {
             Some(ask) => ask.1 += slot.hours,
-            None => asks.push((*row, slot.hours)),
+            None => asks.push((row, slot.hours)),
         }
     }
     asks
@@ -568,14 +572,7 @@ impl Pass {
                         let mut trial: Vec<(usize, RowId)> = chosen.clone();
                         trial.push((i, *row));
                         trial.sort();
-                        let slots: Vec<_> =
-                            trial.iter().map(|(s, _)| work.slots[*s].clone()).collect();
-                        let rows: Vec<RowId> = trial.iter().map(|(_, row)| *row).collect();
-                        let partial = Work {
-                            slots,
-                            ..work.clone()
-                        };
-                        let asks = asks(&partial, &rows);
+                        let asks = asks_of(trial.iter().map(|(s, row)| (&work.slots[*s], *row)));
                         let valid = ctx.table.valid(&asks, work.mask, work.calendar);
                         match self.fit(rules, work, &asks, &valid, from, work.days) {
                             Some((_, end, _)) => {
