@@ -627,9 +627,10 @@ fn SetStart(plan: ShortId, buffer: Uuid) -> impl IntoView {
     let sync = use_sync();
     // (set start, scheduled start)
     let days = Memo::new(move |_| {
-        let state = sync
-            .schedule
-            .with(|s| s.as_ref().and_then(|(_, s)| s.plans.get(&plan)).cloned());
+        let scheduled = sync.schedule.with(|s| {
+            let state = s.as_ref().and_then(|(_, s)| s.plans.get(&plan));
+            model::span_of(state, PlanNode::PlanBuffer(buffer)).map(|s| s.0)
+        });
         let set = sync.tenant.with(|t| {
             t.as_ref()?
                 .plans()
@@ -638,7 +639,6 @@ fn SetStart(plan: ShortId, buffer: Uuid) -> impl IntoView {
                 .get(&buffer)
                 .map(|b| *b.set_start_day())
         });
-        let scheduled = model::span_of(state.as_ref(), PlanNode::PlanBuffer(buffer)).map(|s| s.0);
         (set.flatten(), scheduled)
     });
     let pinned = move || days.get().0.is_some();
