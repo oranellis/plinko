@@ -35,10 +35,8 @@ pub struct EditKeys {
     pub open_row: RwSignal<Option<usize>>,
     /// Opens the window that adds workers by collection
     pub collect: RwSignal<bool>,
-    /// The keys on the task's affinities, within the workers
-    pub affine: RwSignal<bool>,
-    /// Opens the window that picks the default affinity
-    pub pick_base: RwSignal<bool>,
+    /// The keys on the item's affinities, within the workers
+    pub affine: editor::AffinityKeys,
     pub statuses: RwSignal<bool>,
     pub typing: RwSignal<bool>,
     pub searching: RwSignal<bool>,
@@ -54,10 +52,7 @@ impl EditKeys {
         let workers = self.workers;
         let draft = self.draft;
         Effect::new(move |_| {
-            if !draft.with(|d| {
-                d.as_ref()
-                    .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
-            }) {
+            if !draft.with(|d| d.as_ref().is_some_and(|d| has_card(d.node))) {
                 workers.set(None);
             }
         });
@@ -74,7 +69,34 @@ impl EditKeys {
             move || statuses.get(),
             Callback::new(move |()| statuses.set(false)),
         );
-        let on_workers = move || workers.try_get_untracked().flatten().is_some() && !window_open();
+        let affine = self.affine;
+        crate::escape::on_escape(
+            move || affine.on.get(),
+            Callback::new(move |()| affine.on.set(false)),
+        );
+        let on_affinities = move || affine.on.try_get_untracked() == Some(true) && !window_open();
+        on_key(
+            "ArrowDown",
+            on_affinities,
+            Callback::new(move |()| self.mark_affinity(1)),
+        );
+        on_key(
+            "ArrowUp",
+            on_affinities,
+            Callback::new(move |()| self.mark_affinity(-1)),
+        );
+        for key in ["Delete", "Backspace"] {
+            on_key(
+                key,
+                on_affinities,
+                Callback::new(move |()| self.remove_affinity()),
+            );
+        }
+        let on_workers = move || {
+            workers.try_get_untracked().flatten().is_some()
+                && affine.on.try_get_untracked() == Some(false)
+                && !window_open()
+        };
         let worker_key = move |f: fn(&mut Vec<(Worker, u8)>, &mut usize)| {
             Callback::new(move |()| self.staff(&f))
         };
@@ -131,6 +153,43 @@ impl EditKeys {
         );
     }
 
+    fn affinity_rows(&self) -> usize {
+        let Some(plan) = self.plan.get_untracked() else {
+            return 0;
+        };
+        self.sync.tenant.with_untracked(|t| {
+            let p = t.as_ref().and_then(|t| t.plans().get(&plan));
+            self.draft.with_untracked(|d| match (p, d) {
+                (Some(p), Some(d)) => d.affinity_rows(p).len(),
+                _ => 0,
+            })
+        })
+    }
+
+    fn mark_affinity(&self, by: i32) {
+        let last = self.affinity_rows().saturating_sub(1);
+        self.affine
+            .at
+            .update(|at| *at = at.saturating_add_signed(by as isize).min(last));
+    }
+
+    fn remove_affinity(&self) {
+        let Some(plan) = self.plan.get_untracked() else {
+            return;
+        };
+        let at = self.affine.at.get_untracked();
+        self.sync.tenant.with_untracked(|t| {
+            let Some(p) = t.as_ref().and_then(|t| t.plans().get(&plan)) else {
+                return;
+            };
+            self.draft.update(|d| {
+                if let Some(d) = d {
+                    d.remove_affinity_row(p, at);
+                }
+            });
+        });
+    }
+
     pub fn picking_day(&self) -> bool {
         self.draft
             .try_with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Day)))
@@ -167,14 +226,27 @@ impl EditKeys {
         let sync = self.sync;
         let plan = self.plan.get_untracked();
         let draft = self.draft;
+        if self.workers.get_untracked().is_some() && self.affine.on.get_untracked() {
+            match key {
+                'j' => self.mark_affinity(1),
+                'k' => self.mark_affinity(-1),
+                'c' => self.affine.open.set(Some(self.affine.at.get_untracked())),
+                'a' => self.affine.add(),
+                'w' => self.workers.set(None),
+                _ => return false,
+            }
+            return true;
+        }
         if self.workers.get_untracked().is_some() {
             let task = draft.with_untracked(|d| {
                 d.as_ref()
                     .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
             });
             match key {
-                't' => self.affine.set(true),
-                'd' => self.pick_base.set(true),
+                'i' => {
+                    self.affine.at.set(0);
+                    self.affine.on.set(true);
+                }
                 'w' => self.workers.set(None),
                 // the rest are a task's workers
                 _ if !task => return false,
@@ -315,6 +387,14 @@ impl EditKeys {
 // }}}
 
 // helpers {{{
+/// Whether it has a workers card, for its workers or its affinities
+fn has_card(node: PlanNode) -> bool {
+    matches!(
+        node,
+        PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_)
+    )
+}
+
 pub fn can_hold(node: PlanNode) -> bool {
     !matches!(node, PlanNode::PlanBuffer(_) | PlanNode::PlanDelay(_))
 }

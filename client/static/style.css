@@ -823,20 +823,11 @@ button.toggle.on { background: var(--accent); border-color: var(--accent); }
 button.toggle.on .knob { left: 18px; background: #fff; }
 button.toggle:hover { border-color: var(--muted); }
 
-/* the task's affinities: three rows, then they scroll; lit while the keys are on them */
-.affinities input.search { margin: 0; }
-.affinitylist { max-height: calc(3 * 30px + 2 * 6px + 14px); overflow-y: auto; }
-.affinitylist .row { min-height: 30px; align-items: center; gap: 10px; }
-.affinities.keys .affinitylist { border-color: var(--accent); }
-.basefield .picker { justify-content: space-between; }
-.basewin { display: grid; gap: 8px; min-width: min(360px, 80vw); }
-.basewin input.search { margin: 0; }
-.basewin .list { max-height: 50vh; overflow-y: auto; }
-.basewin .row { display: grid; gap: 2px; justify-items: start; text-align: left; width: 100%; min-height: 40px; padding: 6px 10px; background: var(--panel); border: 1px solid transparent; border-radius: var(--radius); }
-.basewin .row.cursor { border-color: var(--accent); }
-.basewin .row.on { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
-.basewin .row .small { color: var(--muted); }
-.basewin .row .small:empty { display: none; }
+/* an item's affinities, outlined while the keys are on them */
+.affinities { padding: 6px; margin: -7px; border: 1px solid transparent; border-radius: 8px; }
+.affinities.keys { border-color: var(--accent); }
+.affinities .list { min-height: 0; }
+.affinities .row .picker { flex: 1; justify-content: space-between; }
 .affinityboard .box > button.quiet { justify-self: start; padding-left: 0; }
 
 /* touch has no hover: a tap reveals what a hover would, and a hover a tap leaves behind does not */

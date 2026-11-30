@@ -841,7 +841,12 @@ fn WeekPresets(week: RwSignal<[u8; 7]>, max: u8) -> impl IntoView {
         let typing = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|t| t.closest("input, textarea, select").ok().flatten().is_some());
+            .is_some_and(|t| {
+                t.closest("input, textarea, select")
+                    .ok()
+                    .flatten()
+                    .is_some()
+            });
         if typing {
             return;
         }

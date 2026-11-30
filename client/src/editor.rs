@@ -2,7 +2,7 @@
 //! different fields of an item do not undo each other.
 
 // modules {{{
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use leptos::prelude::*;
 use plinko::{
@@ -252,10 +252,7 @@ pub fn WorkersWindow(
     open_row: RwSignal<Option<usize>>,
     /// Set to open the window that adds workers by collection
     collect: RwSignal<bool>,
-    /// Whether the keys are on the affinities
-    affine: RwSignal<bool>,
-    /// Whether the window that picks the default affinity is open
-    pick_base: RwSignal<bool>,
+    affine: AffinityKeys,
 ) -> impl IntoView {
     let start = draft.get_untracked();
     let task = start
@@ -267,7 +264,6 @@ pub fn WorkersWindow(
             .map(|d| d.allocations.clone())
             .unwrap_or_default(),
     );
-    let affinities = RwSignal::new(start.map(|d| d.affinities).unwrap_or_default());
     // keyboard changes to the draft flow in, and changes made here flow back
     Effect::new(move |_| {
         let asked = draft.with(|d| d.as_ref().map(|d| d.allocations.clone()));
@@ -276,196 +272,21 @@ pub fn WorkersWindow(
         }
     });
     Effect::new(move |_| {
-        let (asked, allowed) = (allocations.get(), affinities.get());
-        let same = draft.with_untracked(|d| {
-            d.as_ref()
-                .is_none_or(|d| d.allocations == asked && d.affinities == allowed)
-        });
+        let asked = allocations.get();
+        let same = draft.with_untracked(|d| d.as_ref().is_none_or(|d| d.allocations == asked));
         if !same {
             draft.update(|d| {
                 if let Some(d) = d {
-                    (d.allocations, d.affinities) = (asked, allowed);
+                    d.allocations = asked;
                 }
             });
         }
     });
     view! {
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
-            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
-            <BaseField plan=plan draft=draft open=pick_base workers=cursor keys=affine />
-            <Affinities plan=plan chosen=affinities keys=affine workers=cursor />
+            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect affine=affine.on /> })}
+            <Affinities plan=plan draft=draft keys=affine workers=cursor />
         </div>
-    }
-}
-
-/// What the default affinity is called
-pub fn base_name(plan: &Plan, base: BaseAffinity) -> String {
-    match base {
-        BaseAffinity::PlanDefault => "Plan default".to_string(),
-        BaseAffinity::AllDays => "All days".to_string(),
-        BaseAffinity::Affinity(id) => plan
-            .affinities()
-            .get(&id)
-            .map_or_else(|| "Removed".to_string(), |a| a.name().to_string()),
-    }
-}
-
-/// The default affinity, which opens a window to change it
-#[component]
-fn BaseField(
-    plan: ShortId,
-    draft: RwSignal<Option<Draft>>,
-    open: RwSignal<bool>,
-    workers: RwSignal<Option<usize>>,
-    keys: RwSignal<bool>,
-) -> impl IntoView {
-    let base =
-        Signal::derive(move || draft.with(|d| d.as_ref().map(|d| d.base).unwrap_or_default()));
-    let name =
-        Signal::derive(move || read(plan, |p| Some(base_name(p, base.get()))).unwrap_or_default());
-    let pick = Callback::new(move |to: BaseAffinity| {
-        open.set(false);
-        draft.update(|d| {
-            if let Some(d) = d {
-                d.base = to;
-            }
-        });
-    });
-    view! {
-        <div class="field basefield">
-            <span title="The days it always keeps to, as well as the days of any affinity turned on below">
-                <crate::ui::KeyLabel
-                    text="Default Affinity"
-                    key='d'
-                    lit=Signal::derive(move || workers.get().is_some() && !keys.get())
-                />
-            </span>
-            <button type="button" class="picker" on:click=move |_| open.set(true)>
-                <span>{move || name.get()}</span>
-                <span class="chevron">"▾"</span>
-            </button>
-        </div>
-        {move || open.get().then(|| view! {
-            // on the body, as the card is a layer under the editor's bar
-            <leptos::portal::Portal>
-                <BaseWindow plan=plan current=base.get_untracked() on_pick=pick on_close=Callback::new(move |()| open.set(false)) />
-            </leptos::portal::Portal>
-        })}
-    }
-}
-
-/// Picks the default affinity: the plan's default days, every day, or one of the plan's
-#[component]
-fn BaseWindow(
-    plan: ShortId,
-    current: BaseAffinity,
-    on_pick: Callback<BaseAffinity>,
-    on_close: Callback<()>,
-) -> impl IntoView {
-    let all: Vec<(BaseAffinity, String, &'static str)> = read(plan, |p| {
-        let mut own: Vec<(BaseAffinity, String, &'static str)> = p
-            .affinities()
-            .iter()
-            .map(|(id, a)| (BaseAffinity::Affinity(*id), a.name().to_string(), ""))
-            .collect();
-        own.sort_by(|a, b| a.1.cmp(&b.1));
-        let built_in = [
-            (
-                BaseAffinity::PlanDefault,
-                "The days the plan's default hours have hours",
-            ),
-            (BaseAffinity::AllDays, "Every day, weekends too"),
-        ];
-        let built_in = built_in.map(|(b, about)| (b, base_name(p, b), about));
-        Some(built_in.into_iter().chain(own).collect())
-    })
-    .unwrap_or_default();
-    let typed = RwSignal::new(String::new());
-    let shown = Memo::new(move |_| {
-        let typed = typed.get();
-        if typed.trim().is_empty() {
-            return all.clone();
-        }
-        let mut found: Vec<(i32, (BaseAffinity, String, &'static str))> = all
-            .iter()
-            .filter_map(|a| Some((crate::fuzzy::score(&typed, &a.1)?, a.clone())))
-            .collect();
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        found.into_iter().map(|(_, a)| a).collect()
-    });
-    let at =
-        RwSignal::new(shown.with_untracked(|s| s.iter().position(|a| a.0 == current).unwrap_or(0)));
-    let search = NodeRef::<leptos::html::Input>::new();
-    let list = NodeRef::<leptos::html::Div>::new();
-    request_animation_frame(move || {
-        if let Some(input) = search.try_get_untracked().flatten() {
-            let _ = input.focus();
-        }
-    });
-    let reveal = move || {
-        request_animation_frame(move || {
-            // gone if the key closed the window
-            let row = list
-                .try_get_untracked()
-                .flatten()
-                .and_then(|l| l.query_selector(".row.cursor").ok().flatten());
-            if let Some(row) = row {
-                row.scroll_into_view_with_bool(false);
-            }
-        });
-    };
-    let on_key = move |ev: web_sys::KeyboardEvent| {
-        let count = shown.with(Vec::len);
-        match ev.key().as_str() {
-            "ArrowDown" => at.update(|i| *i = (*i + 1).min(count.saturating_sub(1))),
-            "ArrowUp" => at.update(|i| *i = i.saturating_sub(1)),
-            "Enter" => {
-                if let Some(base) = shown.with(|s| s.get(at.get_untracked()).map(|a| a.0)) {
-                    on_pick.run(base);
-                }
-            }
-            _ => return,
-        }
-        ev.prevent_default();
-        ev.stop_propagation();
-        reveal();
-    };
-    view! {
-        <crate::ui::Modal title="Default Affinity" on_close=on_close>
-            <div class="basewin">
-                <input
-                    type="text"
-                    class="search"
-                    placeholder="Search affinities…"
-                    node_ref=search
-                    prop:value=move || typed.get()
-                    on:input=move |ev| {
-                        typed.set(event_target_value(&ev));
-                        at.set(0);
-                    }
-                    on:keydown=on_key
-                />
-                <div class="list" node_ref=list>
-                    {move || shown.get().into_iter().enumerate().map(|(i, (base, name, about))| view! {
-                        <button
-                            type="button"
-                            class="row"
-                            class:cursor=move || at.get() == i
-                            class:on=base == current
-                            tabindex="-1"
-                            on:click=move |_| on_pick.run(base)
-                            on:pointerenter=move |_| at.set(i)
-                        >
-                            <span>{name}</span>
-                            <span class="small">{about}</span>
-                        </button>
-                    }).collect_view()}
-                    <Show when=move || shown.with(Vec::is_empty)>
-                        <p class="none">"No affinity matches"</p>
-                    </Show>
-                </div>
-            </div>
-        </crate::ui::Modal>
     }
 }
 
@@ -526,6 +347,8 @@ fn Workers(
     cursor: RwSignal<Option<usize>>,
     open_row: RwSignal<Option<usize>>,
     collect: RwSignal<bool>,
+    /// While the keys are on the affinities instead
+    affine: RwSignal<bool>,
 ) -> impl IntoView {
     let named = worker_options(plan);
     let sync = use_sync();
@@ -632,7 +455,7 @@ fn Workers(
             add="Add Worker"
             add_key='a'
             label_key='w'
-            keys_lit=Signal::derive(move || cursor.get().is_some())
+            keys_lit=Signal::derive(move || cursor.get().is_some() && !affine.get())
             count=Signal::derive(move || allocations.with(Vec::len))
             on_add=Callback::new(move |()| {
                 let next = allocations.with_untracked(|a| next_worker(use_sync(), plan, a));
@@ -756,164 +579,201 @@ fn Workers(
     }
 }
 
-/// The task's affinities, each on or off, with a search over them. `t` from the workers puts the
-/// keys here, on the search: the arrows go up and down the list, left turns one off and right on,
-/// and escape gives the keys back to the workers.
+/// The keys on an item's affinities, a focus nested in the workers card
+#[derive(Clone, Copy)]
+pub struct AffinityKeys {
+    pub on: RwSignal<bool>,
+    /// The marked row, while there is more than one
+    pub at: RwSignal<usize>,
+    /// A row whose list should open
+    pub open: RwSignal<Option<usize>>,
+    /// A new row, its list open, until it is picked from or closed
+    pub adding: RwSignal<bool>,
+}
+
+impl AffinityKeys {
+    pub fn new() -> Self {
+        Self {
+            on: RwSignal::new(false),
+            at: RwSignal::new(0),
+            open: RwSignal::new(None),
+            adding: RwSignal::new(false),
+        }
+    }
+
+    pub fn add(self) {
+        self.adding.set(true);
+    }
+}
+
+fn base_value(base: BaseAffinity) -> String {
+    match base {
+        BaseAffinity::PlanDefault => "plan".to_string(),
+        BaseAffinity::AllDays => "all".to_string(),
+        BaseAffinity::Affinity(id) => id.to_string(),
+    }
+}
+
+fn parse_base(value: &str) -> Option<BaseAffinity> {
+    match value {
+        "plan" => Some(BaseAffinity::PlanDefault),
+        "all" => Some(BaseAffinity::AllDays),
+        id => id.parse().ok().map(BaseAffinity::Affinity),
+    }
+}
+
+/// The days the item keeps to: the first row any of the built in ones or one of the plan's, and
+/// the rest more of the plan's, each limiting it further
 #[component]
 fn Affinities(
     plan: ShortId,
-    chosen: RwSignal<HashSet<Uuid>>,
-    keys: RwSignal<bool>,
+    draft: RwSignal<Option<Draft>>,
+    keys: AffinityKeys,
     workers: RwSignal<Option<usize>>,
 ) -> impl IntoView {
-    let all = Signal::derive(move || {
+    let rows = Memo::new(move |_| {
+        draft
+            .with(|d| read(plan, |p| Some(d.as_ref()?.affinity_rows(p))))
+            .unwrap_or_default()
+    });
+    let own = Signal::derive(move || {
         read(plan, |p| {
-            let mut all: Vec<(Uuid, String)> = p
+            let mut own: Vec<(Uuid, String)> = p
                 .affinities()
                 .iter()
                 .map(|(id, a)| (*id, a.name().to_string()))
                 .collect();
-            all.sort_by(|a, b| a.1.cmp(&b.1));
-            Some(all)
+            own.sort_by(|a, b| a.1.cmp(&b.1));
+            Some(own)
         })
         .unwrap_or_default()
     });
-    let typed = RwSignal::new(String::new());
-    let at = RwSignal::new(0usize);
-    let shown = Memo::new(move |_| {
-        let typed = typed.get();
-        let all = all.get();
-        if typed.trim().is_empty() {
-            return all;
-        }
-        let mut found: Vec<(i32, (Uuid, String))> = all
+    // the plan's affinities on no other row, after the built in ones on the first
+    let choices = move |row: Option<usize>| {
+        let taken: Vec<Uuid> = rows.with(|r| {
+            r.iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != row)
+                .filter_map(|(_, b)| b.affinity())
+                .collect()
+        });
+        let built_in = (row == Some(0)).then(|| {
+            [
+                (BaseAffinity::PlanDefault, "Plan default"),
+                (BaseAffinity::AllDays, "All days"),
+            ]
+            .map(|(b, name)| Choice::new(base_value(b), name, ""))
+        });
+        built_in
             .into_iter()
-            .filter_map(|a| Some((crate::fuzzy::score(&typed, &a.1)?, a)))
-            .collect();
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        found.into_iter().map(|(_, a)| a).collect()
-    });
-    let search = NodeRef::<leptos::html::Input>::new();
-    let list = NodeRef::<leptos::html::Div>::new();
-    Effect::new(move |_| {
-        if keys.get() {
-            at.set(0);
-            if let Some(input) = search.get_untracked() {
-                let _ = input.focus();
-            }
-        }
-    });
-    // leaving the workers leaves these too
-    Effect::new(move |_| {
-        if workers.get().is_none() {
-            keys.set(false);
-        }
-    });
-    crate::escape::on_escape(
-        move || keys.get(),
-        Callback::new(move |()| {
-            keys.set(false);
-            if let Some(input) = search.get_untracked() {
-                let _ = input.blur();
-            }
-        }),
-    );
-    let set = move |id: Uuid, on: bool| {
-        chosen.update(|c| {
-            if on {
-                c.insert(id);
-            } else {
-                c.remove(&id);
-            }
-        })
+            .flatten()
+            .chain(
+                own.get()
+                    .into_iter()
+                    .filter(|(id, _)| !taken.contains(id))
+                    .map(|(id, name)| Choice::new(id.to_string(), name, "")),
+            )
+            .collect::<Vec<_>>()
     };
-    // the marked row stays in view as the arrows move through three at a time
-    let reveal = move || {
-        request_animation_frame(move || {
-            let Some(list) = list.get_untracked() else {
-                return;
-            };
-            let row = list.query_selector(".row.cursor").ok().flatten();
-            let Some(row) = row else {
-                return;
-            };
-            let (r, l) = (
-                row.get_bounding_client_rect(),
-                list.get_bounding_client_rect(),
-            );
-            let top = list.scroll_top();
-            if r.top() < l.top() {
-                list.set_scroll_top(top - (l.top() - r.top()).ceil() as i32);
-            } else if r.bottom() > l.bottom() {
-                list.set_scroll_top(top + (r.bottom() - l.bottom()).ceil() as i32);
+    let change = move |row: usize, value: String| {
+        let Some(to) = parse_base(&value) else {
+            return;
+        };
+        draft.update(|d| {
+            if let Some(d) = d {
+                read(plan, |p| {
+                    d.set_affinity_row(p, row, to);
+                    Some(())
+                });
             }
         });
     };
-    let on_key = move |ev: web_sys::KeyboardEvent| {
-        if !keys.get_untracked() {
-            return;
-        }
-        let count = shown.with(Vec::len);
-        let here = shown.with(|s| s.get(at.get_untracked()).map(|a| a.0));
-        match ev.key().as_str() {
-            "ArrowDown" => at.update(|i| *i = (*i + 1).min(count.saturating_sub(1))),
-            "ArrowUp" => at.update(|i| *i = i.saturating_sub(1)),
-            "ArrowLeft" | "ArrowRight" => {
-                if let Some(id) = here {
-                    set(id, ev.key() == "ArrowRight");
-                }
+    let remove = move |row: usize| {
+        draft.update(|d| {
+            if let Some(d) = d {
+                read(plan, |p| {
+                    d.remove_affinity_row(p, row);
+                    Some(())
+                });
             }
-            "Enter" => {
-                if let Some(id) = here {
-                    set(id, !chosen.with_untracked(|c| c.contains(&id)));
-                }
-            }
-            _ => return,
-        }
-        ev.prevent_default();
-        ev.stop_propagation();
-        reveal();
+        });
     };
+    let several = move || rows.with(Vec::len) + usize::from(keys.adding.get()) > 1;
+    // leaving the workers leaves these too
+    Effect::new(move |_| {
+        if workers.get().is_none() {
+            keys.on.set(false);
+        }
+    });
+    Effect::new(move |_| {
+        let last = rows.with(Vec::len).saturating_sub(1);
+        if keys.at.get() > last {
+            keys.at.set(last);
+        }
+    });
+    // clear the request once the row's list has had time to see it
+    Effect::new(move |_| {
+        if keys.open.get().is_some() {
+            set_timeout(
+                move || {
+                    keys.open.try_set(None);
+                },
+                std::time::Duration::from_millis(50),
+            );
+        }
+    });
     view! {
-        <Show when=move || all.with(|a| !a.is_empty())>
-            <div class="field affinities" class:keys=move || keys.get()>
-                <span title="Limits it further, to the days every affinity turned on allows. Affinities are set in the plan settings.">
-                    <crate::ui::KeyLabel
-                        text="Additional Affinities"
-                        key='t'
-                        lit=Signal::derive(move || workers.get().is_some() && !keys.get())
-                    />
-                </span>
-                <input
-                    type="text"
-                    class="search"
-                    placeholder="Search affinities…"
-                    node_ref=search
-                    prop:value=move || typed.get()
-                    on:input=move |ev| {
-                        typed.set(event_target_value(&ev));
-                        at.set(0);
-                    }
-                    on:focus=move |_| keys.set(true)
-                    on:blur=move |_| keys.set(false)
-                    on:keydown=on_key
+        <div class="field affinities" class:keys=move || keys.on.get()>
+            <span title="Every one limits it further, to the days they all allow. Affinities are set in the plan settings.">
+                <crate::ui::KeyLabel
+                    text="Affinities"
+                    key='i'
+                    lit=Signal::derive(move || workers.get().is_some() && !keys.on.get())
                 />
-                <div class="list affinitylist" node_ref=list>
-                    {move || shown.get().into_iter().enumerate().map(|(i, (id, name))| {
-                        let on = Signal::derive(move || chosen.with(|c| c.contains(&id)));
-                        view! {
-                            <div class="row" class:cursor=move || keys.get() && at.get() == i>
-                                <crate::ui::Toggle on=on on_change=Callback::new(move |to| set(id, to)) label=name.clone() untabbed=true />
-                                <span>{name}</span>
-                            </div>
-                        }
-                    }).collect_view()}
-                    <Show when=move || shown.with(Vec::is_empty)>
-                        <p class="none">"No affinity matches"</p>
-                    </Show>
-                </div>
+            </span>
+            <div class="list">
+                <For each=move || 0..rows.with(Vec::len) key=|i| *i children=move |i| {
+                    let value = Signal::derive(move || rows.with(|r| r.get(i).map(|b| base_value(*b)).unwrap_or_default()));
+                    view! {
+                        <div class="row" class:cursor=move || keys.on.get() && several() && keys.at.get() == i>
+                            <Picker
+                                value=value
+                                choices=Signal::derive(move || choices(Some(i)))
+                                placeholder="Removed"
+                                opener=Signal::derive(move || keys.open.get() == Some(i))
+                                on_change=Callback::new(move |v: String| change(i, v))
+                            />
+                            <Show when=several>
+                                <button type="button" class="plain" aria-label="Remove affinity" on:click=move |_| remove(i)>"✕"</button>
+                            </Show>
+                        </div>
+                    }
+                } />
+                <Show when=move || keys.adding.get()>
+                    <div class="row">
+                        <Picker
+                            value=Signal::stored(String::new())
+                            choices=Signal::derive(move || choices(None))
+                            placeholder="Select affinity…"
+                            opener=Signal::stored(true)
+                            on_change=Callback::new(move |v: String| {
+                                if let Ok(id) = v.parse::<Uuid>() {
+                                    draft.update(|d| if let Some(d) = d { d.affinities.insert(id); });
+                                }
+                            })
+                            on_close=Callback::new(move |()| keys.adding.set(false))
+                        />
+                        <button type="button" class="plain" aria-label="Remove affinity" on:click=move |_| keys.adding.set(false)>"✕"</button>
+                    </div>
+                </Show>
             </div>
-        </Show>
+            <div class="adds">
+                <button type="button" class="add" on:click=move |_| keys.add()>
+                    "+ "
+                    <crate::ui::KeyLabel text="Add Additional Affinity" key='a' lit=keys.on />
+                </button>
+            </div>
+        </div>
     }
 }
 // }}}

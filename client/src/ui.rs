@@ -302,8 +302,20 @@ pub fn Picker(
     /// Opens the list when it becomes true
     #[prop(optional, into)]
     opener: Option<Signal<bool>>,
+    /// Told when the list closes, picked from or not
+    #[prop(optional)]
+    on_close: Option<Callback<()>>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
+    if let Some(on_close) = on_close {
+        Effect::new(move |was: Option<bool>| {
+            let now = open.get();
+            if was == Some(true) && !now {
+                on_close.run(());
+            }
+            now
+        });
+    }
     let highlighted = RwSignal::new(0usize);
     crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
     let filter = RwSignal::new(String::new());
@@ -385,7 +397,11 @@ pub fn Picker(
                     on:keydown=move |ev| {
                         let count = shown.with(Vec::len);
                         match ev.key().as_str() {
-                            "Escape" => open.set(false),
+                            "Escape" => {
+                                // so it does not close what is under it too
+                                ev.prevent_default();
+                                open.set(false);
+                            }
                             "ArrowDown" if count > 0 => {
                                 ev.prevent_default();
                                 highlighted.update(|h| *h = (*h + 1).min(count - 1));

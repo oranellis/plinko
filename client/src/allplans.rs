@@ -123,8 +123,7 @@ pub fn AllPlans() -> impl IntoView {
     let workers = RwSignal::new(None::<usize>);
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
-    let affine = RwSignal::new(false);
-    let pick_base = RwSignal::new(false);
+    let affine = crate::editor::AffinityKeys::new();
     let data_of = RwSignal::new(None::<PlanNode>);
     let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
@@ -308,7 +307,6 @@ pub fn AllPlans() -> impl IntoView {
         open_row,
         collect,
         affine,
-        pick_base,
         statuses,
         typing,
         searching,
@@ -616,7 +614,7 @@ pub fn AllPlans() -> impl IntoView {
                         />
                     })}
                     {move || target.get().filter(|_| workers_card.get().is_some()).map(|(plan, _)| view! {
-                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine pick_base=pick_base />
+                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine />
                     })}
                     </div>
                     <ModeStack modes=Signal::derive(move || {

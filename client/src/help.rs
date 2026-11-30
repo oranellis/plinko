@@ -183,17 +183,24 @@ const PAGES: &[Page] = &[(
                         &["c"],
                         "Change who the marked one is, from its list or window",
                     ),
-                    (
-                        &["t"],
-                        "Put the keys on the affinities: type to search, ↑ ↓ to move, ← off, → on, escape back",
-                    ),
-                    (
-                        &["d"],
-                        "Pick the default affinity: plan default, all days, or one of the plan's",
-                    ),
                     (&["p"], "Add a placeholder"),
                     (&["delete"], "Take the marked one away, as backspace does"),
+                    (&["i"], "Put the keys on the affinities"),
                     (&["w"], "Leave them, as escape does"),
+                ],
+            ),
+            (
+                None,
+                "On the affinities",
+                &[
+                    (&["↑", "↓"], "Move along them, as k and j do"),
+                    (&["c"], "Change the marked one, from its list"),
+                    (&["a"], "Add another, its list open to search"),
+                    (
+                        &["delete"],
+                        "Take the marked one away, as backspace does; the next takes the place of the first",
+                    ),
+                    (&["escape"], "Back to the workers"),
                 ],
             ),
             (

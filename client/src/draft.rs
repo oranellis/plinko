@@ -83,6 +83,51 @@ pub enum Pick {
 
 // impl Draft {{{
 impl Draft {
+    /// Its affinities as rows: the default, then the rest by name
+    pub fn affinity_rows(&self, plan: &Plan) -> Vec<BaseAffinity> {
+        let mut rest: Vec<(String, Uuid)> = self
+            .affinities
+            .iter()
+            .filter(|id| self.base.affinity() != Some(**id))
+            .map(|id| {
+                let name = plan.affinities().get(id).map(|a| a.name().to_string());
+                (name.unwrap_or_default(), *id)
+            })
+            .collect();
+        rest.sort();
+        std::iter::once(self.base)
+            .chain(rest.into_iter().map(|(_, id)| BaseAffinity::Affinity(id)))
+            .collect()
+    }
+
+    /// Only the first row can be one of the built in ones
+    pub fn set_affinity_row(&mut self, plan: &Plan, row: usize, to: BaseAffinity) {
+        let rows = self.affinity_rows(plan);
+        if row == 0 {
+            self.base = to;
+            if let Some(id) = to.affinity() {
+                self.affinities.remove(&id);
+            }
+        } else if let (Some(was), Some(id)) =
+            (rows.get(row).and_then(|r| r.affinity()), to.affinity())
+        {
+            self.affinities.remove(&was);
+            self.affinities.insert(id);
+        }
+    }
+
+    /// The last row is kept; taking away the first moves the next up to be the default
+    pub fn remove_affinity_row(&mut self, plan: &Plan, row: usize) {
+        let rows = self.affinity_rows(plan);
+        if rows.len() < 2 {
+            return;
+        }
+        if row == 0 {
+            self.set_affinity_row(plan, 0, rows[1]);
+        } else if let Some(id) = rows.get(row).and_then(|r| r.affinity()) {
+            self.affinities.remove(&id);
+        }
+    }
     pub fn of(plan: &Plan, node: PlanNode) -> Option<Self> {
         let duration = match node {
             PlanNode::Task(id) => Some(plan.tasks().get(&id)?.duration()),
