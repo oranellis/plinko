@@ -55,8 +55,11 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
   without a group, who has every one of its tags (`Tenant::collection_members`), `Placeholder`
   unlimited on the plan's default availability. The old `Tag` and `UserGroup` workers are read as
   collections. A day counts when every
-  worker has their hours on their own calendar and every affinity allows it. A task nobody works
-  takes working days of the plan's default availability.
+  worker has their hours on their own calendar and its affinities allow it.
+- **Affinities:** a task, delay or buffer has a base affinity (`BaseAffinity`): `PlanDefault`, the
+  days the plan's default availability has hours (the default), `AllDays`, or one of the plan's
+  affinities. Any others turned on narrow it further. They are one mask (`Table::mask`). A task
+  nobody works takes the days of its mask.
 - **Statuses:** not started is scheduled. In progress starts on its actual start whatever it
   depends on, has its hours on every day it could be worked up to today (so it can run past its
   duration), then what is left of its days. Completed and on hold are fixed to their actual days
@@ -69,8 +72,8 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
 - **Task groups** start when their own dependencies are done, which their members wait for, and
   cover their first member's start to their last member's end. With no members they last 3
   calendar days. A group with members none of which is scheduled is unscheduled.
-- **Delays** take calendar days.
-- **Buffers** take working days of the plan's default availability. Unset, they end that many days
+- **Delays** take the days of their mask.
+- **Buffers** take the days of their mask, while other work may still use the days between. Unset, they end that many days
   after they start. Set, they end where they would have had they started on `set_start_day`, so
   the start floats. They never end before they start, and shrink to the hard start dates of the
   tasks and milestones that depend on them directly.

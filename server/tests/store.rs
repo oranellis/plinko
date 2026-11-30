@@ -200,6 +200,7 @@ fn add_task(
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     };
     send(tenant, seq, PlanUpdate::Task(Crud::Update(patch)))
 }

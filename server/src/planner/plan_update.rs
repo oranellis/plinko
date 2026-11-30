@@ -70,6 +70,7 @@ impl PlanUpdate {
                 affinities: None,
                 actual_workers: None,
                 persistent_state: None,
+                base_affinity: None,
             })),
             PlanNode::Milestone(id) => PlanUpdate::Milestone(Crud::Update(MilestonePatch {
                 id,
@@ -85,6 +86,8 @@ impl PlanUpdate {
                 dependencies,
                 set_start_day: None,
                 duration: None,
+                affinities: None,
+                base_affinity: None,
             })),
             PlanNode::PlanDelay(id) => PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
                 id,
@@ -92,6 +95,8 @@ impl PlanUpdate {
                 parent,
                 dependencies,
                 duration: None,
+                affinities: None,
+                base_affinity: None,
             })),
             PlanNode::TaskGroup(id) => PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
                 time_constraint: None,

@@ -185,7 +185,11 @@ const PAGES: &[Page] = &[(
                     ),
                     (
                         &["t"],
-                        "Put the keys on the task's affinities: type to search, ↑ ↓ to move, ← off, → on, escape back",
+                        "Put the keys on the affinities: type to search, ↑ ↓ to move, ← off, → on, escape back",
+                    ),
+                    (
+                        &["d"],
+                        "Pick the default affinity: plan default, all days, or one of the plan's",
                     ),
                     (&["p"], "Add a placeholder"),
                     (&["delete"], "Take the marked one away, as backspace does"),

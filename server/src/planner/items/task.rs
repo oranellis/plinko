@@ -12,7 +12,7 @@ use crate::{
     },
     helpers::functions::check_id_match,
     planner::items::{dependency::PlanNode, parent::Parent},
-    planner::resources::data_block::DataBlocks,
+    planner::resources::{affinity::BaseAffinity, data_block::DataBlocks},
     traits::patch::Patchable,
 };
 // }}}
@@ -30,6 +30,8 @@ pub struct Task {
     allocations: HashMap<Worker, Workload>,
     /// Only worked on days every one of them allows
     affinities: HashSet<Uuid>,
+    #[serde(default)]
+    base_affinity: BaseAffinity,
     /// Filled in when the task starts, by default with whoever was last scheduled. Slots without
     /// an entry fall back to the scheduler's choice, or the named user.
     actual_workers: HashMap<Worker, Assignee>,
@@ -94,6 +96,10 @@ impl Task {
         &self.affinities
     }
 
+    pub fn base_affinity(&self) -> BaseAffinity {
+        self.base_affinity
+    }
+
     pub fn actual_workers(&self) -> &HashMap<Worker, Assignee> {
         &self.actual_workers
     }
@@ -130,6 +136,7 @@ impl From<NewTask> for Task {
             dependencies: Vec::new(),
             allocations: HashMap::new(),
             affinities: HashSet::new(),
+            base_affinity: BaseAffinity::default(),
             actual_workers: HashMap::new(),
             description: None,
             data: DataBlocks::default(),
@@ -165,6 +172,9 @@ impl Patchable<TaskPatch> for Task {
         }
         if let Some(a) = patch.affinities {
             self.affinities = a
+        }
+        if let Some(b) = patch.base_affinity {
+            self.base_affinity = b
         }
         if let Some(w) = patch.actual_workers {
             self.actual_workers = current(w)
@@ -275,6 +285,8 @@ pub struct TaskPatch {
     pub dependencies: Option<Vec<PlanNode>>,
     pub allocations: Option<HashMap<Worker, Workload>>,
     pub affinities: Option<HashSet<Uuid>>,
+    #[serde(default)]
+    pub base_affinity: Option<BaseAffinity>,
     pub actual_workers: Option<HashMap<Worker, Assignee>>,
     pub persistent_state: Option<PersistentState>,
 }

@@ -11,6 +11,27 @@ use crate::{
 };
 // }}}
 
+/// The one affinity an item always has, on top of any others it is given
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum BaseAffinity {
+    /// The days the plan's default hours have any hours
+    #[default]
+    PlanDefault,
+    AllDays,
+    Affinity(Uuid),
+}
+
+impl BaseAffinity {
+    pub fn affinity(&self) -> Option<Uuid> {
+        match self {
+            BaseAffinity::Affinity(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
 /// Days that linked tasks may be worked on. Every day is allowed until rules change it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Affinity {

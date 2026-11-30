@@ -124,6 +124,7 @@ pub fn AllPlans() -> impl IntoView {
     let open_row = RwSignal::new(None::<usize>);
     let collect = RwSignal::new(false);
     let affine = RwSignal::new(false);
+    let pick_base = RwSignal::new(false);
     let data_of = RwSignal::new(None::<PlanNode>);
     let deleting = RwSignal::new(None::<(ShortId, PlanNode)>);
     Effect::new(move |_| {
@@ -307,6 +308,7 @@ pub fn AllPlans() -> impl IntoView {
         open_row,
         collect,
         affine,
+        pick_base,
         statuses,
         typing,
         searching,
@@ -413,11 +415,14 @@ pub fn AllPlans() -> impl IntoView {
         });
         on_key(key, browsing, go);
     }
-    let staffed = Memo::new(move |_| {
+    let workers_card = Memo::new(move |_| {
         draft.with(|d| {
-            d.as_ref()
-                .map(|d| d.node)
-                .filter(|n| matches!(n, PlanNode::Task(_)))
+            d.as_ref().map(|d| d.node).filter(|n| {
+                matches!(
+                    n,
+                    PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_)
+                )
+            })
         })
     });
     // the bar is the edited item's, docked once its draft is there as parts of it are chosen
@@ -610,8 +615,8 @@ pub fn AllPlans() -> impl IntoView {
                             on_delete=on_delete
                         />
                     })}
-                    {move || target.get().filter(|_| staffed.get().is_some()).map(|(plan, _)| view! {
-                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine />
+                    {move || target.get().filter(|_| workers_card.get().is_some()).map(|(plan, _)| view! {
+                        <WorkersWindow plan=plan draft=draft cursor=workers open_row=open_row collect=collect affine=affine pick_base=pick_base />
                     })}
                     </div>
                     <ModeStack modes=Signal::derive(move || {

@@ -371,6 +371,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 affinities: affinity.map(|a| HashSet::from([affinities[a]])),
                 actual_workers: (!recorded.is_empty()).then_some(recorded),
                 persistent_state: None,
+                base_affinity: None,
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             let deps = on
@@ -762,6 +763,7 @@ fn incremental(world: &Made, opts: &Opts, count: usize, since: NaiveDate) {
             affinities: None,
             actual_workers: None,
             persistent_state: None,
+            base_affinity: None,
         };
         match random.below(3) {
             0 => patch.duration = Some(1 + random.below(6) as u32),

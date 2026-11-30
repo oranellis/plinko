@@ -13,12 +13,13 @@ use plinko::{
         dependency::PlanNode,
         milestone::NewMilestone,
         parent::Parent,
-        plan_buffer::NewPlanBuffer,
+        plan_buffer::{NewPlanBuffer, PlanBufferPatch},
+        plan_delay::{NewPlanDelay, PlanDelayPatch},
         task::{Assignee, NewTask, TaskPatch, Worker},
         task_group::NewTaskGroup,
     },
     planner::resources::{
-        affinity::{AffinityPatch, NewAffinity},
+        affinity::{AffinityPatch, BaseAffinity, NewAffinity},
         data_block::{BlockContent, DataBlockPatch, NewDataBlock, TodoItem},
         target::{NewTarget, TargetPatch},
     },
@@ -63,6 +64,7 @@ fn task_patch(id: Uuid) -> TaskPatch {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     }
 }
 
@@ -176,6 +178,65 @@ fn affinities_must_exist_and_cannot_be_removed_while_linked() {
         plan.apply_update(PlanUpdate::AffinityRules(affinity, rules))
             .is_err()
     );
+}
+// }}}
+
+// delays_and_buffers_hold_affinities_and_a_base_like_tasks {{{
+#[test]
+fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
+    let mut plan = new_plan();
+    let affinity = add_affinity(&mut plan, [true; 7]);
+    let (delay, buffer) = (Uuid::new_v4(), Uuid::new_v4());
+    plan.apply_update(PlanUpdate::PlanDelay(Crud::Add(NewPlanDelay {
+        id: delay,
+        name: None,
+        parent: Parent::Plan,
+        duration: 2,
+    })))
+    .unwrap();
+    plan.apply_update(PlanUpdate::PlanBuffer(Crud::Add(NewPlanBuffer {
+        id: buffer,
+        parent: Parent::Plan,
+        duration: 2,
+    })))
+    .unwrap();
+    assert_eq!(
+        plan.plan_delays()[&delay].base_affinity(),
+        BaseAffinity::PlanDefault
+    );
+    let base = |id: Uuid, to: Uuid| {
+        PlanUpdate::PlanDelay(Crud::Update(PlanDelayPatch {
+            id,
+            name: None,
+            parent: None,
+            dependencies: None,
+            duration: None,
+            affinities: None,
+            base_affinity: Some(BaseAffinity::Affinity(to)),
+        }))
+    };
+    assert!(plan.apply_update(base(delay, Uuid::new_v4())).is_err());
+    plan.apply_update(base(delay, affinity)).unwrap();
+    let remove = || PlanUpdate::Affinity(Crud::Remove(affinity));
+    assert!(plan.apply_update(remove()).is_err(), "a base in use");
+    let others = |set: Vec<Uuid>| {
+        PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
+            id: buffer,
+            parent: None,
+            dependencies: None,
+            set_start_day: None,
+            duration: None,
+            affinities: Some(set.into_iter().collect()),
+            base_affinity: None,
+        }))
+    };
+    assert!(plan.apply_update(others(vec![Uuid::new_v4()])).is_err());
+    plan.apply_update(others(vec![affinity])).unwrap();
+    plan.apply_update(PlanUpdate::PlanDelay(Crud::Remove(delay)))
+        .unwrap();
+    assert!(plan.apply_update(remove()).is_err(), "still on the buffer");
+    plan.apply_update(others(vec![])).unwrap();
+    plan.apply_update(remove()).unwrap();
 }
 // }}}
 

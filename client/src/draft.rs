@@ -20,7 +20,7 @@ use plinko::{
         task::{NewTask, PersistentState, Worker},
         task_group::NewTaskGroup,
     },
-    planner::{plan::Plan, plan_update::PlanUpdate},
+    planner::{plan::Plan, plan_update::PlanUpdate, resources::affinity::BaseAffinity},
 };
 use uuid::Uuid;
 
@@ -49,7 +49,9 @@ pub struct Draft {
     pub chosen: Option<Pin>,
     /// Workers and their hours a day
     pub allocations: Vec<(Worker, u8)>,
+    /// Tasks, delays and buffers only, like `base`
     pub affinities: HashSet<Uuid>,
+    pub base: BaseAffinity,
     pub parent: Parent,
     pub dependencies: Vec<PlanNode>,
     pub dependents: Vec<PlanNode>,
@@ -124,6 +126,22 @@ impl Draft {
             })
             .unwrap_or_default();
         allocations.sort_by_key(|(w, _)| forms::worker_value(w));
+        let (affinities, base) = match node {
+            PlanNode::Task(id) => plan
+                .tasks()
+                .get(&id)
+                .map(|t| (t.affinities().clone(), t.base_affinity())),
+            PlanNode::PlanDelay(id) => plan
+                .plan_delays()
+                .get(&id)
+                .map(|d| (d.affinities().clone(), d.base_affinity())),
+            PlanNode::PlanBuffer(id) => plan
+                .plan_buffers()
+                .get(&id)
+                .map(|b| (b.affinities().clone(), b.base_affinity())),
+            PlanNode::Milestone(_) | PlanNode::TaskGroup(_) => None,
+        }
+        .unwrap_or_default();
         Some(Self {
             node,
             new: false,
@@ -134,7 +152,8 @@ impl Draft {
                 constraint.end == NodeEnd::End || matches!(node, PlanNode::Milestone(_)),
             ),
             allocations,
-            affinities: task.map(|t| t.affinities().clone()).unwrap_or_default(),
+            affinities,
+            base,
             parent: model::parent_of(plan, node),
             dependencies: model::dependencies(plan, node),
             dependents: model::dependents(plan, node),
@@ -167,6 +186,7 @@ impl Draft {
             chosen: None,
             allocations: Vec::new(),
             affinities: HashSet::new(),
+            base: BaseAffinity::default(),
             parent,
             dependencies: Vec::new(),
             dependents: Vec::new(),
@@ -427,6 +447,7 @@ impl Draft {
             chosen: pick(&self.chosen, &was.chosen, now.chosen),
             allocations: pick(&self.allocations, &was.allocations, now.allocations),
             affinities: merged.into_iter().collect(),
+            base: pick(&self.base, &was.base, now.base),
             parent: pick(&self.parent, &was.parent, now.parent),
             dependencies: merge(&self.dependencies, &was.dependencies, now.dependencies),
             dependents: merge(&self.dependents, &was.dependents, now.dependents),

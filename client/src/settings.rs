@@ -1,13 +1,14 @@
 //! A plan's settings page.
 
 // modules {{{
+use std::collections::HashSet;
 
 use leptos::prelude::*;
 use plinko::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
     planner::resources::{
-        affinity::NewAffinity,
+        affinity::{BaseAffinity, NewAffinity},
         target::{NewTarget, TargetPatch},
         user::NewPlanUser,
     },
@@ -511,22 +512,30 @@ fn Affinities(plan: ShortId) -> impl IntoView {
     });
     let name = RwSignal::new(String::new());
     let editing = RwSignal::new(None::<Uuid>);
-    // how many tasks each is on
+    // how many items each is on, as a default or turned on
     let used = move |id: Uuid| {
         sync.tenant.with(|t| {
             let p = t.as_ref().and_then(|t| t.plans().get(&plan));
             p.map_or(0, |p| {
-                p.tasks()
+                let on = |others: &HashSet<Uuid>, base: BaseAffinity| {
+                    others.contains(&id) || base.affinity() == Some(id)
+                };
+                let tasks = p
+                    .tasks()
                     .values()
-                    .filter(|task| task.affinities().contains(&id))
-                    .count()
+                    .filter(|i| on(i.affinities(), i.base_affinity()));
+                let delays = p.plan_delays().values();
+                let delays = delays.filter(|i| on(i.affinities(), i.base_affinity()));
+                let buffers = p.plan_buffers().values();
+                let buffers = buffers.filter(|i| on(i.affinities(), i.base_affinity()));
+                tasks.count() + delays.count() + buffers.count()
             })
         })
     };
     view! {
         <section>
             <h2>"Days work may be done on"</h2>
-            <p class="small">"Link a task to one of these and it is only worked on the days the calendar allows."</p>
+            <p class="small">"Give a task, delay or buffer one of these, as its default affinity or turned on, and it only takes the days the calendar allows."</p>
             <form class="row" on:submit=move |ev| {
                 ev.prevent_default();
                 let text = name.get_untracked();
@@ -551,9 +560,9 @@ fn Affinities(plan: ShortId) -> impl IntoView {
                                 </span>
                             </header>
                             <span class="small">{move || match used(id) {
-                                0 => "No task uses it".to_string(),
-                                1 => "1 task uses it".to_string(),
-                                n => format!("{n} tasks use it"),
+                                0 => "Nothing uses it".to_string(),
+                                1 => "1 item uses it".to_string(),
+                                n => format!("{n} items use it"),
                             }}</span>
                             <button type="button" class="quiet" on:click=move |_| editing.set(Some(id))>"Edit calendar ›"</button>
                         </div>

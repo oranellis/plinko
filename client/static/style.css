@@ -823,6 +823,15 @@ button.toggle:hover { border-color: var(--muted); }
 .affinitylist { max-height: calc(3 * 30px + 2 * 6px + 14px); overflow-y: auto; }
 .affinitylist .row { min-height: 30px; align-items: center; gap: 10px; }
 .affinities.keys .affinitylist { border-color: var(--accent); }
+.basefield .picker { justify-content: space-between; }
+.basewin { display: grid; gap: 8px; min-width: min(360px, 80vw); }
+.basewin input.search { margin: 0; }
+.basewin .list { max-height: 50vh; overflow-y: auto; }
+.basewin .row { display: grid; gap: 2px; justify-items: start; text-align: left; width: 100%; min-height: 40px; padding: 6px 10px; background: var(--panel); border: 1px solid transparent; border-radius: var(--radius); }
+.basewin .row.cursor { border-color: var(--accent); }
+.basewin .row.on { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
+.basewin .row .small { color: var(--muted); }
+.basewin .row .small:empty { display: none; }
 .affinityboard .box > button.quiet { justify-self: start; padding-left: 0; }
 
 /* touch has no hover: a tap reveals what a hover would, and a hover a tap leaves behind does not */

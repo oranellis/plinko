@@ -196,6 +196,7 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
                 affinities: None,
                 actual_workers: None,
                 persistent_state: None,
+                base_affinity: None,
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             nodes.push(PlanNode::Task(task));

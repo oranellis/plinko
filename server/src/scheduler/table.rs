@@ -1,5 +1,5 @@
 // modules {{{
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use uuid::Uuid;
@@ -8,7 +8,7 @@ use crate::{
     availability::workload::Workload,
     common::short_id::ShortId,
     multitenancy::tenant::Tenant,
-    planner::plan::Plan,
+    planner::{plan::Plan, resources::affinity::BaseAffinity},
     scheduler::{
         bits::{Bits, Valid},
         day::Day,
@@ -52,7 +52,8 @@ pub struct Table {
     /// Per row, `[h - 1]` is the days with at least `h` hours
     at_least: Vec<[Bits; 8]>,
     masks: Vec<Bits>,
-    mask_of: HashMap<(ShortId, BTreeSet<Uuid>), MaskId>,
+    /// By plan, whether the plan's days are kept, and the affinities
+    mask_of: HashMap<(ShortId, bool, BTreeSet<Uuid>), MaskId>,
 }
 
 // impl Table {{{
@@ -145,17 +146,31 @@ impl Table {
     }
 
     /// Shared by tasks with the same set. `None` when there are no affinities, so any day goes.
-    pub fn mask(&mut self, plan: &Plan, affinities: BTreeSet<Uuid>) -> Option<MaskId> {
-        if affinities.is_empty() {
+    /// The days an item's base affinity and its others all allow, `None` for every day
+    pub fn mask(
+        &mut self,
+        plan: &Plan,
+        base: BaseAffinity,
+        others: &HashSet<Uuid>,
+    ) -> Option<MaskId> {
+        let plan_days = base == BaseAffinity::PlanDefault;
+        let affinities: BTreeSet<Uuid> = others.iter().copied().chain(base.affinity()).collect();
+        if affinities.is_empty() && !plan_days {
             return None;
         }
-        let key = (*plan.id(), affinities);
+        let key = (*plan.id(), plan_days, affinities);
         if let Some(mask) = self.mask_of.get(&key) {
             return Some(*mask);
         }
         let last = Day(self.days.saturating_sub(1) as u32).date(self.origin);
         let mut bits = Bits::from_fn(self.days, |_| true);
-        for affinity in key.1.iter().filter_map(|a| plan.affinities().get(a)) {
+        if plan_days {
+            let row = self
+                .row(&RowKey::Plan(*plan.id()))
+                .expect("every plan has a row");
+            bits = bits.and(self.at_least(row, 1));
+        }
+        for affinity in key.2.iter().filter_map(|a| plan.affinities().get(a)) {
             let calendar = affinity.rules().calendar(self.origin, last);
             let allowed = calendar.values();
             bits = bits.and(&Bits::from_fn(self.days, |i| allowed[i]));

@@ -165,6 +165,7 @@ mod tests {
             affinities: None,
             actual_workers: None,
             persistent_state: None,
+            base_affinity: None,
         };
         plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
             .unwrap();

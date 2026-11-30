@@ -153,6 +153,7 @@ impl Plans {
             affinities: None,
             actual_workers: None,
             persistent_state: None,
+            base_affinity: None,
         };
         change(&mut patch);
         self.update(plan, PlanUpdate::Task(Crud::Update(patch)));

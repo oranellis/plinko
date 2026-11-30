@@ -749,6 +749,7 @@ fn task_patch(id: Uuid, change: impl FnOnce(&mut TaskPatch)) -> TaskPatch {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     };
     change(&mut patch);
     patch

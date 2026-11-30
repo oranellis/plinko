@@ -16,7 +16,7 @@ use plinko::{
         task::{Assignee, Collection, NewTask, Task, TaskPatch, Worker},
         task_group::{NewTaskGroup, TaskGroup, TaskGroupPatch},
     },
-    planner::{plan::Plan, plan_update::PlanUpdate},
+    planner::{plan::Plan, plan_update::PlanUpdate, resources::affinity::BaseAffinity},
     protocol::Created,
 };
 use uuid::Uuid;
@@ -93,6 +93,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 dependencies: changed(old.dependencies(), dependencies),
                 allocations: changed(old.allocations(), allocations),
                 affinities: changed(old.affinities(), draft.affinities.clone()),
+                base_affinity: changed(&old.base_affinity(), draft.base),
                 actual_workers: changed(old.actual_workers(), kept),
                 persistent_state: changed(&state, draft.dates(state)),
             }))
@@ -140,6 +141,8 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 dependencies: changed(old.dependencies(), dependencies),
                 set_start_day: None,
                 duration: changed(old.duration(), days(0)),
+                affinities: changed(old.affinities(), draft.affinities.clone()),
+                base_affinity: changed(&old.base_affinity(), draft.base),
             }))
         }
         PlanNode::PlanDelay(_) => {
@@ -161,6 +164,8 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 parent: changed(&old.parent(), parent),
                 dependencies: changed(old.dependencies(), dependencies),
                 duration: changed(old.duration(), days(0)),
+                affinities: changed(old.affinities(), draft.affinities.clone()),
+                base_affinity: changed(&old.base_affinity(), draft.base),
             }))
         }
     })
@@ -236,7 +241,7 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
 // }}}
 
 // WorkersWindow {{{
-/// The draft task's workers, hours and affinities
+/// The draft's workers and hours, for a task, and its affinities, for a task, delay or buffer
 #[component]
 pub fn WorkersWindow(
     plan: ShortId,
@@ -249,8 +254,13 @@ pub fn WorkersWindow(
     collect: RwSignal<bool>,
     /// Whether the keys are on the affinities
     affine: RwSignal<bool>,
+    /// Whether the window that picks the default affinity is open
+    pick_base: RwSignal<bool>,
 ) -> impl IntoView {
     let start = draft.get_untracked();
+    let task = start
+        .as_ref()
+        .is_some_and(|d| matches!(d.node, PlanNode::Task(_)));
     let allocations = RwSignal::new(
         start
             .as_ref()
@@ -281,9 +291,181 @@ pub fn WorkersWindow(
     });
     view! {
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
-            <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect />
-            <Affinities plan=plan chosen=affinities keys=affine workers=cursor />
+            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
+            <BaseField plan=plan draft=draft open=pick_base workers=cursor keys=affine />
+            <Affinities plan=plan chosen=affinities keys=affine workers=cursor label=if task { "Task Affinity" } else { "Affinity" } />
         </div>
+    }
+}
+
+/// What the default affinity is called
+pub fn base_name(plan: &Plan, base: BaseAffinity) -> String {
+    match base {
+        BaseAffinity::PlanDefault => "Plan default".to_string(),
+        BaseAffinity::AllDays => "All days".to_string(),
+        BaseAffinity::Affinity(id) => plan
+            .affinities()
+            .get(&id)
+            .map_or_else(|| "Removed".to_string(), |a| a.name().to_string()),
+    }
+}
+
+/// The default affinity, which opens a window to change it
+#[component]
+fn BaseField(
+    plan: ShortId,
+    draft: RwSignal<Option<Draft>>,
+    open: RwSignal<bool>,
+    workers: RwSignal<Option<usize>>,
+    keys: RwSignal<bool>,
+) -> impl IntoView {
+    let base =
+        Signal::derive(move || draft.with(|d| d.as_ref().map(|d| d.base).unwrap_or_default()));
+    let name =
+        Signal::derive(move || read(plan, |p| Some(base_name(p, base.get()))).unwrap_or_default());
+    let pick = Callback::new(move |to: BaseAffinity| {
+        open.set(false);
+        draft.update(|d| {
+            if let Some(d) = d {
+                d.base = to;
+            }
+        });
+    });
+    view! {
+        <div class="field basefield">
+            <span title="The days it always keeps to, as well as the days of any affinity turned on below">
+                <crate::ui::KeyLabel
+                    text="Default Affinity"
+                    key='d'
+                    lit=Signal::derive(move || workers.get().is_some() && !keys.get())
+                />
+            </span>
+            <button type="button" class="picker" on:click=move |_| open.set(true)>
+                <span>{move || name.get()}</span>
+                <span class="chevron">"▾"</span>
+            </button>
+        </div>
+        {move || open.get().then(|| view! {
+            // on the body, as the card is a layer under the editor's bar
+            <leptos::portal::Portal>
+                <BaseWindow plan=plan current=base.get_untracked() on_pick=pick on_close=Callback::new(move |()| open.set(false)) />
+            </leptos::portal::Portal>
+        })}
+    }
+}
+
+/// Picks the default affinity: the plan's default days, every day, or one of the plan's
+#[component]
+fn BaseWindow(
+    plan: ShortId,
+    current: BaseAffinity,
+    on_pick: Callback<BaseAffinity>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let all: Vec<(BaseAffinity, String, &'static str)> = read(plan, |p| {
+        let mut own: Vec<(BaseAffinity, String, &'static str)> = p
+            .affinities()
+            .iter()
+            .map(|(id, a)| (BaseAffinity::Affinity(*id), a.name().to_string(), ""))
+            .collect();
+        own.sort_by(|a, b| a.1.cmp(&b.1));
+        let built_in = [
+            (
+                BaseAffinity::PlanDefault,
+                "The days the plan's default hours have hours",
+            ),
+            (BaseAffinity::AllDays, "Every day, weekends too"),
+        ];
+        let built_in = built_in.map(|(b, about)| (b, base_name(p, b), about));
+        Some(built_in.into_iter().chain(own).collect())
+    })
+    .unwrap_or_default();
+    let typed = RwSignal::new(String::new());
+    let shown = Memo::new(move |_| {
+        let typed = typed.get();
+        if typed.trim().is_empty() {
+            return all.clone();
+        }
+        let mut found: Vec<(i32, (BaseAffinity, String, &'static str))> = all
+            .iter()
+            .filter_map(|a| Some((crate::fuzzy::score(&typed, &a.1)?, a.clone())))
+            .collect();
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        found.into_iter().map(|(_, a)| a).collect()
+    });
+    let at =
+        RwSignal::new(shown.with_untracked(|s| s.iter().position(|a| a.0 == current).unwrap_or(0)));
+    let search = NodeRef::<leptos::html::Input>::new();
+    let list = NodeRef::<leptos::html::Div>::new();
+    request_animation_frame(move || {
+        if let Some(input) = search.try_get_untracked().flatten() {
+            let _ = input.focus();
+        }
+    });
+    let reveal = move || {
+        request_animation_frame(move || {
+            // gone if the key closed the window
+            let row = list
+                .try_get_untracked()
+                .flatten()
+                .and_then(|l| l.query_selector(".row.cursor").ok().flatten());
+            if let Some(row) = row {
+                row.scroll_into_view_with_bool(false);
+            }
+        });
+    };
+    let on_key = move |ev: web_sys::KeyboardEvent| {
+        let count = shown.with(Vec::len);
+        match ev.key().as_str() {
+            "ArrowDown" => at.update(|i| *i = (*i + 1).min(count.saturating_sub(1))),
+            "ArrowUp" => at.update(|i| *i = i.saturating_sub(1)),
+            "Enter" => {
+                if let Some(base) = shown.with(|s| s.get(at.get_untracked()).map(|a| a.0)) {
+                    on_pick.run(base);
+                }
+            }
+            _ => return,
+        }
+        ev.prevent_default();
+        ev.stop_propagation();
+        reveal();
+    };
+    view! {
+        <crate::ui::Modal title="Default Affinity" on_close=on_close>
+            <div class="basewin">
+                <input
+                    type="text"
+                    class="search"
+                    placeholder="Search affinities…"
+                    node_ref=search
+                    prop:value=move || typed.get()
+                    on:input=move |ev| {
+                        typed.set(event_target_value(&ev));
+                        at.set(0);
+                    }
+                    on:keydown=on_key
+                />
+                <div class="list" node_ref=list>
+                    {move || shown.get().into_iter().enumerate().map(|(i, (base, name, about))| view! {
+                        <button
+                            type="button"
+                            class="row"
+                            class:cursor=move || at.get() == i
+                            class:on=base == current
+                            tabindex="-1"
+                            on:click=move |_| on_pick.run(base)
+                            on:pointerenter=move |_| at.set(i)
+                        >
+                            <span>{name}</span>
+                            <span class="small">{about}</span>
+                        </button>
+                    }).collect_view()}
+                    <Show when=move || shown.with(Vec::is_empty)>
+                        <p class="none">"No affinity matches"</p>
+                    </Show>
+                </div>
+            </div>
+        </crate::ui::Modal>
     }
 }
 
@@ -583,6 +765,7 @@ fn Affinities(
     chosen: RwSignal<HashSet<Uuid>>,
     keys: RwSignal<bool>,
     workers: RwSignal<Option<usize>>,
+    label: &'static str,
 ) -> impl IntoView {
     let all = Signal::derive(move || {
         read(plan, |p| {
@@ -695,9 +878,9 @@ fn Affinities(
     view! {
         <Show when=move || all.with(|a| !a.is_empty())>
             <div class="field affinities" class:keys=move || keys.get()>
-                <span title="Limits the task to the days an affinity allows, which are set in the plan settings. With none on, it can be worked on any day.">
+                <span title="Limits it further, to the days every affinity turned on allows. Affinities are set in the plan settings.">
                     <crate::ui::KeyLabel
-                        text="Task Affinity"
+                        text=label
                         key='t'
                         lit=Signal::derive(move || workers.get().is_some() && !keys.get())
                     />

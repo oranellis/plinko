@@ -119,6 +119,7 @@ pub fn set_status_with(sync: crate::sync::Sync, plan: ShortId, task: Uuid, statu
         dependencies: None,
         allocations: None,
         affinities: None,
+        base_affinity: None,
         actual_workers: None,
         persistent_state: Some(PersistentState { status, ..was }),
     };

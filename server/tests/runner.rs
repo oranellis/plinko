@@ -41,6 +41,7 @@ fn patch(id: Uuid) -> TaskPatch {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     }
 }
 // }}}

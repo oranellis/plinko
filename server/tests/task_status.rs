@@ -80,6 +80,7 @@ fn patch_task(setup: &mut Setup, change: impl FnOnce(&mut TaskPatch)) -> PlinkoR
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     };
     change(&mut patch);
     let update = PlanUpdate::Task(Crud::Update(patch));
@@ -260,6 +261,7 @@ fn an_update_saved_before_a_check_existed_still_loads() {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     };
     patch.duration = Some(MAX_DURATION + 1);
     let update = PlanUpdate::Task(Crud::Update(patch));

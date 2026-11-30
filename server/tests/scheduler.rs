@@ -29,7 +29,10 @@ use plinko::{
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
     planner::resources::{
-        affinity::NewAffinity, tag::NewTag, target::NewTarget, user::NewPlanUser,
+        affinity::{BaseAffinity, NewAffinity},
+        tag::NewTag,
+        target::NewTarget,
+        user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler::{
@@ -202,9 +205,36 @@ impl World {
             affinities: None,
             actual_workers: None,
             persistent_state: None,
+            base_affinity: None,
         };
         change(&mut patch);
         self.plan_update(PlanUpdate::Task(Crud::Update(patch)));
+    }
+
+    fn delay_base(&mut self, id: Uuid, base: BaseAffinity) {
+        let patch = PlanDelayPatch {
+            id,
+            name: None,
+            parent: None,
+            dependencies: None,
+            duration: None,
+            affinities: None,
+            base_affinity: Some(base),
+        };
+        self.plan_update(PlanUpdate::PlanDelay(Crud::Update(patch)));
+    }
+
+    fn buffer_base(&mut self, id: Uuid, base: BaseAffinity) {
+        let patch = PlanBufferPatch {
+            id,
+            parent: None,
+            dependencies: None,
+            set_start_day: None,
+            duration: None,
+            affinities: None,
+            base_affinity: Some(base),
+        };
+        self.plan_update(PlanUpdate::PlanBuffer(Crud::Update(patch)));
     }
 
     fn set_state(&mut self, id: Uuid, status: Status, from: Option<u32>, to: Option<u32>) {
@@ -254,6 +284,8 @@ impl World {
             dependencies: Some(deps(on)),
             set_start_day: None,
             duration: None,
+            affinities: None,
+            base_affinity: None,
         };
         self.plan_update(PlanUpdate::PlanBuffer(Crud::Update(patch)));
         id
@@ -278,6 +310,8 @@ impl World {
             parent: None,
             dependencies: Some(deps(on)),
             duration: None,
+            affinities: None,
+            base_affinity: None,
         };
         self.plan_update(PlanUpdate::PlanDelay(Crud::Update(patch)));
         id
@@ -564,6 +598,9 @@ fn milestones_stay_on_a_day_worked_outside_the_usual_week() {
         &[(user(alice), 8)],
         &[after(PlanNode::Milestone(marker))],
     );
+    for task in [first, next] {
+        world.patch(task, |p| p.base_affinity = Some(BaseAffinity::AllDays));
+    }
     let state = world.solve();
     assert_eq!(span(&state, first), (d(1), d(7)));
     assert_eq!(state.milestones[&marker].date, d(6), "the Saturday");
@@ -919,6 +956,7 @@ fn a_wait_after_finished_work_starts_where_that_ended() {
     let alice = world.user();
     let done = world.task(1, &[(user(alice), 8)], &[]);
     let wait = world.delay(10, &[after(node(done))]);
+    world.delay_base(wait, BaseAffinity::AllDays);
     let day = |n| NaiveDate::from_ymd_opt(2023, 12, n).unwrap();
     let state = PersistentState {
         status: Status::Completed,
@@ -980,6 +1018,7 @@ fn groups_cover_their_members_and_start_them_together() {
     let group = world.group(&[]);
     let parent = Parent::Node(group);
     let wait = world.delay_in(parent, 2, &[]);
+    world.delay_base(wait, BaseAffinity::AllDays);
     let one = world.task_in(
         parent,
         2,
@@ -1043,12 +1082,39 @@ fn buffers_hold_back_what_follows_and_shrink_for_hard_dates() {
 }
 // }}}
 
+// items_keep_to_the_plans_days_unless_given_all_days {{{
+#[test]
+fn items_keep_to_the_plans_days_unless_given_all_days() {
+    let mut world = World::new();
+    let alice = world.user();
+    world.weekly_hours(alice, [8; 7]);
+    let task = world.task(6, &[(user(alice), 8)], &[]);
+    let delay = world.delay(6, &[]);
+    let buffer = world.buffer(6, &[]);
+    let state = world.solve();
+    // the plan works weekdays, so six of its days run past the weekend
+    assert_eq!(span(&state, task), (d(1), d(9)));
+    assert_eq!(state.plan_delays[&delay].date_range.end(), d(9));
+    assert_eq!(state.plan_buffers[&buffer].date_range.end(), d(9));
+    world.patch(task, |p| p.base_affinity = Some(BaseAffinity::AllDays));
+    world.delay_base(delay, BaseAffinity::AllDays);
+    world.buffer_base(buffer, BaseAffinity::AllDays);
+    let state = world.solve();
+    // from today, the Sunday before
+    let sunday = NaiveDate::from_ymd_opt(2023, 12, 31).unwrap();
+    assert_eq!(span(&state, task), (sunday, d(6)));
+    assert_eq!(state.plan_delays[&delay].date_range.end(), d(6));
+    assert_eq!(state.plan_buffers[&buffer].date_range.end(), d(6));
+}
+// }}}
+
 // delays_hold_back_what_follows_by_calendar_days {{{
 #[test]
 fn delays_hold_back_what_follows_by_calendar_days() {
     let mut world = World::new();
     let first = world.task(1, &[], &[]);
     let delay = world.delay(3, &[after(node(first))]);
+    world.delay_base(delay, BaseAffinity::AllDays);
     let next = world.task(1, &[], &[after(PlanNode::PlanDelay(delay))]);
     let state = world.solve();
     assert_eq!(state.plan_delays[&delay].date_range.start(), d(2));
@@ -1062,6 +1128,8 @@ fn delays_hold_back_what_follows_by_calendar_days() {
         parent: None,
         dependencies: None,
         duration: Some(5),
+        affinities: None,
+        base_affinity: None,
     })));
     let state = world.solve();
     assert_eq!(state.plan_delays[&delay].date_range.end(), d(7));
@@ -1383,6 +1451,8 @@ fn set_buffers_keep_their_end_and_shrink_to_nothing_but_never_below() {
         dependencies: None,
         set_start_day: Some(Some(d(1))),
         duration: None,
+        affinities: None,
+        base_affinity: None,
     })));
     let next = world.task(1, &[], &[after(PlanNode::PlanBuffer(buffer))]);
     let state = world.solve();

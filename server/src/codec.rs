@@ -47,6 +47,7 @@ mod tests {
             affinities: None,
             actual_workers: None,
             persistent_state: None,
+            base_affinity: None,
         }
     }
 

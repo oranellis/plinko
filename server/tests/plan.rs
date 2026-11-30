@@ -298,6 +298,7 @@ fn tasks_move_between_groups_and_block_group_removal() {
         affinities: None,
         actual_workers: None,
         persistent_state: None,
+        base_affinity: None,
     };
     plan.apply_update(PlanUpdate::Task(Crud::Update(patch)))
         .unwrap();

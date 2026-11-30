@@ -1,5 +1,6 @@
 // modules {{{
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::helpers::double_option;
@@ -7,6 +8,7 @@ use crate::{
     common::{dates::DateRange, error::PlinkoResult},
     helpers::functions::check_id_match,
     planner::items::{dependency::PlanNode, parent::Parent},
+    planner::resources::affinity::BaseAffinity,
     traits::patch::Patchable,
 };
 // }}}
@@ -19,6 +21,11 @@ pub struct PlanDelay {
     parent: Parent,
     dependencies: Vec<PlanNode>,
     duration: u32,
+    /// Its days are counted on the days every one of them allows
+    #[serde(default)]
+    affinities: HashSet<Uuid>,
+    #[serde(default)]
+    base_affinity: BaseAffinity,
 }
 
 // impl PlanDelay {{{
@@ -39,6 +46,14 @@ impl PlanDelay {
         &self.dependencies
     }
 
+    pub fn affinities(&self) -> &HashSet<Uuid> {
+        &self.affinities
+    }
+
+    pub fn base_affinity(&self) -> BaseAffinity {
+        self.base_affinity
+    }
+
     pub fn duration(&self) -> &u32 {
         &self.duration
     }
@@ -52,6 +67,8 @@ impl From<NewPlanDelay> for PlanDelay {
             parent: new.parent,
             dependencies: Vec::new(),
             duration: new.duration,
+            affinities: HashSet::new(),
+            base_affinity: BaseAffinity::default(),
         }
     }
 }
@@ -71,6 +88,12 @@ impl Patchable<PlanDelayPatch> for PlanDelay {
         }
         if let Some(p) = patch.duration {
             self.duration = p;
+        }
+        if let Some(a) = patch.affinities {
+            self.affinities = a;
+        }
+        if let Some(b) = patch.base_affinity {
+            self.base_affinity = b;
         }
         Ok(())
     }
@@ -105,6 +128,10 @@ pub struct PlanDelayPatch {
     pub parent: Option<Parent>,
     pub dependencies: Option<Vec<PlanNode>>,
     pub duration: Option<u32>,
+    #[serde(default)]
+    pub affinities: Option<HashSet<Uuid>>,
+    #[serde(default)]
+    pub base_affinity: Option<BaseAffinity>,
 }
 // }}}
 
@@ -133,6 +160,8 @@ mod tests {
             parent: None,
             dependencies: None,
             duration: None,
+            affinities: None,
+            base_affinity: None,
         };
         let patch = rename(Some(Some("Cure".into())));
         d.apply_patch(patch).unwrap();

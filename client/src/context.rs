@@ -621,6 +621,8 @@ pub fn toggle_pin(sync: Sync, plan: ShortId, buffer: Uuid) {
             dependencies: None,
             set_start_day: Some(to),
             duration: None,
+            affinities: None,
+            base_affinity: None,
         };
         sync.plan(plan, PlanUpdate::PlanBuffer(Crud::Update(patch)));
     }

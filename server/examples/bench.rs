@@ -182,6 +182,7 @@ fn main() {
                 affinities: None,
                 actual_workers: None,
                 persistent_state: None,
+                base_affinity: None,
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
             tasks.push(id);

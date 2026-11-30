@@ -37,6 +37,8 @@ pub struct EditKeys {
     pub collect: RwSignal<bool>,
     /// The keys on the task's affinities, within the workers
     pub affine: RwSignal<bool>,
+    /// Opens the window that picks the default affinity
+    pub pick_base: RwSignal<bool>,
     pub statuses: RwSignal<bool>,
     pub typing: RwSignal<bool>,
     pub searching: RwSignal<bool>,
@@ -166,7 +168,16 @@ impl EditKeys {
         let plan = self.plan.get_untracked();
         let draft = self.draft;
         if self.workers.get_untracked().is_some() {
+            let task = draft.with_untracked(|d| {
+                d.as_ref()
+                    .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
+            });
             match key {
+                't' => self.affine.set(true),
+                'd' => self.pick_base.set(true),
+                'w' => self.workers.set(None),
+                // the rest are a task's workers
+                _ if !task => return false,
                 'j' => self.staff(&|_, at| *at += 1),
                 'k' => self.staff(&|_, at| *at = at.saturating_sub(1)),
                 'h' => self.staff(&|a, at| hours_by(a, *at, -1)),
@@ -201,8 +212,6 @@ impl EditKeys {
                 // open the row's worker list with the cursor in its search
                 'c' => self.open_row.set(self.workers.get_untracked()),
                 'f' => self.collect.set(true),
-                't' => self.affine.set(true),
-                'w' => self.workers.set(None),
                 _ => return false,
             }
             return true;
@@ -268,7 +277,13 @@ impl EditKeys {
         }
         let editing = draft.with_untracked(|d| d.as_ref().map(|d| (d.node, d.pin().is_some())));
         let lasts = draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
-        let staffed = matches!(editing, Some((PlanNode::Task(_), _)));
+        let affine = matches!(
+            editing,
+            Some((
+                PlanNode::Task(_) | PlanNode::PlanDelay(_) | PlanNode::PlanBuffer(_),
+                _
+            ))
+        );
         match (key, editing) {
             // a task opens its status list; a buffer toggles its pin
             ('s', _) => match (item, plan) {
@@ -285,7 +300,7 @@ impl EditKeys {
             ('g', Some(_)) => self.light(Pick::Group),
             ('l', Some(_)) if lasts => self.typing.set(true),
             ('n', Some(_)) => name_box_end(),
-            ('w', Some(_)) if staffed => self.workers.set(Some(0)),
+            ('w', Some(_)) if affine => self.workers.set(Some(0)),
             ('c', Some((node, held))) if can_hold(node) => {
                 if !held && let Some(plan) = plan {
                     crate::context::hold_next(sync, plan, draft);

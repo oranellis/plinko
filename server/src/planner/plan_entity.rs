@@ -105,7 +105,7 @@ macro_rules! plan_item {
 
 plan_item!(Task, Task, NewTask, TaskPatch, tasks,
     workers: |t: &Task| t.allocations().keys().cloned().collect(),
-    affinities: |t: &Task| t.affinities().iter().copied().collect(),
+    affinities: |t: &Task| t.affinities().iter().copied().chain(t.base_affinity().affinity()).collect(),
     recorded: |t: &Task| t.actual_workers().keys().cloned().collect());
 plan_item!(
     Milestone,
@@ -114,20 +114,14 @@ plan_item!(
     MilestonePatch,
     milestones
 );
-plan_item!(
-    PlanBuffer,
-    PlanBuffer,
-    NewPlanBuffer,
-    PlanBufferPatch,
-    plan_buffers
-);
-plan_item!(
-    PlanDelay,
-    PlanDelay,
-    NewPlanDelay,
-    PlanDelayPatch,
-    plan_delays
-);
+plan_item!(PlanBuffer, PlanBuffer, NewPlanBuffer, PlanBufferPatch, plan_buffers,
+    workers: |_: &PlanBuffer| Vec::new(),
+    affinities: |i: &PlanBuffer| i.affinities().iter().copied().chain(i.base_affinity().affinity()).collect(),
+    recorded: |_: &PlanBuffer| Vec::new());
+plan_item!(PlanDelay, PlanDelay, NewPlanDelay, PlanDelayPatch, plan_delays,
+    workers: |_: &PlanDelay| Vec::new(),
+    affinities: |i: &PlanDelay| i.affinities().iter().copied().chain(i.base_affinity().affinity()).collect(),
+    recorded: |_: &PlanDelay| Vec::new());
 plan_item!(
     TaskGroup,
     TaskGroup,
@@ -210,7 +204,20 @@ impl Entity<Plan> for Affinity {
         &mut plan.affinities
     }
     fn in_use(plan: &Plan, id: Uuid) -> bool {
-        plan.tasks.values().any(|t| t.affinities().contains(&id))
+        let uses = |items: Vec<Vec<Uuid>>| items.iter().any(|a| a.contains(&id));
+        uses(plan.tasks.values().map(PlanItem::affinities).collect())
+            || uses(
+                plan.plan_buffers
+                    .values()
+                    .map(PlanItem::affinities)
+                    .collect(),
+            )
+            || uses(
+                plan.plan_delays
+                    .values()
+                    .map(PlanItem::affinities)
+                    .collect(),
+            )
     }
 }
 // }}}

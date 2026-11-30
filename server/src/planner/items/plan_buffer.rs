@@ -2,12 +2,14 @@
 use crate::helpers::double_option;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::{
     common::{dates::DateRange, error::PlinkoResult},
     helpers::functions::check_id_match,
     planner::items::{dependency::PlanNode, parent::Parent},
+    planner::resources::affinity::BaseAffinity,
     traits::patch::Patchable,
 };
 // }}}
@@ -19,6 +21,11 @@ pub struct PlanBuffer {
     dependencies: Vec<PlanNode>,
     set_start_day: Option<NaiveDate>,
     duration: u32,
+    /// Its days are counted on the days every one of them allows
+    #[serde(default)]
+    affinities: HashSet<Uuid>,
+    #[serde(default)]
+    base_affinity: BaseAffinity,
 }
 
 // impl PlanBuffer {{{
@@ -39,6 +46,14 @@ impl PlanBuffer {
         &self.set_start_day
     }
 
+    pub fn affinities(&self) -> &HashSet<Uuid> {
+        &self.affinities
+    }
+
+    pub fn base_affinity(&self) -> BaseAffinity {
+        self.base_affinity
+    }
+
     pub fn duration(&self) -> &u32 {
         &self.duration
     }
@@ -52,6 +67,8 @@ impl From<NewPlanBuffer> for PlanBuffer {
             dependencies: Vec::new(),
             set_start_day: None,
             duration: new.duration,
+            affinities: HashSet::new(),
+            base_affinity: BaseAffinity::default(),
         }
     }
 }
@@ -71,6 +88,12 @@ impl Patchable<PlanBufferPatch> for PlanBuffer {
         }
         if let Some(p) = patch.duration {
             self.duration = p;
+        }
+        if let Some(a) = patch.affinities {
+            self.affinities = a;
+        }
+        if let Some(b) = patch.base_affinity {
+            self.base_affinity = b;
         }
         Ok(())
     }
@@ -103,5 +126,9 @@ pub struct PlanBufferPatch {
     )]
     pub set_start_day: Option<Option<NaiveDate>>,
     pub duration: Option<u32>,
+    #[serde(default)]
+    pub affinities: Option<HashSet<Uuid>>,
+    #[serde(default)]
+    pub base_affinity: Option<BaseAffinity>,
 }
 // }}}

@@ -74,6 +74,8 @@ pub struct Slot {
 pub struct Buffer {
     pub until: Until,
     pub calendar: RowId,
+    /// The days it counts, of those its calendar has
+    pub mask: Option<MaskId>,
     pub shrink_to: Option<Day>,
 }
 
@@ -141,6 +143,7 @@ mod tests {
         Buffer {
             until,
             calendar: RowId(0),
+            mask: None,
             shrink_to: shrink_to.map(Day),
         }
     }

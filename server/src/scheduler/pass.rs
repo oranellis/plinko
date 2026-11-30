@@ -384,7 +384,7 @@ impl Pass {
     }
 
     fn buffer(&mut self, ctx: &Context, buffer: &Buffer, start: Day) -> Result<Placed, Reason> {
-        let working = ctx.table.valid(&[], None, buffer.calendar);
+        let working = ctx.table.valid(&[], buffer.mask, buffer.calendar);
         let after = |days: u32| match days {
             0 => Some(start),
             _ => working.nth_from(start, days).map(Day::next),

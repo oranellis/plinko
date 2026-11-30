@@ -94,6 +94,7 @@ fn task_state(id: uuid::Uuid, state: PersistentState) -> PlanUpdate {
         affinities: None,
         actual_workers: None,
         persistent_state: Some(state),
+        base_affinity: None,
     }))
 }
 // }}}
@@ -255,6 +256,7 @@ pub fn editing(plan: ShortId) -> Editing {
                     affinities: None,
                     actual_workers: None,
                     persistent_state: None,
+                    base_affinity: None,
                 })),
                 PlanNode::PlanBuffer(id) => PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
                     id,
@@ -262,6 +264,8 @@ pub fn editing(plan: ShortId) -> Editing {
                     dependencies: None,
                     set_start_day: None,
                     duration: Some(duration),
+                    affinities: None,
+                    base_affinity: None,
                 })),
                 _ => return None,
             }])

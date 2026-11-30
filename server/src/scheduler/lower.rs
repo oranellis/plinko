@@ -1,5 +1,5 @@
 // modules {{{
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use uuid::Uuid;
@@ -244,8 +244,12 @@ impl Lowering<'_> {
                 Some(ArcKind::Buffer(self.buffer(&plan.plan_buffers()[&id])))
             }
             PlanNode::PlanDelay(id) => {
-                let days = *plan.plan_delays()[&id].duration();
-                Some(ArcKind::Work(Work::wait(days, self.table.full())))
+                let delay = &plan.plan_delays()[&id];
+                let mut work = Work::wait(*delay.duration(), self.table.full());
+                work.mask = self
+                    .table
+                    .mask(plan, delay.base_affinity(), delay.affinities());
+                Some(ArcKind::Work(work))
             }
             PlanNode::TaskGroup(id) => self.group(id, start, end),
         };
@@ -337,11 +341,15 @@ impl Lowering<'_> {
     }
 
     fn buffer(&mut self, buffer: &PlanBuffer) -> Buffer {
-        let calendar = self.plan_row();
+        let calendar = self.table.full();
+        let plan = self.plan;
+        let mask = self
+            .table
+            .mask(plan, buffer.base_affinity(), buffer.affinities());
         let until = match buffer.set_start_day() {
             None => Until::Days(*buffer.duration()),
             Some(set) => {
-                let working = self.table.valid(&[], None, calendar);
+                let working = self.table.valid(&[], mask, calendar);
                 let last = working.nth_from(self.day(*set), *buffer.duration());
                 let end = match *buffer.duration() {
                     0 => Some(self.day(*set)),
@@ -353,6 +361,7 @@ impl Lowering<'_> {
         Buffer {
             until,
             calendar,
+            mask,
             shrink_to: self.shrink_to(PlanNode::PlanBuffer(*buffer.id())),
         }
     }
@@ -379,7 +388,8 @@ impl Lowering<'_> {
         let today = self.tenant.today();
         let begun = state.actual_start_date.unwrap_or(today);
         let ended = state.actual_end_date.unwrap_or(today).max(begun);
-        let mut work = Work::wait(task.duration(), self.plan_row());
+        // the plan's days come in through the mask, when its base affinity asks for them
+        let mut work = Work::wait(task.duration(), self.table.full());
         work.progress = match state.status {
             Status::Dropped => {
                 let reason = UnscheduledReason::Dropped;
@@ -415,8 +425,9 @@ impl Lowering<'_> {
                 return None;
             }
         };
-        let affinities: BTreeSet<Uuid> = task.affinities().iter().copied().collect();
-        work.mask = self.table.mask(self.plan, affinities);
+        work.mask = self
+            .table
+            .mask(self.plan, task.base_affinity(), task.affinities());
         Some(work)
     }
 
