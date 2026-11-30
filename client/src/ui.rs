@@ -754,6 +754,20 @@ pub fn Status() -> impl IntoView {
 }
 // }}}
 
+// let_go_of_focus {{{
+/// For a press whose default is prevented, which would otherwise leave focus, and an open text
+/// box, where it was
+pub fn let_go_of_focus() {
+    use wasm_bindgen::JsCast;
+    let focused = document()
+        .active_element()
+        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(focused) = focused {
+        let _ = focused.blur();
+    }
+}
+// }}}
+
 // window_listener {{{
 /// Removed when the current owner is cleaned up
 /// The arrow keys move focus between the elements `selector` finds, to the nearest one that way

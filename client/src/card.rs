@@ -186,6 +186,7 @@ pub fn Card(
 
     let down = move |grab: Grab, ev: PointerEvent| {
         ev.prevent_default();
+        crate::ui::let_go_of_focus();
         ev.stop_propagation();
         if let Some(target) = ev
             .target()

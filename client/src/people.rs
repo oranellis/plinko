@@ -283,6 +283,7 @@ fn grab(ev: &web_sys::PointerEvent, held: RwSignal<Option<Held>>, admin: Signal<
         .and_then(|b| Uuid::parse_str(&b.get_attribute("data-group")?).ok());
     // no text is selected while dragging
     ev.prevent_default();
+    crate::ui::let_go_of_focus();
     let at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
     held.set(Some(Held {
         user,
@@ -317,6 +318,7 @@ fn grab_self(
         return;
     }
     ev.prevent_default();
+    crate::ui::let_go_of_focus();
     let at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
     held.set(Some(Held {
         user: me,
