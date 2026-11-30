@@ -829,6 +829,27 @@ fn starting_a_task_records_the_people_last_scheduled_for_it() {
 }
 // }}}
 
+// starting_a_task_records_people_only_for_workers_it_still_asks_for {{{
+#[test]
+fn starting_a_task_records_people_only_for_workers_it_still_asks_for() {
+    let (mut tenant, root) = new_tenant();
+    let bob = add_user(&mut tenant, root, Role::Member);
+    let plan = add_plan(&mut tenant, root).unwrap();
+    let task = add_task_for_placeholder(&mut tenant, root, plan);
+    // the last schedule is from when it also asked for bob
+    let stale = [
+        (Worker::User(bob), Assignee::User(bob)),
+        (Worker::Placeholder, Assignee::Placeholder),
+    ];
+    tenant.store_schedule(scheduled_for(task, plan, &stale));
+    let mut update = started_update(plan, start(task));
+    tenant.fill_defaults(&mut update);
+    let kept = HashMap::from([(Worker::Placeholder, Assignee::Placeholder)]);
+    assert_eq!(recorded_in(&update), Some(&kept));
+    apply(&mut tenant, root, update).unwrap();
+}
+// }}}
+
 // recorded_people_must_exist_and_cannot_be_removed {{{
 #[test]
 fn recorded_people_must_exist_and_cannot_be_removed() {

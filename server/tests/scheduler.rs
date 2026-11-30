@@ -793,6 +793,41 @@ fn nobody_works_a_task_twice() {
 }
 // }}}
 
+// workers_that_cannot_be_filled_still_take_new_hours {{{
+#[test]
+fn workers_that_cannot_be_filled_still_take_new_hours() {
+    let mut world = World::new();
+    world.saved = true;
+    let alice = world.user();
+    let only_alice = world.tag(&[alice]);
+    let task = world.task(1, &[(user(alice), 4), (tagged(only_alice), 4)], &[]);
+    let (root, plan) = (world.root, world.plan);
+    let staff = |workers: &[(Worker, u8)]| {
+        let patch = TaskPatch {
+            id: task,
+            allocations: Some(workers.iter().map(|(w, hours)| (w.clone(), h(*hours))).collect()),
+            ..Default::default()
+        };
+        let update = PlanUpdate::Task(Crud::Update(patch));
+        TenantUpdate {
+            time: DateTime::from_timestamp(978307200, 0).unwrap(),
+            actor: root,
+            update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update))),
+        }
+    };
+    // the same workers with other hours are not new, so they are not checked again
+    let hours = staff(&[(user(alice), 8), (tagged(only_alice), 2)]);
+    assert!(world.tenant.apply_update(hours).is_ok());
+    // another worker is, and the workers still need two people where there is one
+    let more = staff(&[
+        (user(alice), 8),
+        (tagged(only_alice), 2),
+        (Worker::Placeholder, 1),
+    ]);
+    assert!(world.tenant.apply_update(more).is_err());
+}
+// }}}
+
 // tags_and_groups_pick_whoever_finishes_first {{{
 #[test]
 fn tags_and_groups_pick_whoever_finishes_first() {

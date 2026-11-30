@@ -466,6 +466,14 @@ impl Tenant {
         else {
             return Ok(());
         };
+        // workers left as they were, with only their hours changed, are not new
+        let was = plan.tasks().get(&patch.id).map(|t| t.allocations());
+        let unchanged = was.is_some_and(|was| {
+            was.len() == asked.len() && asked.keys().all(|w| was.contains_key(&w.clone().current()))
+        });
+        if unchanged {
+            return Ok(());
+        }
         match self.staffable(plan, asked.keys()) {
             true => Ok(()),
             false => Err(PlinkoError::NotEnoughPeople(patch.id)),
@@ -505,7 +513,8 @@ impl Tenant {
                                 c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()
                             }),
                         Worker::Tag(id) | Worker::UserGroup(id) => Some(*id),
-                        Worker::User(_) | Worker::Placeholder => None,
+                        Worker::User(id) => Some(*id).filter(|id| !self.users.contains_key(id)),
+                        Worker::Placeholder => None,
                     })
                     .next();
                 missing_person.or(missing_collection)
@@ -604,8 +613,20 @@ impl Tenant {
         let scheduled = schedule
             .and_then(|s| s.plans.get(plan))
             .and_then(|p| p.tasks.get(&patch.id));
-        if let Some(scheduled) = scheduled.filter(|s| !s.workers.is_empty()) {
-            patch.actual_workers = Some(scheduled.workers.clone());
+        // the schedule can be from before the workers changed, so only those still asked for
+        let asked: Vec<Worker> = match (&patch.allocations, task) {
+            (Some(asked), _) => asked.keys().cloned().map(Worker::current).collect(),
+            (None, Some(task)) => task.allocations().keys().cloned().collect(),
+            (None, None) => Vec::new(),
+        };
+        let recorded: HashMap<Worker, Assignee> = scheduled
+            .into_iter()
+            .flat_map(|s| &s.workers)
+            .filter(|(worker, _)| asked.contains(worker))
+            .map(|(worker, who)| (worker.clone(), *who))
+            .collect();
+        if !recorded.is_empty() {
+            patch.actual_workers = Some(recorded);
         }
     }
 
