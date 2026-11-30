@@ -42,6 +42,10 @@ pub enum TenantUpdateType {
     Plan(PlanTenantUpdate),
     /// The tenant's tags, which people have and collections ask for
     Tag(Crud<NewTag, TagPatch>),
+    /// The tenant's name as it shows, not its folder's
+    Rename(String),
+    /// An IANA time zone the server's day follows, UTC while there is none
+    SetTimeZone(Option<String>),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,7 +66,10 @@ impl TenantUpdateType {
             TenantUpdateType::Tag(update) => update.assign_id(),
             TenantUpdateType::Availability(_, update)
             | TenantUpdateType::DefaultSchedule(update) => update.assign_ids(),
-            TenantUpdateType::SetToday(_) | TenantUpdateType::Favourite(..) => {}
+            TenantUpdateType::SetToday(_)
+            | TenantUpdateType::Favourite(..)
+            | TenantUpdateType::Rename(_)
+            | TenantUpdateType::SetTimeZone(_) => {}
             TenantUpdateType::Plan(update) => update.assign_ids(),
         }
     }

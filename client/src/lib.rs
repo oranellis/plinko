@@ -38,6 +38,7 @@ mod session;
 mod settings;
 mod shell;
 mod sync;
+mod tenant;
 mod ui;
 mod views;
 

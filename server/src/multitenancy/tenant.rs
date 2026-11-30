@@ -35,6 +35,8 @@ pub const MAX_DAYS_FROM_TODAY: i64 = 10 * 366;
 
 /// In days
 pub const MAX_DURATION: u32 = 10 * 366;
+
+pub const MAX_TENANT_NAME: usize = 80;
 // }}}
 
 /// What a snapshot holds. The caches and the schedule are derived and not saved, so a loaded
@@ -64,6 +66,8 @@ pub struct Tenant {
     hints: Hints,
     pub(super) plans: HashMap<ShortId, Plan>,
     pub(super) default_schedule: RuleSet<Workload>,
+    #[serde(default)]
+    time_zone: Option<String>,
 }
 
 // impl Tenant{{{
@@ -99,6 +103,7 @@ impl Tenant {
             hints: Hints::default(),
             plans: HashMap::new(),
             default_schedule: RuleSet::default(),
+            time_zone: None,
         }
     }
 
@@ -108,6 +113,10 @@ impl Tenant {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn time_zone(&self) -> Option<&str> {
+        self.time_zone.as_deref()
     }
 
     pub fn today(&self) -> NaiveDate {
@@ -260,6 +269,22 @@ impl Tenant {
                 Ok(())
             }
             TenantUpdateType::Plan(update) => self.plan_update(u.actor, is_admin, update),
+            TenantUpdateType::Rename(name) => {
+                allow(is_admin, u.actor)?;
+                let name = name.trim();
+                if !self.logged && (name.is_empty() || name.chars().count() > MAX_TENANT_NAME) {
+                    return Err(PlinkoError::Generic(format!(
+                        "a tenant's name is 1 to {MAX_TENANT_NAME} characters"
+                    )));
+                }
+                self.name = name.to_string();
+                Ok(())
+            }
+            TenantUpdateType::SetTimeZone(zone) => {
+                allow(is_admin, u.actor)?;
+                self.time_zone = zone;
+                Ok(())
+            }
         }
     }
 
@@ -451,6 +476,7 @@ impl Tenant {
                 .map(|(id, plan)| (*id, plan.clone()))
                 .collect(),
             default_schedule: self.default_schedule.clone(),
+            time_zone: self.time_zone.clone(),
         }
     }
 

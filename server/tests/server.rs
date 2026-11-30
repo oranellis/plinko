@@ -528,6 +528,25 @@ async fn logging_out_closes_the_sockets_of_that_session() {
 }
 // }}}
 
+// only_a_known_time_zone_is_taken {{{
+#[tokio::test]
+async fn only_a_known_time_zone_is_taken() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut socket = connect(address, &token).await.unwrap();
+    let zone = |z: &str| TenantUpdateType::SetTimeZone(Some(z.to_string()));
+    send(&mut socket, 1, zone("Mars/Olympus_Mons")).await;
+    assert!(answer(&mut socket, 1).await.0.is_err());
+    send(&mut socket, 2, zone("Pacific/Kiritimati")).await;
+    assert!(answer(&mut socket, 2).await.0.is_ok());
+    let (saved, _) = server.handle.store.load().unwrap();
+    assert_eq!(saved.time_zone(), Some("Pacific/Kiritimati"));
+    // today follows the zone, fourteen hours ahead of UTC
+    assert_eq!(saved.today(), actor::today_in(Some("Pacific/Kiritimati")));
+}
+// }}}
+
 // a_socket_closes_once_its_session_has_expired {{{
 #[tokio::test]
 async fn a_socket_closes_once_its_session_has_expired() {

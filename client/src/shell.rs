@@ -27,6 +27,7 @@ enum Page {
     Plan(plinko::common::short_id::ShortId),
     People,
     Preferences,
+    Tenant,
 }
 
 /// The name a page gives itself, shown in the middle of the top bar
@@ -75,6 +76,7 @@ pub fn Shell() -> impl IntoView {
         Route::Plan(plan, _, _) => Page::Plan(plan),
         Route::People => Page::People,
         Route::Preferences => Page::Preferences,
+        Route::Tenant => Page::Tenant,
     });
     let name = Memo::new(move |_| {
         let name = sync
@@ -174,6 +176,7 @@ pub fn Shell() -> impl IntoView {
                     Page::Plan(plan) => view! { <PlanPage plan=plan /> }.into_any(),
                     Page::People => view! { <People /> }.into_any(),
                     Page::Preferences => view! { <Preferences /> }.into_any(),
+                    Page::Tenant => view! { <crate::tenant::TenantSettings /> }.into_any(),
                 }}
             </main>
         </div>
@@ -213,6 +216,9 @@ fn UserMenu(on_logout: Callback<()>) -> impl IntoView {
                         <span class="small">{email}</span>
                     </div>
                     <a role="menuitem" href=Route::Preferences.path() on:click=move |_| open.set(false)>"Preferences"</a>
+                    <Show when=move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin))>
+                        <a role="menuitem" href=Route::Tenant.path() on:click=move |_| open.set(false)>"Tenant Settings"</a>
+                    </Show>
                     <button type="button" role="menuitem" on:click=move |_| { open.set(false); on_logout.run(()); }>
                         "Log out"
                     </button>

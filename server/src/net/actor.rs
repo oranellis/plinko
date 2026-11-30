@@ -268,6 +268,18 @@ impl Actor {
             let _ = out.send(ServerMessage::Rejected { request, error });
             return;
         }
+        // only the server knows the zones, so it checks them before they are logged
+        let zone = match &update_type {
+            TenantUpdateType::SetTimeZone(zone) => Some(zone.clone()),
+            _ => None,
+        };
+        if let Some(Some(zone)) = &zone
+            && zone.parse::<chrono_tz::Tz>().is_err()
+        {
+            let error = format!("{zone} is not a time zone");
+            let _ = out.send(ServerMessage::Rejected { request, error });
+            return;
+        }
         let answer = match self.apply(user, update_type) {
             Ok((seq, created)) => ServerMessage::Ack {
                 request,
@@ -276,6 +288,10 @@ impl Actor {
             },
             Err(error) => ServerMessage::Rejected { request, error },
         };
+        // a new zone can make it another day there already
+        if zone.is_some() {
+            self.tick();
+        }
         let _ = out.send(answer);
     }
 
@@ -341,7 +357,7 @@ impl Actor {
             let ended = matches!(store.session_user(&c.token), Ok(None));
             !ended
         });
-        let today = Utc::now().date_naive();
+        let today = today_in(self.tenant.time_zone());
         let users = self.tenant.users().iter();
         let admin = users
             .filter(|(_, u)| u.role() == Role::Admin)
@@ -363,6 +379,17 @@ impl Actor {
         for connection in self.connections.values() {
             self.send_schedule(connection);
         }
+    }
+}
+// }}}
+
+// today_in {{{
+/// The date now in `zone`, or in UTC without one or for one this build does not know
+pub fn today_in(zone: Option<&str>) -> chrono::NaiveDate {
+    let now = Utc::now();
+    match zone.and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
+        Some(zone) => now.with_timezone(&zone).date_naive(),
+        None => now.date_naive(),
     }
 }
 // }}}

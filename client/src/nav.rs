@@ -41,6 +41,8 @@ pub enum Route {
     Plan(ShortId, PlanTab, Option<Uuid>),
     People,
     Preferences,
+    /// The tenant's own settings, for admins
+    Tenant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +71,7 @@ impl Route {
             }
             Route::People => "#/people".to_string(),
             Route::Preferences => "#/preferences".to_string(),
+            Route::Tenant => "#/tenant".to_string(),
         }
     }
 
@@ -88,6 +91,7 @@ impl Route {
             ["plans", "all"] => Route::AllPlans,
             ["people"] => Route::People,
             ["preferences"] => Route::Preferences,
+            ["tenant"] => Route::Tenant,
             _ => Route::Home,
         }
     }
@@ -129,6 +133,7 @@ mod tests {
             Route::Plan(plan, PlanTab::Gantt, Some(item)),
             Route::People,
             Route::Preferences,
+            Route::Tenant,
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }

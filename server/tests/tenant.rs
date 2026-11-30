@@ -903,6 +903,35 @@ fn the_clock_is_a_tenant_setting_only_admins_move() {
 }
 // }}}
 
+// the_name_and_time_zone_are_settings_only_admins_change {{{
+#[test]
+fn the_name_and_time_zone_are_settings_only_admins_change() {
+    let (mut tenant, root) = new_tenant();
+    let alice = add_user(&mut tenant, root, Role::Member);
+    let rename = |name: &str| TenantUpdateType::Rename(name.to_string());
+    let zone = || TenantUpdateType::SetTimeZone(Some("Europe/London".to_string()));
+    assert!(apply(&mut tenant, alice, rename("Mine")).is_err());
+    assert!(apply(&mut tenant, alice, zone()).is_err());
+    assert!(apply(&mut tenant, root, rename("   ")).is_err());
+    assert!(apply(&mut tenant, root, rename(&"n".repeat(81))).is_err());
+    assert_eq!(tenant.name(), "Example Tenant");
+    apply(&mut tenant, root, rename("  Acme  ")).unwrap();
+    apply(&mut tenant, root, zone()).unwrap();
+    assert_eq!(
+        (tenant.name(), tenant.time_zone()),
+        ("Acme", Some("Europe/London"))
+    );
+    // members see both
+    let seen = tenant.visible_to(&alice);
+    assert_eq!(
+        (seen.name(), seen.time_zone()),
+        ("Acme", Some("Europe/London"))
+    );
+    apply(&mut tenant, root, TenantUpdateType::SetTimeZone(None)).unwrap();
+    assert_eq!(tenant.time_zone(), None);
+}
+// }}}
+
 // people_star_the_plans_they_are_in_for_themselves {{{
 #[test]
 fn people_star_the_plans_they_are_in_for_themselves() {
