@@ -144,8 +144,11 @@ pub fn ViewButton(
     list: Option<(Signal<bool>, Callback<bool>)>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
-    crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
-    let scope = crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || open.get());
+    let scope = crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
+        move || open.get(),
+        Callback::new(move |()| open.set(false)),
+    );
     crate::keyscope::provide(scope);
     let flip = move |get: fn(ViewOptions) -> bool, set: fn(&mut ViewOptions, bool)| {
         let mut o = options.get_untracked();

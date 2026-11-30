@@ -377,7 +377,11 @@ fn People(plan: ShortId) -> impl IntoView {
     let outside = Memo::new(move |_| named(false));
     let typed = RwSignal::new(String::new());
     let open = RwSignal::new(false);
-    crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Own,
+        move || open.get(),
+        Callback::new(move |()| open.set(false)),
+    );
     let offered = Memo::new(move |_| {
         typed.with(|typed| outside.with(|all| crate::fuzzy::ranked(typed, all, |p| &p.1)))
     });

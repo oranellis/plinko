@@ -274,18 +274,21 @@ pub fn AllPlans() -> impl IntoView {
     });
     let selected_only =
         Memo::new(move |_| target.with(Option::is_none) && selected.with(Option::is_some));
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || selected_only.get(),
         Callback::new(move |()| selected.set(None)),
     );
     let editing_one = Memo::new(move |_| target.with(Option::is_some));
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || editing_one.get(),
         Callback::new(move |()| guard.then(close)),
     );
     let card_picking =
         Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| d.pick.is_some())));
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || card_picking.get(),
         Callback::new(move |()| {
             draft.update(|d| {

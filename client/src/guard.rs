@@ -108,7 +108,7 @@ impl Guard {
 /// It registers after the window, so its escape takes precedence.
 #[component]
 fn Discards(discard: Callback<()>) -> impl IntoView {
-    crate::escape::on_escape(|| true, discard);
+    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, || true, discard);
 }
 // }}}
 

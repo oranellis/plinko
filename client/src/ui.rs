@@ -129,10 +129,10 @@ pub fn Modal(
     children: Children,
 ) -> impl IntoView {
     let label = move || title.get();
-    crate::escape::on_escape(|| true, on_close);
     crate::keyscope::provide(crate::keyscope::Scope::new(
         crate::keyscope::Kind::Own,
         || true,
+        on_close,
     ));
     // a press that starts in a field and is released over the backdrop must not close it
     let pressed_on_backdrop = StoredValue::new(false);
@@ -340,8 +340,11 @@ impl PopoverState {
             refocus,
         };
         let open = state.open;
-        crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
-        crate::escape::on_escape(move || open.get(), Callback::new(move |()| state.close()));
+        crate::keyscope::Scope::new(
+            crate::keyscope::Kind::Own,
+            move || open.get(),
+            Callback::new(move |()| state.close()),
+        );
         state
     }
 

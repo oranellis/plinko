@@ -56,25 +56,17 @@ impl EditKeys {
                 workers.set(None);
             }
         });
-        crate::escape::on_escape(
-            move || workers.with(Option::is_some),
-            Callback::new(move |()| workers.set(None)),
-        );
         let statuses = self.statuses;
-        crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || statuses.get());
         Effect::new(move |_| {
             self.item.track();
             statuses.set(false);
         });
-        crate::escape::on_escape(
+        crate::keyscope::Scope::new(
+            crate::keyscope::Kind::Mode,
             move || statuses.get(),
             Callback::new(move |()| statuses.set(false)),
         );
         let affine = self.affine;
-        crate::escape::on_escape(
-            move || affine.on.get(),
-            Callback::new(move |()| affine.on.set(false)),
-        );
         let on_affinities = move || affine.on.try_get_untracked() == Some(true) && !window_open();
         on_key(
             "ArrowDown",

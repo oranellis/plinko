@@ -258,7 +258,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         all
     };
     let any_selected = Memo::new(move |_| selected.get().is_some());
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || any_selected.get(),
         Callback::new(move |()| {
             selected.set(None);
@@ -485,7 +486,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             moving.set(None);
         }
     });
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || moving.with(Option::is_some),
         Callback::new(move |()| moving.set(None)),
     );
@@ -614,14 +616,16 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         })
     });
     // escape is like clicking off the item
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || open_node_exists.get(),
         Callback::new(move |()| guard.then(on_close)),
     );
     // but first it ends a pick, leaving the draft as it was
     let card_picking =
         Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| d.pick.is_some())));
-    crate::escape::on_escape(
+    crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || card_picking.get(),
         Callback::new(move |()| {
             draft.update(|d| {
@@ -1107,19 +1111,17 @@ fn AddMenu(
     pinned: RwSignal<bool>,
 ) -> impl IntoView {
     let over = RwSignal::new(false);
-    crate::escape::on_escape(
+    // open by hover too, but its letters choose only once it is opened by key or click
+    crate::keyscope::provide(crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
         move || pinned.get() || over.get(),
         Callback::new(move |()| {
             pinned.set(false);
             over.set(false);
         }),
-    );
-    let shown = move || over.get() || pinned.get();
-    // the letters choose only once it is opened by key or click, not by hover
-    crate::keyscope::provide(crate::keyscope::Scope::new(
-        crate::keyscope::Kind::Mode,
-        move || pinned.get(),
     ));
+    let shown = move || over.get() || pinned.get();
+    let keyed = Signal::derive(move || pinned.get());
     let item =
         move |kind: Kind, icon: IconKind, label: &'static str, key: char, title: &'static str| {
             view! {
@@ -1135,7 +1137,7 @@ fn AddMenu(
                     }
                 >
                     <Icon kind=icon size=20 />
-                    <crate::ui::KeyLabel text=label key=key />
+                    <crate::ui::KeyLabel text=label key=key lit=keyed />
                 </button>
             }
         };

@@ -1,19 +1,8 @@
-//! The escape key closes whatever was opened last, and the return key is the page's, not the
+//! The escape key closes what was opened last (see `keyscope`), and the return key is the page's, not the
 //! last button clicked.
 
 // modules {{{
-use std::cell::{Cell, RefCell};
-
-use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
-// }}}
-
-// state {{{
-thread_local! {
-    /// Last on top
-    static OPEN: RefCell<Vec<(u32, Callback<()>)>> = const { RefCell::new(Vec::new()) };
-    static NEXT: Cell<u32> = const { Cell::new(0) };
-}
 // }}}
 
 // helpers {{{
@@ -23,10 +12,8 @@ pub fn listen() {
         if ev.key() != "Escape" || ev.default_prevented() {
             return;
         }
-        let top = OPEN.with(|open| open.borrow().last().map(|(_, close)| *close));
-        if let Some(close) = top {
+        if crate::keyscope::escape() {
             ev.prevent_default();
-            close.run(());
         }
     });
     if let Some(window) = web_sys::window() {
@@ -145,19 +132,4 @@ pub fn release_clicks() {
     on_click.forget();
 }
 
-/// While `active`, escape runs `close` unless something opened later is on top. `active` is
-/// memoised so a change that keeps it true keeps its place in the stack.
-pub fn on_escape(active: impl Fn() -> bool + Send + Sync + 'static, close: Callback<()>) {
-    let active = Memo::new(move |_| active());
-    Effect::new(move |_| {
-        if active.get() {
-            let id = NEXT.with(|n| {
-                n.set(n.get() + 1);
-                n.get()
-            });
-            OPEN.with(|open| open.borrow_mut().push((id, close)));
-            on_cleanup(move || OPEN.with(|open| open.borrow_mut().retain(|(i, _)| *i != id)));
-        }
-    });
-}
 // }}}

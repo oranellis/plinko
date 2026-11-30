@@ -1,6 +1,6 @@
 //! Who the keys are for. Whatever takes the keys pushes a scope while it is active, and a key
 //! label is lit, and its key acts, only while its scope is on top. A text field with focus is
-//! above them all, so no letter is lit while typing.
+//! above them all, so no letter is lit while typing. Escape closes the topmost scope.
 
 // modules {{{
 use std::cell::{Cell, RefCell};
@@ -27,13 +27,20 @@ pub const PAGE: Scope = Scope(0);
 // state {{{
 thread_local! {
     /// Last on top. Reference counted, so no owner being cleaned up takes it away.
-    static STACK: ArcRwSignal<Vec<(Scope, Kind)>> = ArcRwSignal::new(Vec::new());
+    static STACK: ArcRwSignal<Vec<Entry>> = ArcRwSignal::new(Vec::new());
     static TYPING: ArcRwSignal<bool> = ArcRwSignal::new(false);
     static NEXT: Cell<u32> = const { Cell::new(1) };
     static LISTENING: RefCell<bool> = const { RefCell::new(false) };
 }
 
-fn stack() -> ArcRwSignal<Vec<(Scope, Kind)>> {
+#[derive(Clone, Copy)]
+struct Entry {
+    scope: Scope,
+    kind: Kind,
+    close: Callback<()>,
+}
+
+fn stack() -> ArcRwSignal<Vec<Entry>> {
     STACK.with(Clone::clone)
 }
 
@@ -90,8 +97,13 @@ pub fn listen() {
 
 // impl Scope {{{
 impl Scope {
-    /// A scope of its own, on the stack while `active`
-    pub fn new(kind: Kind, active: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+    /// A scope of its own, on the stack while `active`, which escape ends with `close` while it
+    /// is on top
+    pub fn new(
+        kind: Kind,
+        active: impl Fn() -> bool + Send + Sync + 'static,
+        close: Callback<()>,
+    ) -> Self {
         let scope = Scope(NEXT.with(|n| {
             n.set(n.get() + 1);
             n.get()
@@ -100,15 +112,19 @@ impl Scope {
         Effect::new(move |_| {
             if active.get() {
                 let stack = stack();
-                stack.update(|s| s.push((scope, kind)));
-                on_cleanup(move || stack.update(|s| s.retain(|(id, _)| *id != scope)));
+                stack.update(|s| s.push(Entry { scope, kind, close }));
+                on_cleanup(move || stack.update(|s| s.retain(|e| e.scope != scope)));
             }
         });
         scope
     }
 
-    fn on_top_of(self, stack: &[(Scope, Kind)]) -> bool {
-        stack.last().map_or(PAGE, |(id, _)| *id) == self
+    /// The page's keys act through its own modes too
+    fn on_top_of(self, stack: &[Entry]) -> bool {
+        match self == PAGE {
+            true => stack.iter().all(|e| e.kind == Kind::Mode),
+            false => stack.last().is_some_and(|e| e.scope == self),
+        }
     }
 
     /// Whether its keys act now. Untracked, for key handlers.
@@ -126,7 +142,16 @@ impl Scope {
 // helpers {{{
 /// Whether the page's handlers get the keys: nothing but its own modes above it, and no typing
 pub fn page_keys() -> bool {
-    !focus_types() && stack().with_untracked(|s| s.iter().all(|(_, kind)| *kind == Kind::Mode))
+    PAGE.on_top()
+}
+
+/// Closes the topmost scope; returns whether there was one
+pub fn escape() -> bool {
+    let close = stack().with_untracked(|s| s.last().map(|e| e.close));
+    if let Some(close) = close {
+        close.run(());
+    }
+    close.is_some()
 }
 
 /// The scope the labels and keys below belong to

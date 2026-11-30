@@ -300,6 +300,7 @@ pub fn WorkersWindow(
     crate::keyscope::provide(crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
         move || cursor.with(Option::is_some),
+        Callback::new(move |()| cursor.set(None)),
     ));
     view! {
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
@@ -602,7 +603,11 @@ impl AffinityKeys {
         let on = RwSignal::new(false);
         Self {
             on,
-            scope: crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || on.get()),
+            scope: crate::keyscope::Scope::new(
+                crate::keyscope::Kind::Mode,
+                move || on.get(),
+                Callback::new(move |()| on.set(false)),
+            ),
             at: RwSignal::new(0),
             open: RwSignal::new(None),
             adding: RwSignal::new(false),
