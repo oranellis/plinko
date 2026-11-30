@@ -85,7 +85,8 @@ pub fn AvailabilityWindow(of: Of, on_close: Callback<()>) -> impl IntoView {
 #[component]
 pub fn AffinityWindow(plan: ShortId, affinity: Uuid, on_close: Callback<()>) -> impl IntoView {
     let sync = use_sync();
-    let rules = Signal::derive(move || {
+    // a memo, so the calendar works its days out again only when the rules change
+    let rules = Memo::new(move |_| {
         sync.tenant.with(|t| {
             let a = t
                 .as_ref()?

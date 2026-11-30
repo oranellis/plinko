@@ -116,7 +116,8 @@ fn Defaults(plan: ShortId) -> impl IntoView {
             None => {}
         }
     };
-    let groups = Signal::derive(move || {
+    // memos, so their lists are made again only when they change, not on every update
+    let groups = Memo::new(move |_| {
         let top = Choice::new("", "The top level", "");
         let named = sync.with_plan(plan, |p| {
             let mut named: Vec<Choice> = model::nodes(p)
@@ -164,7 +165,7 @@ fn Defaults(plan: ShortId) -> impl IntoView {
     };
     let links = move |after: bool, label: &'static str| {
         let listed = list(after);
-        let offered = Signal::derive(move || {
+        let offered = Memo::new(move |_| {
             let taken: Vec<PlanNode> = data
                 .get()
                 .map(|d| d.1.into_iter().chain(d.2).map(|(n, _)| n).collect())
@@ -243,7 +244,7 @@ fn Targets(plan: ShortId) -> impl IntoView {
         })
         .unwrap_or_default()
     });
-    let choices = Signal::derive(move || {
+    let choices = Memo::new(move |_| {
         sync.with_plan(plan, |p| {
             let mut named: Vec<(String, String)> = model::nodes(p)
                 .into_iter()
