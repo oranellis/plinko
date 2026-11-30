@@ -21,7 +21,7 @@ use crate::{
         plan_entity::PlanItem,
     },
     scheduler::{
-        arc::Work,
+        arc::{Progress, Work},
         day::Day,
         network::{Lowered, VertexId},
         pass::{Context, Pass, Placed},
@@ -166,10 +166,15 @@ impl Writer<'_> {
                 Some(state) => {
                     let range = state.date_range;
                     out.tasks.insert(*id, state);
-                    let task = &plan.tasks()[id];
-                    let work = self.work(node).filter(|w| w.is_open());
-                    if work.is_some() {
-                        self.violation(&mut out, node, task.time_constraint(), range);
+                    let constraint = plan.tasks()[id].time_constraint();
+                    // what has started is only late if its last day is
+                    let counts = match self.work(node).map(|w| w.progress) {
+                        Some(Progress::Open) => true,
+                        Some(Progress::Active { .. }) => constraint.end == NodeEnd::End,
+                        _ => false,
+                    };
+                    if counts {
+                        self.violation(&mut out, node, constraint, range);
                     }
                 }
                 None => drop(out.unscheduled.insert(node, self.reason(node))),

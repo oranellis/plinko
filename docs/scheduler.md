@@ -79,7 +79,8 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
   tasks and milestones that depend on them directly.
 - **Time constraints:** an earliest date holds the item back. An earliest last day holds the work
   itself back, for a group its last members (those nothing else in it depends on). Latest and
-  fixed dates are hard dates: missing one is a violation.
+  fixed dates are hard dates: missing one is a violation. A task in progress has only its latest
+  last day left to miss, as it has started. Completed, on hold and dropped tasks miss nothing.
 - **Unscheduled reasons:** `Dropped`, `NoEligibleWorkers` (a collection resolves to nobody),
   `NoCapacity` (no days within the furthest horizon), `NotEnoughPeople` (its workers cannot
   each have a different person, see below),

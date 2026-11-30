@@ -451,15 +451,20 @@ impl Lowering<'_> {
                 ended: self.after(ended),
             },
         };
-        if work.is_open() {
-            let constraint = task.time_constraint();
-            let (earliest, latest) = constraint.bounds_on(NodeEnd::Start);
-            work.floor_start = Some(self.now()).max(earliest.map(|d| self.day(d)));
-            work.latest_start = latest.map(|d| self.day(d));
-            // a date for its last day is the vertex after that day
-            let (earliest, latest) = constraint.bounds_on(NodeEnd::End);
-            work.floor_end = earliest.map(|d| self.after(d));
-            work.latest_end = latest.map(|d| self.after(d));
+        // a date for its last day is the vertex after that day
+        let constraint = task.time_constraint();
+        let (floor_end, latest_end) = constraint.bounds_on(NodeEnd::End);
+        match work.progress {
+            Progress::Open => {
+                let (earliest, latest) = constraint.bounds_on(NodeEnd::Start);
+                work.floor_start = Some(self.now()).max(earliest.map(|d| self.day(d)));
+                work.latest_start = latest.map(|d| self.day(d));
+                work.floor_end = floor_end.map(|d| self.after(d));
+                work.latest_end = latest_end.map(|d| self.after(d));
+            }
+            // what has started can still finish late, but its start is history
+            Progress::Active { .. } => work.latest_end = latest_end.map(|d| self.after(d)),
+            Progress::Done { .. } => {}
         }
         let done = matches!(work.progress, Progress::Done { .. });
         work.slots = match self.slots(task) {

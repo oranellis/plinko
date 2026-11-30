@@ -42,7 +42,7 @@ pub struct Score {
 // }}}
 
 // overdue {{{
-/// Days past the hard date; for open work the worse of its start and end dates
+/// Days past the hard date; for work the worse of its start and end dates
 pub fn overdue(ctx: &Context, pass: &Pass, late: Late) -> i64 {
     let over = |at: Day, limit: Option<Day>| {
         limit.map_or(0, |l| (i64::from(at.0) - i64::from(l.0)).max(0))
@@ -53,7 +53,7 @@ pub fn overdue(ctx: &Context, pass: &Pass, late: Late) -> i64 {
             pass.time[v.0 as usize].map_or(0, |at| over(at, deadline))
         }
         Late::Arc(id) => {
-            let work = ctx.net.arc(id).work().filter(|w| w.is_open());
+            let work = ctx.net.arc(id).work();
             let placed = pass.placed[id.0 as usize].as_ref();
             work.zip(placed).map_or(0, |(work, placed)| {
                 let start = over(placed.start, work.latest_start);

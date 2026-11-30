@@ -1385,6 +1385,80 @@ fn a_date_can_be_for_the_last_day_of_a_task() {
 }
 // }}}
 
+// a_missed_last_day_is_reported_until_the_work_is_finished {{{
+#[test]
+fn a_missed_last_day_is_reported_until_the_work_is_finished() {
+    let mut world = World::new();
+    let people: Vec<Uuid> = (0..5).map(|_| world.user()).collect();
+    let tasks: Vec<Uuid> = people
+        .iter()
+        .map(|p| world.task(3, &[(user(*p), 8)], &[]))
+        .collect();
+    for task in &tasks {
+        world.patch(*task, |p| {
+            p.time_constraint = Some(on_end(TimeConstraint::Latest(d(3))))
+        });
+    }
+    let [open, going, done, held, dropped] = tasks[..] else {
+        unreachable!()
+    };
+    world.set_state(going, Status::InProgress, Some(2), None);
+    world.set_state(done, Status::Completed, Some(2), Some(4));
+    world.set_state(held, Status::OnHold, Some(2), Some(4));
+    world.set_state(dropped, Status::Dropped, None, None);
+    // a Friday
+    world.apply(TenantUpdateType::SetToday(d(5)));
+    let state = world.solve();
+    let violations = &state.constraint_violations;
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert_eq!(violations[&node(open)].scheduled, d(9));
+    // three days worked up to today, and today as well
+    let violation = violations[&node(going)];
+    assert_eq!((violation.end, violation.scheduled), (NodeEnd::End, d(5)));
+}
+// }}}
+
+// work_in_progress_has_no_start_to_miss {{{
+#[test]
+fn work_in_progress_has_no_start_to_miss() {
+    let mut world = World::new();
+    let alice = world.user();
+    let going = world.task(3, &[(user(alice), 8)], &[]);
+    world.patch(going, |p| {
+        p.time_constraint = Some(TimeConstraint::Latest(d(1)).into())
+    });
+    world.set_state(going, Status::InProgress, Some(3), None);
+    world.apply(TenantUpdateType::SetToday(d(4)));
+    let state = world.solve();
+    assert_eq!(span(&state, going), (d(3), d(6)));
+    assert!(state.constraint_violations.is_empty());
+}
+// }}}
+
+// work_in_progress_with_a_last_day_goes_first {{{
+#[test]
+fn work_in_progress_with_a_last_day_goes_first() {
+    let mut world = World::new();
+    let alice = world.user();
+    // the longer one would go first for the plan's end
+    let long = world.task(10, &[(user(alice), 8)], &[]);
+    let due = world.task(3, &[(user(alice), 8)], &[]);
+    world.patch(due, |p| {
+        p.time_constraint = Some(on_end(TimeConstraint::Latest(d(3))))
+    });
+    world.set_state(long, Status::InProgress, Some(1), None);
+    world.set_state(due, Status::InProgress, Some(1), None);
+    let state = world.solve();
+    assert!(
+        state.constraint_violations.is_empty(),
+        "{:?}",
+        state.constraint_violations
+    );
+    assert_eq!(only_days(&state, due, alice), [1, 2, 3]);
+    assert_eq!(only_days(&state, long, alice)[0], 4);
+}
+// }}}
+
 // a_group_can_have_a_date_for_its_start_or_its_end {{{
 #[test]
 fn a_group_can_have_a_date_for_its_start_or_its_end() {

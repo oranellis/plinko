@@ -42,6 +42,8 @@ pub struct Work {
     pub progress: Progress,
     pub floor_start: Option<Day>,
     pub floor_end: Option<Day>,
+    /// Hard dates, set only where they can still be missed: both on open work, the end on work
+    /// in progress
     pub latest_start: Option<Day>,
     pub latest_end: Option<Day>,
 }
