@@ -110,11 +110,25 @@ impl Guard {
 // }}}
 
 // Discards {{{
-/// Makes escape discard inside the question, so pressing escape twice leaves without saving.
-/// It registers after the window, so its escape takes precedence.
+/// Makes escape discard inside the question, so pressing escape twice leaves without saving, and
+/// enter save, the same key that saves an edit. It registers after the window, so its escape
+/// takes precedence.
 #[component]
-fn Discards(discard: Callback<()>) -> impl IntoView {
-    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, || true, discard);
+fn Discards(discard: Callback<()>, save: Callback<()>) -> impl IntoView {
+    let scope = crate::keyscope::Scope::new(crate::keyscope::Kind::Own, || true, discard);
+    // captured so the name box underneath does not also save, except on one of the question's
+    // buttons, where enter presses that button, and only while nothing is open over it
+    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
+        let on_button = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| t.closest(".modal button").ok().flatten().is_some());
+        if ev.key() == "Enter" && !ev.is_composing() && !on_button && scope.is_top() {
+            ev.prevent_default();
+            ev.stop_propagation();
+            save.run(());
+        }
+    });
 }
 // }}}
 
@@ -139,20 +153,6 @@ pub fn ConfirmLeave(guard: Guard, on_save: Callback<(), bool>) -> impl IntoView 
     let stay = Callback::new(move |()| {
         guard.answered();
     });
-    // enter saves, the same key that saves an edit. Captured so the name box underneath does not
-    // also save, except on one of the question's buttons, where enter presses that button
-    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        let asked = guard.asking.try_get_untracked().unwrap_or(false);
-        let on_button = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|t| t.closest(".modal button").ok().flatten().is_some());
-        if asked && ev.key() == "Enter" && !on_button {
-            ev.prevent_default();
-            ev.stop_propagation();
-            leave(true);
-        }
-    });
     let choice = move |label: &'static str,
                        class: &'static str,
                        kind: IconKind,
@@ -166,7 +166,7 @@ pub fn ConfirmLeave(guard: Guard, on_save: Callback<(), bool>) -> impl IntoView 
     view! {
         <Show when=move || guard.asking.get()>
             <Modal title="Unsaved Changes" on_close=stay>
-                <Discards discard=Callback::new(move |()| leave(false)) />
+                <Discards discard=Callback::new(move |()| leave(false)) save=Callback::new(move |()| leave(true)) />
                 <div class="choices">
                     {choice("Keep editing", "", IconKind::Pencil, stay)}
                     {choice("Save and close", "save", IconKind::Tick, Callback::new(move |()| leave(true)))}

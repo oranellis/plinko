@@ -132,6 +132,11 @@ impl Scope {
         !focus_types() && stack().with_untracked(|s| self.on_top_of(s))
     }
 
+    /// Whether it is the topmost scope, typing or not. Untracked.
+    pub fn is_top(self) -> bool {
+        stack().with_untracked(|s| s.last().is_some_and(|e| e.scope == self))
+    }
+
     /// Whether its labels are lit. Tracked.
     pub fn lit(self) -> bool {
         !typing_signal().get() && stack().with(|s| self.on_top_of(s))
@@ -198,26 +203,33 @@ pub fn key_name(key: &str) -> String {
     }
 }
 
-/// The name of the key pressed, if it is the page's: not typed, not a letter held with a
-/// modifier (those are the browser's) or with shift (the chart's), and not one a focused button
-/// takes itself
+/// The name of the key pressed, if it is the page's: not typed, not held down but for the arrows,
+/// not held with a modifier (those are the browser's) but for ctrl+enter, not a letter held with
+/// shift (the chart's), and not one a focused button takes itself
 pub fn page_key(ev: &web_sys::KeyboardEvent) -> Option<String> {
     if ev.default_prevented() || !page_keys() {
         return None;
     }
     let name = key_name(&ev.key());
-    let letter = name.chars().count() == 1 && !name.starts_with(['↑', '↓', '←', '→']);
-    if letter && (ev.ctrl_key() || ev.meta_key() || ev.alt_key()) {
+    let arrow = name.starts_with(['↑', '↓', '←', '→']);
+    if ev.repeat() && !arrow {
         return None;
     }
+    let letter = name.chars().count() == 1 && !arrow;
+    let saving = name == "enter" && !ev.alt_key();
+    if (ev.ctrl_key() || ev.meta_key() || ev.alt_key()) && (letter || !saving) {
+        return None;
+    }
+    // shift makes some layouts' symbols, such as the search's slash
+    let alphabetic = letter && name.chars().all(char::is_alphabetic);
     let on_button = ev
         .target()
         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
         .is_some_and(|t| {
             let within = |what: &str| t.closest(what).ok().flatten().is_some();
-            within("a") || within("button") && !within(".contextbar")
+            within("a, [role=slider]") || within("button") && !within(".contextbar")
         });
-    match (letter && ev.shift_key()) || (!letter && on_button) {
+    match (alphabetic && ev.shift_key()) || (!letter && on_button) {
         true => None,
         false => Some(name),
     }
