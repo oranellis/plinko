@@ -159,8 +159,7 @@ impl EditKeys {
                 .is_some_and(|table| crate::keyscope::run(table, &self, &name))
                 || (mode == Some(KeyMode::Statuses)
                     && crate::keyscope::run(SELECTED_KEYS, &self, &name))
-                || (mode == Some(KeyMode::Bar)
-                    && crate::keyscope::run(CHART_KEYS, &self, &name));
+                || (mode == Some(KeyMode::Bar) && crate::keyscope::run(CHART_KEYS, &self, &name));
             if used {
                 ev.prevent_default();
             }
@@ -297,8 +296,7 @@ impl EditKeys {
     }
 
     fn set_status(&self, key: &str) -> bool {
-        let (Some(PlanNode::Task(task)), Some(plan)) =
-            (self.item.get_untracked(), self.plan.get_untracked())
+        let (Some(PlanNode::Task(task)), Some(plan)) = (self.bar_item(), self.plan.get_untracked())
         else {
             return false;
         };
@@ -328,6 +326,16 @@ impl EditKeys {
 }
 
 impl EditKeys {
+    /// The item the bar is for, unless another is being edited, as a new one is while the one
+    /// selected under it keeps the bar
+    fn bar_item(&self) -> Option<PlanNode> {
+        let item = self.item.get_untracked()?;
+        let other = self
+            .draft
+            .with_untracked(|d| d.as_ref().is_some_and(|d| d.node != item));
+        (!other).then_some(item)
+    }
+
     /// The item the bar is for, while it is only selected
     fn selected(&self) -> Option<PlanNode> {
         let open = self.draft.with_untracked(Option::is_some);
@@ -346,7 +354,7 @@ impl EditKeys {
 
     /// A task lists its statuses; a buffer pins or unpins its start
     fn statuses_or_pin(&self) -> bool {
-        match (self.item.get_untracked(), self.plan.get_untracked()) {
+        match (self.bar_item(), self.plan.get_untracked()) {
             (Some(PlanNode::Task(_)), _) => self.mode.set(KeyMode::Statuses),
             (Some(PlanNode::PlanBuffer(buffer)), Some(plan)) => {
                 crate::context::toggle_pin(self.sync, plan, buffer)

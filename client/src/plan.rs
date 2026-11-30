@@ -98,6 +98,8 @@ pub struct PlanKeys {
     add: Callback<Kind>,
     move_by: Callback<i32>,
     item: Memo<Option<PlanNode>>,
+    /// While a new item is made, `item` is the one selected under it, which keys leave alone
+    making: Memo<bool>,
 }
 
 impl PlanKeys {
@@ -133,11 +135,11 @@ pub const PLAN_KEYS: &[Binding<PlanKeys>] = &[
         also: &[],
         about: "Move the days of the item selected or open, then s its start, e its end",
         run: Some(|k, _| match k.item.get_untracked() {
-            Some(node) => {
+            Some(node) if !k.making.get_untracked() => {
                 k.moving.set(Some((node, Moving::All)));
                 true
             }
-            None => false,
+            _ => false,
         }),
     },
 ];
@@ -421,8 +423,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let bar_of = Memo::new(move |_| edited.get().or_else(|| chosen.get()));
     let making = Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| d.new)));
     let docked = Memo::new(move |_| editing_one.get() || making.get());
-    // while a new item is made, the keys are not for the selected one under it
-    let keyed = Memo::new(move |_| bar_of.get().filter(|_| !making.get()));
     let bar_shown = Memo::new(move |_| docked.get() || bar_at.with(Option::is_some));
     let hovered = RwSignal::new(None::<PlanNode>);
     // a memo, as the chart reads it many times a frame
@@ -578,7 +578,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         sync,
         plan: Signal::stored(Some(plan)),
         draft,
-        item: keyed.into(),
+        item: bar_of.into(),
         mode,
         open_row,
         collect,
@@ -755,7 +755,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         menu,
         add: Callback::new(add),
         move_by,
-        item: keyed,
+        item: bar_of,
+        making,
     };
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
         if tab.try_get_untracked() != Some(PlanTab::Gantt) {
