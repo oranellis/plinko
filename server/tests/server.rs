@@ -528,6 +528,24 @@ async fn logging_out_closes_the_sockets_of_that_session() {
 }
 // }}}
 
+// a_socket_closes_once_its_session_has_expired {{{
+#[tokio::test]
+async fn a_socket_closes_once_its_session_has_expired() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut socket = connect(address, &token).await.unwrap();
+    assert!(matches!(
+        next(&mut socket).await,
+        ServerMessage::Snapshot { .. }
+    ));
+    // gone from the store with nothing said to the actor, as an expired session is
+    server.handle.store.end_session(&token).unwrap();
+    let _ = server.handle.commands.send(actor::Command::Tick);
+    assert!(closes(&mut socket).await);
+}
+// }}}
+
 // removing_someone_ends_their_sessions_and_closes_their_sockets {{{
 #[tokio::test]
 async fn removing_someone_ends_their_sessions_and_closes_their_sockets() {

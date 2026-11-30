@@ -333,8 +333,14 @@ impl Actor {
         Ok((seq, created))
     }
 
-    /// Only the server moves the date, acting as the first admin
+    /// Only the server moves the date, acting as the first admin. A socket whose session has
+    /// expired closes, as the session is only checked when it opens.
     fn tick(&mut self) {
+        let store = &self.store;
+        self.connections.retain(|_, c| {
+            let ended = matches!(store.session_user(&c.token), Ok(None));
+            !ended
+        });
         let today = Utc::now().date_naive();
         let users = self.tenant.users().iter();
         let admin = users
