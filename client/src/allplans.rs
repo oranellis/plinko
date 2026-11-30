@@ -136,10 +136,16 @@ pub fn AllPlans() -> impl IntoView {
         guard.clean();
         target.set(None);
     });
-    let on_save = Callback::new(move |()| {
-        if session.save() {
+    // whether it saved, as a refused save stays open
+    let save = move || {
+        let saved = session.save();
+        if saved {
             close.run(());
         }
+        saved
+    };
+    let on_save = Callback::new(move |()| {
+        save();
     });
     // while a card handle is lit a click links, unlinks or places the edited item, which only
     // works within its own plan. Returns whether the click was used.
@@ -158,7 +164,7 @@ pub fn AllPlans() -> impl IntoView {
         session.card_click(clicked)
     };
     let edit = Callback::new(move |item: (ShortId, PlanNode)| {
-        guard.then(Callback::new(move |()| target.set(Some(item))));
+        guard.then(move || target.set(Some(item)));
     });
     // a plan's name opens the plan; a tap selects an item, or while editing switches the
     // editor to it
@@ -167,7 +173,7 @@ pub fn AllPlans() -> impl IntoView {
             return;
         };
         if node.id() == scene::plan_mark(plan) {
-            navigate(Route::Plan(plan, PlanTab::Gantt, None));
+            guard.then(move || navigate(Route::Plan(plan, PlanTab::Gantt, None)));
             return;
         }
         if card_click(Some(node)) {
@@ -193,7 +199,7 @@ pub fn AllPlans() -> impl IntoView {
         }
         selected.set(None);
         if target.get_untracked().is_some() {
-            guard.then(close);
+            guard.then(move || close.run(()));
         }
     });
     let selected_only =
@@ -207,7 +213,7 @@ pub fn AllPlans() -> impl IntoView {
     crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
         move || editing_one.get(),
-        Callback::new(move |()| guard.then(close)),
+        Callback::new(move |()| guard.then(move || close.run(()))),
     );
     let jump = RwSignal::new(0u32);
     let searching = RwSignal::new(false);
@@ -493,7 +499,7 @@ pub fn AllPlans() -> impl IntoView {
                     <DataWindow plan=plan node=node on_close=Callback::new(move |()| data_of.set(None)) />
                 })}
             </div>
-            <ConfirmLeave guard=guard on_save=on_save />
+            <ConfirmLeave guard=guard on_save=Callback::new(move |()| save()) />
             {move || searching.get().then(|| view! {
                 <SearchWindow plans=search_plans() on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
             })}

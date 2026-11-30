@@ -440,7 +440,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         if card_click(Some(node)) {
             return;
         }
-        guard.then(Callback::new(move |()| go(PlanTab::Gantt, Some(node.id()))));
+        guard.then(move || go(PlanTab::Gantt, Some(node.id())));
     });
     // a tap selects, and while editing switches the editor to the tapped item
     let on_tap = Callback::new(move |node: PlanNode| {
@@ -490,10 +490,16 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         guard.clean();
         go(tab.get_untracked(), None);
     });
-    let on_save = Callback::new(move |()| {
-        if session.save() {
+    // whether it saved, as a refused save stays open
+    let save = move || {
+        let saved = session.save();
+        if saved {
             leave.run(());
         }
+        saved
+    };
+    let on_save = Callback::new(move |()| {
+        save();
     });
     let moving = RwSignal::new(None::<(PlanNode, Moving)>);
     Effect::new(move |_| {
@@ -593,7 +599,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
         move || open_node_exists.get(),
-        Callback::new(move |()| guard.then(on_close)),
+        Callback::new(move |()| guard.then(move || on_close.run(()))),
     );
     // but first it ends a pick, leaving the draft as it was
     let on_blank = Callback::new(move |()| {
@@ -603,7 +609,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         selected.set(None);
         also.set(Vec::new());
         if node.get_untracked().is_some() {
-            guard.then(on_close);
+            guard.then(move || on_close.run(()));
         }
     });
     let on_toggle = Callback::new(move |node: PlanNode| {
@@ -665,7 +671,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
 
     // a new item is a draft beside the open item, added to the plan only when saved
     let add = move |kind: Kind| {
-        guard.then(Callback::new(move |()| {
+        guard.then(move || {
             // with nothing open, a single selected group takes it
             let group = chosen
                 .get_untracked()
@@ -688,7 +694,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             go(PlanTab::Gantt, None);
             adding.set(Some((new, parent.unwrap_or(Parent::Plan))));
             added.update(|n| *n += 1);
-        }));
+        });
     };
 
     // letter shortcuts, whose meaning depends on the current mode
@@ -808,7 +814,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 on_change=set_view
                                 list=(
                                     Signal::derive(move || tab.get() == PlanTab::List),
-                                    Callback::new(move |list: bool| go(if list { PlanTab::List } else { PlanTab::Gantt }, None)),
+                                    Callback::new(move |list: bool| guard.then(move || go(if list { PlanTab::List } else { PlanTab::Gantt }, None))),
                                 )
                             />
                         </Show>
@@ -956,7 +962,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     <DataWindow plan=plan node=data_node on_close=Callback::new(move |()| data_of.set(None)) />
                 })}
                 </div>
-                <ConfirmLeave guard=guard on_save=on_save />
+                <ConfirmLeave guard=guard on_save=Callback::new(move |()| save()) />
                 {move || deleting.get().map(|nodes| {
                     let name = match nodes.as_slice() {
                         [node] => sync
@@ -976,7 +982,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         scene=scene
                         on_open=Callback::new(move |node: PlanNode| {
                             listing.set(false);
-                            go(PlanTab::Gantt, Some(node.id()));
+                            guard.then(move || go(PlanTab::Gantt, Some(node.id())));
                         })
                         on_close=Callback::new(move |_| listing.set(false))
                     />

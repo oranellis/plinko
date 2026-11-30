@@ -17,14 +17,15 @@ const EDITING: &str = ".contextbar, .infopanel, .workerwin, .modal";
 const KEEPS: &str = ".keeps, .helpbutton";
 // }}}
 
+type Then = Box<dyn FnOnce()>;
+
 #[derive(Clone, Copy)]
 pub struct Guard {
     dirty: RwSignal<bool>,
     open: RwSignal<bool>,
-    /// Run once the person has answered the question
-    asking: RwSignal<Option<Callback<()>>>,
-    /// The click that was held back, to replay once answered
-    clicked: StoredValue<Option<web_sys::HtmlElement>, LocalStorage>,
+    asking: RwSignal<bool>,
+    /// Run once the person has answered. Held here, as whatever asked may be gone by then.
+    then: StoredValue<Option<Then>, LocalStorage>,
 }
 
 // impl Guard {{{
@@ -33,17 +34,27 @@ impl Guard {
         Self {
             dirty: RwSignal::new(false),
             open: RwSignal::new(false),
-            asking: RwSignal::new(None),
-            clicked: StoredValue::new_local(None),
+            asking: RwSignal::new(false),
+            then: StoredValue::new_local(None),
         }
     }
 
-    pub fn then(&self, then: Callback<()>) {
+    pub fn then(&self, then: impl FnOnce() + 'static) {
         if self.dirty.get_untracked() {
-            self.asking.set(Some(then));
+            self.ask(Box::new(then));
         } else {
-            then.run(());
+            then();
         }
+    }
+
+    fn ask(&self, then: Then) {
+        self.then.set_value(Some(then));
+        self.asking.set(true);
+    }
+
+    fn answered(&self) -> Option<Then> {
+        self.asking.set(false);
+        self.then.try_update_value(Option::take).flatten()
     }
 
     pub fn opened(&self) {
@@ -88,12 +99,7 @@ impl Guard {
             };
             ev.prevent_default();
             ev.stop_propagation();
-            self.clicked.set_value(Some(control));
-            self.asking.set(Some(Callback::new(move |()| {
-                if let Some(control) = self.clicked.try_update_value(Option::take).flatten() {
-                    control.click();
-                }
-            })));
+            self.ask(Box::new(move || control.click()));
         });
     }
 
@@ -113,28 +119,30 @@ fn Discards(discard: Callback<()>) -> impl IntoView {
 // }}}
 
 // ConfirmLeave {{{
-/// Save, discard or stay. Enter saves, escape discards, a click outside stays.
+/// Save, discard or stay. Enter saves, escape discards, a click outside stays. `on_save` says
+/// whether it saved; a refused save stays in the edit.
 #[component]
-pub fn ConfirmLeave(guard: Guard, on_save: Callback<()>) -> impl IntoView {
+pub fn ConfirmLeave(guard: Guard, on_save: Callback<(), bool>) -> impl IntoView {
     let leave = move |save: bool| {
-        let Some(then) = guard.asking.get_untracked() else {
+        if !guard.asking.get_untracked() {
             return;
-        };
-        guard.asking.set(None);
-        if save {
-            on_save.run(());
+        }
+        let then = guard.answered();
+        if save && !on_save.run(()) {
+            return;
         }
         guard.clean();
-        then.run(());
+        if let Some(then) = then {
+            then();
+        }
     };
-    let stay = Callback::new(move |()| guard.asking.set(None));
+    let stay = Callback::new(move |()| {
+        guard.answered();
+    });
     // enter saves, the same key that saves an edit. Captured so the name box underneath does not
     // also save, except on one of the question's buttons, where enter presses that button
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        let asked = guard
-            .asking
-            .try_with_untracked(Option::is_some)
-            .unwrap_or(false);
+        let asked = guard.asking.try_get_untracked().unwrap_or(false);
         let on_button = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
@@ -156,7 +164,7 @@ pub fn ConfirmLeave(guard: Guard, on_save: Callback<()>) -> impl IntoView {
         }
     };
     view! {
-        <Show when=move || guard.asking.with(Option::is_some)>
+        <Show when=move || guard.asking.get()>
             <Modal title="Unsaved Changes" on_close=stay>
                 <Discards discard=Callback::new(move |()| leave(false)) />
                 <div class="choices">
