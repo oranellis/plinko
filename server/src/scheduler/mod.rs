@@ -150,9 +150,14 @@ fn over(tenant: &mut Tenant, place: impl Fn(&Context, &Pass) -> (Pass, Hints)) -
         let net = lower::lower(tenant, &mut table);
         let mut ctx = Context::new(&net, &table);
         let earliest = bound::earliest(&ctx);
+        // work that runs past the table even at its earliest needs a longer one before searching
+        if earliest.overflow && ahead < HORIZON.1 {
+            ahead = (ahead * 2).min(HORIZON.1);
+            continue;
+        }
         bound::prioritise(&mut ctx, &earliest);
         let (pass, hints) = place(&ctx, &earliest);
-        if (pass.overflow || earliest.overflow) && ahead < HORIZON.1 {
+        if pass.overflow && ahead < HORIZON.1 {
             ahead = (ahead * 2).min(HORIZON.1);
             continue;
         }

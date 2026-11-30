@@ -41,6 +41,8 @@ pub struct Context<'a> {
     pub latest: Vec<[i64; 3]>,
     /// Days each arc could be worked on at all, fewer being harder to place
     pub room: Vec<i64>,
+    /// Arcs that take people's hours, the only ones a pass takes steps for
+    contended_arcs: usize,
 }
 
 // Context supporting types {{{
@@ -102,13 +104,16 @@ impl<'a> Context<'a> {
                 Some((asks, valid))
             })
             .collect();
-        Self {
+        let mut ctx = Self {
             net,
             table,
             fixed,
             latest: Vec::new(),
             room: Vec::new(),
-        }
+            contended_arcs: 0,
+        };
+        ctx.contended_arcs = net.arc_ids().filter(|a| ctx.contended(*a)).count();
+        ctx
     }
 
     pub fn valid(
@@ -237,7 +242,8 @@ impl Pass {
         rules: &Rules,
         mut snapshots: Option<&mut Vec<(usize, Pass)>>,
     ) {
-        let every = (ctx.net.arcs.len() / SNAPSHOTS).max(1);
+        // spread over the steps, which finished work and work nobody's hours go to take none of
+        let every = (ctx.contended_arcs / SNAPSHOTS).max(1);
         while let Some(arc) = self.pick(ctx, rules) {
             if let Some(snapshots) = snapshots.as_deref_mut()
                 && self.steps.len().is_multiple_of(every)
