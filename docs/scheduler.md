@@ -114,7 +114,9 @@ and finds the first, or last, run of days that no other work breaks up.
 
 ## 5. A pass
 
-`pass.rs` builds one schedule. Work that has happened goes in first. A vertex settles when all it
+`pass.rs` builds one schedule. Work that has happened goes in first. Finished work and what follows
+from it and from today alone are the same for every pass, so they are settled once per solve
+(`Pass::finished`) and each pass starts from a copy. A vertex settles when all it
 waits on is settled, and arcs that take nobody's hours (delays, buffers, placeholder work) follow at
 once. Arcs that take people's hours become ready and are placed one at a time, lowest key first,
 each as early as it fits.

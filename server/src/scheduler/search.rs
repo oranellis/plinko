@@ -1,6 +1,7 @@
 // modules {{{
 use std::{
     collections::HashSet,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -54,9 +55,9 @@ pub struct Found {
 /// `best` is the better of `first` and its justified version
 struct Trial {
     overrides: Overrides,
-    first: Pass,
-    snapshots: Vec<(usize, Pass)>,
-    best: Pass,
+    first: Arc<Pass>,
+    snapshots: Vec<(usize, Arc<Pass>)>,
+    best: Arc<Pass>,
     score: Score,
     /// Placements it took
     cost: usize,
@@ -104,7 +105,7 @@ pub fn search(ctx: &Context, earliest: &Pass, hints: Overrides) -> Found {
         }
     };
     Found {
-        pass: best.best,
+        pass: Arc::unwrap_or_clone(best.best),
         score: best.score,
         overrides: best.overrides,
     }
@@ -190,8 +191,8 @@ fn trial(
         };
         let step = base.first.steps.iter().position(|a| *a == moved)?;
         let kept = base.snapshots.iter().take_while(|(at, _)| *at <= step);
-        let kept: Vec<(usize, Pass)> = kept.cloned().collect();
-        Some((kept.last()?.1.clone(), kept))
+        let kept: Vec<(usize, Arc<Pass>)> = kept.cloned().collect();
+        Some((Pass::clone(&kept.last()?.1), kept))
     });
     let (mut first, mut snapshots) = match resumed {
         Some(resumed) => resumed,
@@ -205,9 +206,10 @@ fn trial(
         score(ctx, earliest, &first),
         score(ctx, earliest, &justified),
     );
+    let first = Arc::new(first);
     let (best, score) = match pushed.objective < plain.objective {
-        true => (justified, pushed),
-        false => (first.clone(), plain),
+        true => (Arc::new(justified), pushed),
+        false => (Arc::clone(&first), plain),
     };
     Trial {
         overrides,

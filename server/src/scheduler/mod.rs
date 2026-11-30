@@ -156,6 +156,7 @@ fn over(tenant: &mut Tenant, place: impl Fn(&Context, &Pass) -> (Pass, Hints)) -
             continue;
         }
         bound::prioritise(&mut ctx, &earliest);
+        ctx.finished = Some(Pass::finished(&ctx));
         let (pass, hints) = place(&ctx, &earliest);
         if pass.overflow && ahead < HORIZON.1 {
             ahead = (ahead * 2).min(HORIZON.1);

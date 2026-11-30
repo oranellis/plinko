@@ -2,6 +2,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
+    sync::Arc,
 };
 
 use crate::{
@@ -43,6 +44,8 @@ pub struct Context<'a> {
     pub room: Vec<i64>,
     /// Arcs that take people's hours, the only ones a pass takes steps for
     contended_arcs: usize,
+    /// What every pass starts from, once `latest` is known (`Pass::finished`)
+    pub finished: Option<Pass>,
 }
 
 // Context supporting types {{{
@@ -111,6 +114,7 @@ impl<'a> Context<'a> {
             latest: Vec::new(),
             room: Vec::new(),
             contended_arcs: 0,
+            finished: None,
         };
         ctx.contended_arcs = net.arc_ids().filter(|a| ctx.contended(*a)).count();
         ctx
@@ -195,6 +199,58 @@ pub struct Pass {
 impl Pass {
     /// With history in place and everything that follows from it settled
     pub fn new(ctx: &Context, rules: &Rules) -> Self {
+        if let Some(finished) = ctx.finished.as_ref().filter(|f| f.fits(ctx, rules)) {
+            let mut pass = finished.clone();
+            if rules.starts.is_some() || rules.hard.is_some() {
+                let ready = std::mem::take(&mut pass.ready);
+                let rekeyed = ready.into_iter().map(|(_, a)| (ctx.key(a, rules), a));
+                pass.ready = rekeyed.collect();
+            }
+            let mut stack = Vec::new();
+            pass.history(ctx, rules, true, &mut stack);
+            pass.settle(ctx, rules, stack);
+            return pass;
+        }
+        let mut pass = Self::empty(ctx);
+        let mut stack = Vec::new();
+        // finished work before work in progress, as the first is where it is whatever happens
+        pass.history(ctx, rules, false, &mut stack);
+        pass.history(ctx, rules, true, &mut stack);
+        pass.settle_free(ctx, rules, stack);
+        pass
+    }
+
+    /// Finished work in place and everything that follows from it and from today alone settled.
+    /// Built once per solve, as it is the same for every pass that `fits`.
+    pub fn finished(ctx: &Context) -> Self {
+        let rules = Rules::default();
+        let mut pass = Self::empty(ctx);
+        let mut stack = Vec::new();
+        pass.history(ctx, &rules, false, &mut stack);
+        pass.settle_free(ctx, &rules, stack);
+        pass
+    }
+
+    /// Whether a pass under these rules would settle what this one has the same way. Ready arcs
+    /// are only keyed again.
+    fn fits(&self, ctx: &Context, rules: &Rules) -> bool {
+        let named = rules.overrides.is_some_and(|o| {
+            !o.starts.is_empty() || o.people.keys().any(|(arc, _)| self.done[arc.0 as usize])
+        });
+        let kept = rules.people.is_some_and(|people| {
+            let settled = ctx.net.arc_ids().filter(|a| self.done[a.0 as usize]);
+            settled
+                .map(|a| a.0 as usize)
+                .any(|i| match (&people[i], &self.placed[i]) {
+                    (None, _) => false,
+                    (Some(kept), Some(placed)) => kept.rows != placed.rows,
+                    (Some(_), None) => true,
+                })
+        });
+        !rules.unlimited && !named && !kept
+    }
+
+    fn empty(ctx: &Context) -> Self {
         let net = ctx.net;
         let mut pass = Self {
             ledger: Ledger::new(ctx.table),
@@ -213,26 +269,30 @@ impl Pass {
         for arc in net.arc_ids().filter(|a| ctx.contended(*a)) {
             pass.want(ctx, arc, true);
         }
-        let mut stack = Vec::new();
-        // finished work before work in progress, as the first is where it is whatever happens
-        for active in [false, true] {
-            let mut history: Vec<ArcId> = net
-                .arc_ids()
-                .filter(|a| match net.arc(*a).work().map(|w| w.progress) {
-                    Some(Progress::Done { .. }) => !active,
-                    Some(Progress::Active { .. }) => active,
-                    _ => false,
-                })
-                .collect();
-            history.sort_by_key(|a| (ctx.key(*a, rules), *a));
-            for arc in history {
-                pass.settle_arc(ctx, rules, arc, &mut stack);
-            }
-        }
-        let free = (0..net.vertices.len()).filter(|i| pass.waiting[*i] == 0);
-        stack.extend(free.map(|i| VertexId(i as u32)));
-        pass.settle(ctx, rules, stack);
         pass
+    }
+
+    /// Finished work, or work in progress
+    fn history(&mut self, ctx: &Context, rules: &Rules, active: bool, stack: &mut Vec<VertexId>) {
+        let net = ctx.net;
+        let mut history: Vec<ArcId> = net
+            .arc_ids()
+            .filter(|a| match net.arc(*a).work().map(|w| w.progress) {
+                Some(Progress::Done { .. }) => !active,
+                Some(Progress::Active { .. }) => active,
+                _ => false,
+            })
+            .collect();
+        history.sort_by_key(|a| (ctx.key(*a, rules), *a));
+        for arc in history {
+            self.settle_arc(ctx, rules, arc, stack);
+        }
+    }
+
+    fn settle_free(&mut self, ctx: &Context, rules: &Rules, mut stack: Vec<VertexId>) {
+        let free = (0..ctx.net.vertices.len()).filter(|i| self.waiting[*i] == 0);
+        stack.extend(free.map(|i| VertexId(i as u32)));
+        self.settle(ctx, rules, stack);
     }
 
     /// Snapshots are the number of arcs placed so far and the pass as it was then
@@ -240,7 +300,7 @@ impl Pass {
         &mut self,
         ctx: &Context,
         rules: &Rules,
-        mut snapshots: Option<&mut Vec<(usize, Pass)>>,
+        mut snapshots: Option<&mut Vec<(usize, Arc<Pass>)>>,
     ) {
         // spread over the steps, which finished work and work nobody's hours go to take none of
         let every = (ctx.contended_arcs / SNAPSHOTS).max(1);
@@ -253,7 +313,7 @@ impl Pass {
             {
                 // the arc goes back so the snapshot can pick it again
                 self.ready.insert((ctx.key(arc, rules), arc));
-                snapshots.push((self.steps.len(), self.clone()));
+                snapshots.push((self.steps.len(), Arc::new(self.clone())));
                 self.ready.remove(&(ctx.key(arc, rules), arc));
             }
             self.steps.push(arc);
@@ -330,7 +390,10 @@ impl Pass {
                 self.arrive(*next, &mut stack);
             }
             for arc in &vertex.outgoing {
-                if self.done[arc.0 as usize] {
+                // work in progress goes in with history, whatever it depends on
+                let work = ctx.net.arc(*arc).work();
+                let active = work.is_some_and(|w| matches!(w.progress, Progress::Active { .. }));
+                if self.done[arc.0 as usize] || active {
                     continue;
                 }
                 if self.time[i].is_some() && ctx.contended(*arc) && !rules.unlimited {
