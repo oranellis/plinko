@@ -106,7 +106,8 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
   and any hard date, a hard date counting as no more than 120 days ago. A date before the first
   day reads as it, so a missed one is still missed. Past today the table runs four times the
   work still to do end to end (tasks not started or in progress, delays and buffers), between 120
-  and 3650 days, and doubles while work runs past its end. A vertex time `d` is the boundary before day
+  and 3650 days, and doubles while work runs past its end. Work whose days are all behind where
+  it could start, as for someone who has left, does not count, as more days would not help it. A vertex time `d` is the boundary before day
   `d`: a constraint on a first day is the boundary before it, on a last day the boundary after.
 
 `table.rs` holds hours per day for every person, plan default and the full calendar, and the days

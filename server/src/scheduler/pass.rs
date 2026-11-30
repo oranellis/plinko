@@ -460,7 +460,7 @@ impl Pass {
         };
         match buffer.end(start, after) {
             Some(end) => Ok(placed(start, end, Vec::new(), Vec::new())),
-            None => Err(self.short(&working)),
+            None => Err(self.short(&working, start)),
         }
     }
 
@@ -502,9 +502,10 @@ impl Pass {
         window.map(|w| (w.start, w.end, w.blocker))
     }
 
-    /// More days might help if it has days it could go on at all
-    fn short(&mut self, valid: &Valid) -> Reason {
-        self.overflow |= valid.count() > 0;
+    /// More days might help if it has days it could go on from `from`, as the search for room
+    /// then ran into the end of the table
+    fn short(&mut self, valid: &Valid, from: Day) -> Reason {
+        self.overflow |= valid.next(from).is_some();
         Reason::NoCapacity
     }
 
@@ -580,7 +581,7 @@ impl Pass {
                             Some((_, end, _)) => {
                                 ends.push((end, self.demand[row.0 as usize], *row))
                             }
-                            None => more_days_would_help |= valid.count() > 0,
+                            None => more_days_would_help |= valid.next(from).is_some(),
                         }
                     }
                     ends.sort();
@@ -619,7 +620,7 @@ impl Pass {
         let ready = Self::floor(work, &valid, from);
         let Some((start, end, blocker)) = self.fit(rules, work, &asks, &valid, from, work.days)
         else {
-            return Err(self.short(&valid));
+            return Err(self.short(&valid, from));
         };
         let days: Vec<Day> = valid.days(start, end).collect();
         self.take(rules, &asks, &days, id);
@@ -651,7 +652,7 @@ impl Pass {
         let mut end = from.next();
         if left > 0 {
             let Some((start, to, _)) = self.fit(rules, work, &asks, &valid, from, left) else {
-                return Err(self.short(&valid));
+                return Err(self.short(&valid, from));
             };
             days.extend(valid.days(start, to));
             end = end.max(to);
@@ -699,8 +700,12 @@ mod tests {
 
     /// Alice or bob can work it, bob only for the first two of 30 days
     fn one_task(progress: Progress, days: u32) -> Pass {
+        task_today(progress, days, 0, false)
+    }
+
+    fn task_today(progress: Progress, days: u32, today: u64, only_bob: bool) -> Pass {
         let origin = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
-        let mut table = Table::new(origin, 30, origin);
+        let mut table = Table::new(origin, 30, origin + Days::new(today));
         let person = |n| RowKey::User(Uuid::from_u128(n));
         let alice = table.insert(person(1), |_| Workload::MAX);
         let gone = origin + Days::new(2);
@@ -719,7 +724,10 @@ mod tests {
         work.slots = vec![Slot {
             worker: Worker::Placeholder,
             hours: 8,
-            candidates: vec![alice, bob],
+            candidates: match only_bob {
+                true => vec![bob],
+                false => vec![alice, bob],
+            },
         }];
         let kind = ArcKind::Work(work);
         let (node, start) = (PlanNode::Task(Uuid::nil()), net.root);
@@ -752,6 +760,9 @@ mod tests {
         };
         let pass = one_task(done, 40);
         assert!(pass.placed[0].is_some() && !pass.overflow);
+        // bob's days are behind today, so more days ahead would not help
+        let pass = task_today(Progress::Open, 1, 5, true);
+        assert!(pass.placed[0].is_none() && !pass.overflow);
     }
 
     #[test]
