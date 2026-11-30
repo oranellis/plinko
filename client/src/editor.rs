@@ -241,6 +241,42 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
 }
 // }}}
 
+// Allocations {{{
+/// The draft's workers and their hours, read and changed where they are
+#[derive(Clone, Copy)]
+struct Allocations(RwSignal<Option<Draft>>);
+
+type Staff = Vec<(Worker, u8)>;
+
+impl Allocations {
+    fn with<R>(self, f: impl FnOnce(&Staff) -> R) -> R {
+        self.0.with(|d| match d {
+            Some(d) => f(&d.allocations),
+            None => f(&Vec::new()),
+        })
+    }
+
+    fn with_untracked<R>(self, f: impl FnOnce(&Staff) -> R) -> R {
+        self.0.with_untracked(|d| match d {
+            Some(d) => f(&d.allocations),
+            None => f(&Vec::new()),
+        })
+    }
+
+    fn get(self) -> Staff {
+        self.with(Clone::clone)
+    }
+
+    fn update(self, f: impl FnOnce(&mut Staff)) {
+        self.0.update(|d| {
+            if let Some(d) = d {
+                f(&mut d.allocations);
+            }
+        });
+    }
+}
+// }}}
+
 // WorkersWindow {{{
 /// The draft's workers and hours, for a task, and its affinities, for a task, delay or buffer
 #[component]
@@ -259,30 +295,7 @@ pub fn WorkersWindow(
     let task = start
         .as_ref()
         .is_some_and(|d| matches!(d.node, PlanNode::Task(_)));
-    let allocations = RwSignal::new(
-        start
-            .as_ref()
-            .map(|d| d.allocations.clone())
-            .unwrap_or_default(),
-    );
-    // keyboard changes to the draft flow in, and changes made here flow back
-    Effect::new(move |_| {
-        let asked = draft.with(|d| d.as_ref().map(|d| d.allocations.clone()));
-        if let Some(asked) = asked.filter(|a| allocations.with_untracked(|was| was != a)) {
-            allocations.set(asked);
-        }
-    });
-    Effect::new(move |_| {
-        let asked = allocations.get();
-        let same = draft.with_untracked(|d| d.as_ref().is_none_or(|d| d.allocations == asked));
-        if !same {
-            draft.update(|d| {
-                if let Some(d) = d {
-                    d.allocations = asked;
-                }
-            });
-        }
-    });
+    let allocations = Allocations(draft);
     // the keys are on the card while it has a row marked
     crate::keyscope::provide(crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
@@ -349,7 +362,7 @@ fn worker_options_of(
 #[component]
 fn Workers(
     plan: ShortId,
-    allocations: RwSignal<Vec<(Worker, u8)>>,
+    allocations: Allocations,
     cursor: RwSignal<Option<usize>>,
     open_row: RwSignal<Option<usize>>,
     collect: RwSignal<bool>,
@@ -430,17 +443,6 @@ fn Workers(
                 list.set_scroll_top((top + (r.bottom() - l.bottom()) + 6.0) as i32);
             }
         });
-    });
-    // clear the request once the row's list has had time to see it
-    Effect::new(move |_| {
-        if open_row.get().is_some() {
-            set_timeout(
-                move || {
-                    open_row.try_set(None);
-                },
-                std::time::Duration::from_millis(50),
-            );
-        }
     });
     let choices = Signal::derive(move || {
         named
@@ -537,7 +539,7 @@ fn Workers(
                                     value=worker
                                     choices=open
                                     placeholder="Select worker…"
-                                    opener=Signal::derive(move || open_row.get() == Some(i))
+                                    opener=(open_row, i)
                                     on_change=Callback::new(move |v: String| {
                                         if let Some(w) = forms::parse_worker(&v) {
                                             allocations.update(|a| if let Some(a) = a.get_mut(i) { a.0 = w });
@@ -717,17 +719,6 @@ fn Affinities(
             keys.at.set(last);
         }
     });
-    // clear the request once the row's list has had time to see it
-    Effect::new(move |_| {
-        if keys.open.get().is_some() {
-            set_timeout(
-                move || {
-                    keys.open.try_set(None);
-                },
-                std::time::Duration::from_millis(50),
-            );
-        }
-    });
     view! {
         <div class="field affinities" class:keys=move || keys.on.get()>
             <span title="Every one limits it further, to the days they all allow. Affinities are set in the plan settings.">
@@ -742,7 +733,7 @@ fn Affinities(
                                 value=value
                                 choices=Signal::derive(move || choices(Some(i)))
                                 placeholder="Removed"
-                                opener=Signal::derive(move || keys.open.get() == Some(i))
+                                opener=(keys.open, i)
                                 on_change=Callback::new(move |v: String| change(i, v))
                             />
                             <Show when=several>
@@ -757,7 +748,7 @@ fn Affinities(
                             value=Signal::stored(String::new())
                             choices=Signal::derive(move || choices(None))
                             placeholder="Select affinity…"
-                            opener=Signal::stored(true)
+                            open_now=true
                             on_change=Callback::new(move |v: String| {
                                 if let Ok(id) = v.parse::<Uuid>() {
                                     draft.update(|d| if let Some(d) = d { d.affinities.others.insert(id); });

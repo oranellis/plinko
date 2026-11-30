@@ -326,9 +326,13 @@ pub fn Picker(
     #[prop(into)] choices: Signal<Vec<Choice>>,
     on_change: Callback<String>,
     #[prop(optional, into)] placeholder: String,
-    /// Opens the list when it becomes true
-    #[prop(optional, into)]
-    opener: Option<Signal<bool>>,
+    /// A request for the list of one of several rows to open, and this one's row. It opens
+    /// when asked for, and takes the request so that no other row, or later one, sees it.
+    #[prop(optional)]
+    opener: Option<(RwSignal<Option<usize>>, usize)>,
+    /// Open as soon as it is made
+    #[prop(optional)]
+    open_now: bool,
     /// Told when the list closes, picked from or not
     #[prop(optional)]
     on_close: Option<Callback<()>>,
@@ -371,12 +375,16 @@ pub fn Picker(
             std::time::Duration::from_millis(0),
         );
     };
-    if let Some(opener) = opener {
+    if let Some((asked, row)) = opener {
         Effect::new(move |_| {
-            if opener.get() {
+            if asked.get() == Some(row) {
+                asked.set(None);
                 show();
             }
         });
+    }
+    if open_now {
+        Effect::new(move |_| show());
     }
     let shown = Memo::new(move |_| {
         let wanted = filter.get();
