@@ -188,23 +188,32 @@ impl Store {
     }
 
     /// On any failure the tenant is left as it was. A new day also takes a snapshot.
+    ///
+    /// The update is applied in place, as a refused one changes nothing, and is logged in the
+    /// same transaction. Should saving fail after it applied, the tenant is read back as saved.
     pub fn commit(&self, tenant: &mut Tenant, seq: u64, update: TenantUpdate) -> PlinkoResult<u64> {
         let bytes = codec::encode(&update)?;
         let new_day = matches!(update.update_type, TenantUpdateType::SetToday(_));
-        let mut next = tenant.clone();
-        next.apply_update(update)?;
         let seq = seq + 1;
-        let mut db = self.db();
-        let saving = db.transaction()?;
-        saving.execute(
-            "INSERT INTO log (seq, update_bytes) VALUES (?1, ?2)",
-            params![seq, bytes],
-        )?;
-        if new_day {
-            insert_snapshot(&saving, seq, &next)?;
+        let saved = {
+            let mut db = self.db();
+            let saving = db.transaction()?;
+            saving.execute(
+                "INSERT INTO log (seq, update_bytes) VALUES (?1, ?2)",
+                params![seq, bytes],
+            )?;
+            // dropping the transaction unsaved logs nothing
+            tenant.apply_update(update)?;
+            let snapshot = match new_day {
+                true => insert_snapshot(&saving, seq, tenant),
+                false => Ok(()),
+            };
+            snapshot.and_then(|()| Ok(saving.commit()?))
+        };
+        if let Err(error) = saved {
+            *tenant = self.load()?.0;
+            return Err(error);
         }
-        saving.commit()?;
-        *tenant = next;
         Ok(seq)
     }
 

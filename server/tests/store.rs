@@ -2,12 +2,14 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use plinko::{
     availability::workload::Workload,
+    codec,
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
         tenant_update::{PlanTenantUpdate, TenantUpdateType},
     },
     planner::items::{
+        dependency::PlanNode,
         parent::Parent,
         task::{NewTask, TaskPatch, Worker},
     },
@@ -145,6 +147,88 @@ fn an_update_that_is_not_saved_leaves_the_tenant_as_it_was() {
     assert_eq!(tenant.today(), before.today());
     assert_eq!(store.since(0).unwrap().len(), 1);
     assert_eq!(store.load().unwrap().0.today(), day(2));
+}
+// }}}
+
+// a_refused_update_of_any_kind_changes_nothing {{{
+/// Updates apply in place, so each refusal has to undo whatever it did before failing
+#[test]
+fn a_refused_update_of_any_kind_changes_nothing() {
+    let (store, mut tenant, root) = setup();
+    let new = NewPlan {
+        id: ShortId::new(),
+        name: "Plan".to_string(),
+    };
+    let mut seq = send(
+        &store,
+        &mut tenant,
+        0,
+        root,
+        TenantUpdateType::Plan(PlanTenantUpdate::Add(new)),
+    );
+    let plan = *tenant.plans().keys().next().unwrap();
+    seq = add_task(&store, &mut tenant, seq, (plan, root), 2);
+    seq = add_task(&store, &mut tenant, seq, (plan, root), 3);
+    let ids: Vec<Uuid> = tenant.plans()[&plan].tasks().keys().copied().collect();
+    let (a, b) = (ids[0], ids[1]);
+    let task = |p: TaskPatch| {
+        let update = PlanUpdate::Task(Crud::Update(p));
+        TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)))
+    };
+    seq = send(
+        &store,
+        &mut tenant,
+        seq,
+        root,
+        task(TaskPatch {
+            id: b,
+            dependencies: Some(vec![PlanNode::Task(a)]),
+            ..Default::default()
+        }),
+    );
+    let ghost = Uuid::new_v4();
+    let in_plan = |update: PlanUpdate| {
+        TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)))
+    };
+    let refused = [
+        task(TaskPatch {
+            id: a,
+            dependencies: Some(vec![PlanNode::Task(ghost)]),
+            name: Some("Renamed".to_string()),
+            ..Default::default()
+        }),
+        task(TaskPatch {
+            id: a,
+            dependencies: Some(vec![PlanNode::Task(b)]),
+            ..Default::default()
+        }),
+        task(TaskPatch {
+            id: a,
+            duration: Some(0),
+            ..Default::default()
+        }),
+        task(TaskPatch {
+            id: a,
+            allocations: Some([(Worker::User(ghost), Workload::new_const(8))].into()),
+            ..Default::default()
+        }),
+        in_plan(PlanUpdate::Task(Crud::Remove(a))),
+        in_plan(PlanUpdate::Task(Crud::Add(NewTask {
+            id: Uuid::nil(),
+            name: "Lost".to_string(),
+            parent: Parent::Node(ghost),
+        }))),
+        TenantUpdateType::Plan(PlanTenantUpdate::Remove(ShortId::new())),
+        TenantUpdateType::Tag(Crud::Remove(ghost)),
+        TenantUpdateType::User(Crud::Remove(root)),
+    ];
+    for update in refused {
+        let before = codec::encode(&tenant).unwrap();
+        let staged = tenant.stage(time(), root, update);
+        assert!(store.commit(&mut tenant, seq, staged).is_err());
+        assert_eq!(codec::encode(&tenant).unwrap(), before);
+    }
+    assert_eq!(store.since(seq).unwrap().len(), 0);
 }
 // }}}
 
