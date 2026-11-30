@@ -43,6 +43,9 @@ pub enum ServerMessage {
         seq: u64,
         schedule: Box<TenantVolatileState>,
     },
+    /// Sent every so often, so a client can tell a quiet link from a dead one and a proxy does
+    /// not close it for being idle
+    Heartbeat,
     Ack {
         request: u32,
         seq: u64,

@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     codec,
-    net::actor::{Command, Handle},
+    net::actor::{self, Command, Handle},
     protocol::{ClientMessage, Profile},
     store::{Store, auth::SESSION_LIFETIME},
 };
@@ -288,7 +288,7 @@ async fn socket(
 /// Until either side closes; the actor closes when the session ends
 async fn serve(handle: Handle, user: Uuid, token: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
-    let (out, mut outgoing) = mpsc::unbounded_channel();
+    let (out, mut outgoing) = mpsc::channel(actor::QUEUE);
     let Some(subscriber) = handle.subscribe(user, token, out).await else {
         return;
     };

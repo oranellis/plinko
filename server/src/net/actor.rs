@@ -1,7 +1,7 @@
 //! The only thing that changes a tenant, so updates are logged and sent in one order.
 
 // modules {{{
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::Cell, collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
@@ -21,12 +21,19 @@ use crate::{
 };
 // }}}
 
+// constants {{{
+/// Messages waiting for a client before it is dropped, to catch up from where it got to
+pub const QUEUE: usize = 64;
+/// Under the minute a proxy commonly lets a connection idle, and the client gives the server
+const HEARTBEAT: Duration = Duration::from_secs(25);
+// }}}
+
 pub enum Command {
     /// Answers `None` if there is no such user
     Subscribe {
         user: Uuid,
         token: String,
-        out: mpsc::UnboundedSender<ServerMessage>,
+        out: mpsc::Sender<ServerMessage>,
         reply: oneshot::Sender<Option<Subscriber>>,
     },
     Unsubscribe(Subscriber),
@@ -53,6 +60,7 @@ pub enum Command {
     },
     /// Checks whether the day has changed
     Tick,
+    Heartbeat,
     /// From the scheduling thread, as of update `seq`. `solution` is `None` when already saved.
     Scheduled {
         seq: u64,
@@ -90,7 +98,7 @@ impl Handle {
         &self,
         user: Uuid,
         token: String,
-        out: mpsc::UnboundedSender<ServerMessage>,
+        out: mpsc::Sender<ServerMessage>,
     ) -> Option<Subscriber> {
         let (reply, answer) = oneshot::channel();
         let subscribe = Command::Subscribe {
@@ -109,7 +117,9 @@ impl Handle {
 struct Connection {
     user: Uuid,
     token: String,
-    out: mpsc::UnboundedSender<ServerMessage>,
+    out: mpsc::Sender<ServerMessage>,
+    /// Its client is too far behind or gone, so it is dropped once the command is done
+    stalled: Cell<bool>,
 }
 
 struct Actor {
@@ -121,6 +131,17 @@ struct Actor {
     /// The update it is for, which trails the tenant
     schedule: Option<(u64, TenantVolatileState)>,
     scheduler: worker::Scheduler,
+}
+// }}}
+
+// impl Connection {{{
+impl Connection {
+    /// Never waits for the client
+    fn send(&self, message: ServerMessage) {
+        if self.out.try_send(message).is_err() {
+            self.stalled.set(true);
+        }
+    }
 }
 // }}}
 
@@ -141,21 +162,25 @@ pub fn start(store: Arc<Store>) -> crate::common::error::PlinkoResult<Handle> {
         scheduler,
     };
     tokio::spawn(actor.run(receiver));
-    let ticks = commands.clone();
     // bring the day up to date at startup, not a minute after
-    let _ = ticks.send(Command::Tick);
+    let _ = commands.send(Command::Tick);
+    every(Duration::from_secs(60), &commands, || Command::Tick);
+    every(HEARTBEAT, &commands, || Command::Heartbeat);
+    Ok(Handle { commands, store })
+}
+
+/// From one period on, until the actor stops
+fn every(period: Duration, commands: &mpsc::UnboundedSender<Command>, command: fn() -> Command) {
+    let commands = commands.clone();
     tokio::spawn(async move {
-        let minute = std::time::Duration::from_secs(60);
-        let mut every_minute =
-            tokio::time::interval_at(tokio::time::Instant::now() + minute, minute);
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         loop {
-            every_minute.tick().await;
-            if ticks.send(Command::Tick).is_err() {
+            interval.tick().await;
+            if commands.send(command()).is_err() {
                 return;
             }
         }
     });
-    Ok(Handle { commands, store })
 }
 // }}}
 
@@ -210,12 +235,18 @@ impl Actor {
                     let _ = reply.send(profile);
                 }
                 Command::Tick => self.tick(),
+                Command::Heartbeat => {
+                    for connection in self.connections.values() {
+                        connection.send(ServerMessage::Heartbeat);
+                    }
+                }
                 Command::Scheduled {
                     seq,
                     schedule,
                     solution,
                 } => self.scheduled(seq, schedule, solution),
             }
+            self.connections.retain(|_, c| !c.stalled.get());
         }
     }
 
@@ -233,7 +264,7 @@ impl Actor {
         };
         let visible = self.tenant.visible_plans(&connection.user);
         let schedule = schedule.visible_to(&visible);
-        let _ = connection.out.send(ServerMessage::Schedule {
+        connection.send(ServerMessage::Schedule {
             seq: *seq,
             schedule: Box::new(schedule),
         });
@@ -243,7 +274,7 @@ impl Actor {
         &mut self,
         user: Uuid,
         token: String,
-        out: mpsc::UnboundedSender<ServerMessage>,
+        out: mpsc::Sender<ServerMessage>,
     ) -> Option<Subscriber> {
         self.tenant.users().get(&user)?;
         // the session may have ended since the socket was asked for
@@ -251,8 +282,13 @@ impl Actor {
         live.then_some(())?;
         let id = self.next_connection;
         self.next_connection += 1;
-        let connection = Connection { user, token, out };
-        let _ = connection.out.send(self.snapshot(user));
+        let connection = Connection {
+            user,
+            token,
+            out,
+            stalled: Cell::new(false),
+        };
+        connection.send(self.snapshot(user));
         self.send_schedule(&connection);
         self.connections.insert(id, connection);
         Some(id)
@@ -262,10 +298,9 @@ impl Actor {
         let Some(connection) = self.connections.get(&subscriber) else {
             return;
         };
-        let (user, out) = (connection.user, connection.out.clone());
         if matches!(update_type, TenantUpdateType::SetToday(_)) {
             let error = "The date is always today".to_string();
-            let _ = out.send(ServerMessage::Rejected { request, error });
+            connection.send(ServerMessage::Rejected { request, error });
             return;
         }
         // only the server knows the zones, so it checks them before they are logged
@@ -277,9 +312,10 @@ impl Actor {
             && zone.parse::<chrono_tz::Tz>().is_err()
         {
             let error = format!("{zone} is not a time zone");
-            let _ = out.send(ServerMessage::Rejected { request, error });
+            connection.send(ServerMessage::Rejected { request, error });
             return;
         }
+        let user = connection.user;
         let answer = match self.apply(user, update_type) {
             Ok((seq, created)) => ServerMessage::Ack {
                 request,
@@ -292,7 +328,10 @@ impl Actor {
         if zone.is_some() {
             self.tick();
         }
-        let _ = out.send(answer);
+        // gone if the update removed its own user
+        if let Some(connection) = self.connections.get(&subscriber) {
+            connection.send(answer);
+        }
     }
 
     fn apply(
@@ -325,7 +364,7 @@ impl Actor {
             let visible = self.tenant.visible_plans(&connection.user);
             let message = if visible != before[id] {
                 // a snapshot drops the schedule the client had, so the last one follows it
-                let _ = connection.out.send(self.snapshot(connection.user));
+                connection.send(self.snapshot(connection.user));
                 self.send_schedule(connection);
                 continue;
             } else if plan.is_none_or(|p| visible.contains(&p)) {
@@ -336,7 +375,7 @@ impl Actor {
             } else {
                 continue;
             };
-            let _ = connection.out.send(message);
+            connection.send(message);
         }
         // a new dependency can make others redundant; those go as updates of their own
         let extras = self.tenant.simplifications(&copy.update_type);

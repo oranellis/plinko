@@ -681,3 +681,55 @@ async fn the_server_sets_the_clock_to_today_and_nobody_else_does() {
     panic!("the clock was not set");
 }
 // }}}
+
+// every_socket_is_sent_a_heartbeat {{{
+#[tokio::test]
+async fn every_socket_is_sent_a_heartbeat() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut socket = connect(address, &token).await.unwrap();
+    assert!(matches!(
+        next(&mut socket).await,
+        ServerMessage::Snapshot { .. }
+    ));
+    // as the actor's timer would
+    let _ = server.handle.commands.send(actor::Command::Heartbeat);
+    while !matches!(next(&mut socket).await, ServerMessage::Heartbeat) {}
+}
+// }}}
+
+// a_client_that_stops_reading_is_dropped_and_holds_nobody_up {{{
+#[tokio::test]
+async fn a_client_that_stops_reading_is_dropped_and_holds_nobody_up() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut socket = connect(address, &token).await.unwrap();
+    let stalled_token = server.handle.store.start_session(server.admin).unwrap();
+    let (out, mut stalled) = tokio::sync::mpsc::channel(actor::QUEUE);
+    let subscribed = server.handle.subscribe(server.admin, stalled_token, out);
+    assert!(subscribed.await.is_some());
+    // one at a time, as a person makes them, each also sent to the one that is not reading
+    for request in 1..=actor::QUEUE as u32 {
+        let user = TenantUpdateType::User(Crud::Add(NewTenantLoginUser {
+            id: Uuid::nil(),
+            name: "Member".to_string(),
+            email: format!("member{request}@example.com"),
+            role: Role::Member,
+        }));
+        send(&mut socket, request, user).await;
+        assert_eq!(answer(&mut socket, request).await.0, Ok(u64::from(request)));
+    }
+    // what was queued is still there to read, then the queue ends
+    let mut queued = 0;
+    while tokio::time::timeout(Duration::from_secs(5), stalled.recv())
+        .await
+        .expect("the queue ends")
+        .is_some()
+    {
+        queued += 1;
+    }
+    assert_eq!(queued, actor::QUEUE);
+}
+// }}}

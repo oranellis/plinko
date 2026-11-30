@@ -43,6 +43,8 @@ const RELOADED: &str = "plinko-reloaded";
 /// The wait after the link first drops, doubled each time it fails again up to `LONGEST_WAIT`
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// The server sends something at least every 25 seconds, so a link this quiet is dead
+const SILENCE: Duration = Duration::from_secs(60);
 
 // Link supporting types {{{
 type Then = Box<dyn FnOnce(Option<Created>)>;
@@ -304,6 +306,7 @@ impl Sync {
                 self.seq.set(seq);
             }
             ServerMessage::Schedule { seq, schedule } => self.schedule.set(Some((seq, *schedule))),
+            ServerMessage::Heartbeat => {}
             ServerMessage::Ack {
                 request, created, ..
             } => {
@@ -390,8 +393,11 @@ impl Sync {
             }
         });
         // dropping both halves closes the socket
-        while let Either::Left((Some(Ok(Message::Bytes(bytes))), _)) =
-            select(read.next(), &mut stopped).await
+        while let Either::Left((Some(Ok(Message::Bytes(bytes))), _)) = select(
+            read.next(),
+            select(&mut stopped, gloo_timers::future::sleep(SILENCE)),
+        )
+        .await
         {
             if self.epoch.get_value() != epoch {
                 break;
