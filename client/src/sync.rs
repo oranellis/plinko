@@ -161,12 +161,15 @@ impl Sync {
         let Some(request) = request else {
             return;
         };
-        let sent = self.outbox.with_value(|outbox| {
-            outbox.as_ref().is_some_and(|o| {
-                o.unbounded_send(ClientMessage::Update { request, update })
-                    .is_ok()
-            })
-        });
+        // until the snapshot is in, a change would be made from what may be out of date
+        let live = self.link.get_untracked() == Link::Live;
+        let sent = live
+            && self.outbox.with_value(|outbox| {
+                outbox.as_ref().is_some_and(|o| {
+                    o.unbounded_send(ClientMessage::Update { request, update })
+                        .is_ok()
+                })
+            });
         if sent {
             self.pending.update_value(|p| {
                 p.insert(request, Box::new(then));

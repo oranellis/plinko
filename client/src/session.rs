@@ -12,7 +12,7 @@ use crate::{
     edit_keys::{KeyMode, ModeFlag},
     editor,
     guard::Guard,
-    sync::Sync,
+    sync::{Link, Sync},
 };
 // }}}
 
@@ -135,28 +135,49 @@ impl EditSession {
     }
 
     /// Saves the draft, applying only what was changed here so others' changes since it opened
-    /// stay. Returns false, saving nothing, while its workers cannot each have someone.
+    /// stay. Returns false, saving nothing, while offline or while its workers cannot each have
+    /// someone.
     pub fn save(self) -> bool {
         let (sync, plan) = (self.sync, self.plan.get_value());
         let Some(plan) = plan else {
             return true;
         };
-        let staffed = self
-            .draft
-            .with_untracked(|d| d.as_ref().is_none_or(|d| editor::staffable(sync, plan, d)));
-        if !staffed {
+        let Some(mut draft) = self.draft.get_untracked() else {
+            return true;
+        };
+        let untouched = !draft.new
+            && self.pristine.with_value(|was| {
+                let now = Draft {
+                    pick: None,
+                    aim: None,
+                    ..draft.clone()
+                };
+                was.as_ref() == Some(&now)
+            });
+        if untouched {
+            return true;
+        }
+        if sync.link.get_untracked() != Link::Live {
+            sync.notice
+                .set(Some("Not connected, the change was not saved".to_string()));
+            return false;
+        }
+        if !editor::staffable(sync, plan, &draft) {
             sync.notice.set(Some(editor::UNSTAFFABLE.to_string()));
             return false;
         }
-        if let Some(mut draft) = self.draft.get_untracked() {
-            let now = (!draft.new)
-                .then(|| Draft::open(sync, plan, draft.node, None))
-                .flatten();
-            if let (Some(was), Some(now)) = (self.pristine.get_value(), now) {
+        if !draft.new {
+            let Some(now) = Draft::open(sync, plan, draft.node, None) else {
+                sync.notice.set(Some(
+                    "What was being edited was deleted, so the edit is gone".to_string(),
+                ));
+                return true;
+            };
+            if let Some(was) = self.pristine.get_value() {
                 draft = draft.onto(&was, now);
             }
-            editor::save(sync, plan, &draft);
         }
+        editor::save(sync, plan, &draft);
         true
     }
 
