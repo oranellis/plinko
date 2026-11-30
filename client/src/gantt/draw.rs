@@ -21,6 +21,8 @@ use crate::{
 
 // constants {{{
 const BACKGROUND: &str = "#1e1e1e";
+/// Round a selection of several items
+const SELECTION: &str = "rgba(128,128,128,0.3)";
 const HEADER: &str = "#252526";
 const WEEKEND: &str = "#1e1e1e";
 const BORDER: &str = "#3a3a3c";
@@ -700,6 +702,47 @@ impl Shape {
         };
         x + w > -4.0 && x < width + 4.0 && y + h > -4.0 && y < height + 4.0
     }
+}
+// }}}
+
+// paint_selection {{{
+/// A faint box round everything selected, when that is more than one item. It goes under the
+/// items, and is kept to the chart below its header.
+pub fn paint_selection(ctx: &Pen, frame: &Frame) {
+    const PAD: f64 = 6.0;
+    let marks: HashSet<Mark> = frame.also.iter().copied().chain(frame.selected).collect();
+    if marks.len() < 2 {
+        return;
+    }
+    let shown = frame.scene.arrangement.placed.iter();
+    let edges = shown
+        .filter(|p| marks.contains(&p.mark))
+        .map(|p| match Shape::of(frame, p) {
+            Shape::Round(r, _) => (r.x, r.y, r.x + r.w, r.y + r.h),
+            Shape::Diamond(x, y, r) => (x - r, y - r, x + r, y + r),
+        })
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+    let Some((left, top, right, bottom)) = edges else {
+        return;
+    };
+    ctx.save();
+    let chart = Rect {
+        x: 0.0,
+        y: frame.top,
+        w: frame.width,
+        h: (frame.height - frame.top).max(0.0),
+    };
+    clip_rect(ctx, chart);
+    let around = Rect {
+        x: left - PAD,
+        y: top - PAD,
+        w: right - left + 2.0 * PAD,
+        h: bottom - top + 2.0 * PAD,
+    };
+    path_round(ctx, around, 10.0);
+    ctx.set_fill_style_str(SELECTION);
+    ctx.fill();
+    ctx.restore();
 }
 // }}}
 

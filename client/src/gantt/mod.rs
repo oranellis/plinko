@@ -584,7 +584,7 @@ pub fn Gantt(
                     })
                 });
                 let tip = over_violation.map(|m| violation.run(m));
-                let also_now = also.map(|a| a.get_untracked()).unwrap_or_default();
+                let also_now = also.map(|a| a.get()).unwrap_or_default();
                 // the selection's band, as its lines are the ones drawn, else the pointer's
                 let focus = (!scene.sections.is_empty())
                     .then(|| {
@@ -622,6 +622,7 @@ pub fn Gantt(
                 };
                 // the links go between the background and the items
                 layers.blit(ctx, at, true);
+                draw::paint_selection(ctx, &frame);
                 paint_links(ctx, &frame);
                 layers.blit(ctx, at, false);
                 paint_marks(ctx, &frame, &layers.labels, at);
