@@ -391,6 +391,8 @@ kbd { display: inline-block; min-width: 24px; margin-right: 4px; padding: 1px 7p
 /* the home page */
 .home { display: grid; gap: 20px; max-width: 900px; margin: 0 auto; min-width: 0; }
 .home > section { min-width: 0; }
+.home > .bar { margin-bottom: 0; }
+.home > .bar button { display: inline-flex; align-items: center; gap: 6px; }
 .home section { display: grid; gap: 8px; }
 .home h2 { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
 ul.work { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

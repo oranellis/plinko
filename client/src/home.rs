@@ -69,7 +69,19 @@ pub fn Home() -> impl IntoView {
     });
     view! {
         <div class="home">
-            <h1>"Home"</h1>
+            <div class="bar">
+                <h1>"Home"</h1>
+                <button
+                    type="button"
+                    on:click=move |_| {
+                        crate::views::open_view(crate::views::ViewOptions { mine: true, split: false });
+                        crate::nav::navigate(Route::AllPlans);
+                    }
+                >
+                    <Icon kind=IconKind::Gantt size=14 />
+                    "All My Work"
+                </button>
+            </div>
             <section>
                 <h2>"Work Today"</h2>
                 <Show
