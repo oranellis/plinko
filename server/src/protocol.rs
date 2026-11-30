@@ -38,6 +38,12 @@ pub enum ServerMessage {
         seq: u64,
         update: TenantUpdate,
     },
+    /// Instead of a snapshot, for a client that asked to `Resume`: the updates it missed that it
+    /// may see, after which it is at `seq`
+    Resumed {
+        seq: u64,
+        updates: Vec<(u64, TenantUpdate)>,
+    },
     /// `seq` can trail the latest update while the schedule is worked out
     Schedule {
         seq: u64,
@@ -65,11 +71,45 @@ pub struct Profile {
     pub admin: bool,
 }
 
+/// The query of `/ws` from a client that still has its copy of the tenant
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    /// Every update up to this one that the client may see, it has
+    pub seq: u64,
+    pub user: Uuid,
+    /// `plans_digest` of the plans in its copy
+    pub plans: u64,
+}
+
 /// So a client can go straight to what its update made
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Created {
     Plan(ShortId),
     Item(Uuid),
+}
+// }}}
+
+// impl Resume {{{
+impl Resume {
+    pub fn query(&self) -> String {
+        let Self { seq, user, plans } = self;
+        format!("seq={seq}&user={user}&plans={plans}")
+    }
+}
+// }}}
+
+// plans_digest {{{
+/// The same on the server and in the browser, whatever the order, unlike the standard hasher
+pub fn plans_digest(plans: impl IntoIterator<Item = ShortId>) -> u64 {
+    let mut plans: Vec<String> = plans.into_iter().map(|p| p.to_string()).collect();
+    plans.sort();
+    // FNV-1a
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in plans.iter().flat_map(|p| p.bytes().chain([b','])) {
+        digest ^= u64::from(byte);
+        digest = digest.wrapping_mul(0x0100_0000_01b3);
+    }
+    digest
 }
 // }}}
 

@@ -232,6 +232,14 @@ impl Store {
         Ok(updates)
     }
 
+    /// The update the newest snapshot is as of
+    pub fn last_snapshot(&self) -> PlinkoResult<u64> {
+        let seq: Option<u64> =
+            self.db()
+                .query_row("SELECT MAX(seq) FROM snapshots", [], |row| row.get(0))?;
+        Ok(seq.unwrap_or(0))
+    }
+
     pub fn snapshot(&self, seq: u64, tenant: &Tenant) -> PlinkoResult<()> {
         insert_snapshot(&self.db(), seq, tenant)
     }

@@ -43,6 +43,14 @@ Decisions for the web client and the server it talks to. The scheduler is in `sc
   that arrive during a solve are covered by the next one. Data updates go out at once, the schedule
   follows tagged with the sequence number it reflects, and clients show it as recalculating
   meanwhile. The schedule is tenant wide, so each client is sent only the slice it may see.
+- A client that loses the link reconnects with backoff (1 s doubling to 30 s, randomised), at
+  once when the browser comes back online or the page is shown again. It asks to resume from the
+  last update it has: the server replays what it missed, filtered as live broadcasts are, instead
+  of a snapshot, if that is at most 500 updates, all after the last snapshot in the store, and none
+  of them can change which plans anyone sees (people, groups, plans added or removed, plan
+  members). The server sends a heartbeat every 25 s, and a client that hears nothing for a minute
+  reconnects. Each socket queues at most 64 messages; one that falls that far behind is dropped
+  and comes back.
 - Presence (who is viewing) can come later.
 
 ## Storage and auth

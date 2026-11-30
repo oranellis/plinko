@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{
     Json, Router,
     extract::{
-        State, WebSocketUpgrade,
+        Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     codec,
     net::actor::{self, Command, Handle},
-    protocol::{ClientMessage, Profile},
+    protocol::{ClientMessage, Profile, Resume},
     store::{Store, auth::SESSION_LIFETIME},
 };
 // }}}
@@ -59,6 +59,14 @@ struct ChangePassword {
     /// Needed to change one's own
     current: Option<String>,
     new: String,
+}
+
+/// A `Resume`, if all there
+#[derive(Deserialize)]
+struct SocketQuery {
+    seq: Option<u64>,
+    user: Option<Uuid>,
+    plans: Option<u64>,
 }
 // }}}
 
@@ -269,6 +277,7 @@ async fn password(
 async fn socket(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<SocketQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     if !same_origin(&headers) {
@@ -277,19 +286,33 @@ async fn socket(
     let (Some(token), Some(user)) = (token(&headers), user_of(&state, &headers).await) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let resume = match query {
+        SocketQuery {
+            seq: Some(seq),
+            user: Some(user),
+            plans: Some(plans),
+        } => Some(Resume { seq, user, plans }),
+        _ => None,
+    };
     upgrade
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| serve(state.handle, user, token, socket))
+        .on_upgrade(move |socket| serve(state.handle, user, token, resume, socket))
 }
 // }}}
 
 // serve {{{
 /// Until either side closes; the actor closes when the session ends
-async fn serve(handle: Handle, user: Uuid, token: String, socket: WebSocket) {
+async fn serve(
+    handle: Handle,
+    user: Uuid,
+    token: String,
+    resume: Option<Resume>,
+    socket: WebSocket,
+) {
     let (mut sink, mut stream) = socket.split();
     let (out, mut outgoing) = mpsc::channel(actor::QUEUE);
-    let Some(subscriber) = handle.subscribe(user, token, out).await else {
+    let Some(subscriber) = handle.subscribe(user, token, out, resume).await else {
         return;
     };
     let mut sending = tokio::spawn(async move {

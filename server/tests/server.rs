@@ -14,13 +14,14 @@ use plinko::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
-        tenant_update::{PlanTenantUpdate, TenantUpdateType},
+        tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
         user::{NewTenantLoginUser, Role, TenantLoginUser},
     },
     net::{actor, http},
-    planner::resources::user::NewPlanUser,
+    planner::items::{parent::Parent, task::NewTask},
+    planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
-    protocol::{ClientMessage, ServerMessage},
+    protocol::{ClientMessage, Resume, ServerMessage, plans_digest},
     store::Store,
 };
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
@@ -250,12 +251,28 @@ type Socket =
 async fn listen(server: &Server) -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
     tokio::spawn(axum::serve(listener, server.app.clone()).into_future());
     address
 }
 
 async fn connect(address: std::net::SocketAddr, token: &str) -> Result<Socket, tungstenite::Error> {
-    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    connect_resuming(address, token, None).await
+}
+
+async fn connect_resuming(
+    address: std::net::SocketAddr,
+    token: &str,
+    resume: Option<Resume>,
+) -> Result<Socket, tungstenite::Error> {
+    let query = resume
+        .map(|r| format!("?{}", r.query()))
+        .unwrap_or_default();
+    let mut request = format!("ws://{address}/ws{query}")
+        .into_client_request()
+        .unwrap();
     request.headers_mut().insert(
         header::COOKIE,
         format!("plinko_session={token}").parse().unwrap(),
@@ -708,7 +725,9 @@ async fn a_client_that_stops_reading_is_dropped_and_holds_nobody_up() {
     let mut socket = connect(address, &token).await.unwrap();
     let stalled_token = server.handle.store.start_session(server.admin).unwrap();
     let (out, mut stalled) = tokio::sync::mpsc::channel(actor::QUEUE);
-    let subscribed = server.handle.subscribe(server.admin, stalled_token, out);
+    let subscribed = server
+        .handle
+        .subscribe(server.admin, stalled_token, out, None);
     assert!(subscribed.await.is_some());
     // one at a time, as a person makes them, each also sent to the one that is not reading
     for request in 1..=actor::QUEUE as u32 {
@@ -731,5 +750,233 @@ async fn a_client_that_stops_reading_is_dropped_and_holds_nobody_up() {
         queued += 1;
     }
     assert_eq!(queued, actor::QUEUE);
+}
+// }}}
+
+// helpers {{{
+/// An admin's socket, a plan, and a member who is not in it; the member's copy is at update 2
+struct Shared {
+    address: std::net::SocketAddr,
+    admin: Socket,
+    plan: ShortId,
+    member: Uuid,
+    member_token: String,
+}
+
+async fn shared(server: &Server) -> Shared {
+    let address = listen(server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut admin = connect(address, &token).await.unwrap();
+    let new = NewPlan {
+        id: ShortId::new(),
+        name: "Secret".to_string(),
+    };
+    send(
+        &mut admin,
+        1,
+        TenantUpdateType::Plan(PlanTenantUpdate::Add(new)),
+    )
+    .await;
+    assert_eq!(answer(&mut admin, 1).await.0, Ok(1));
+    let new = NewTenantLoginUser {
+        id: Uuid::nil(),
+        name: "Member".to_string(),
+        email: "member@example.com".to_string(),
+        role: Role::Member,
+    };
+    send(&mut admin, 2, TenantUpdateType::User(Crud::Add(new))).await;
+    assert_eq!(answer(&mut admin, 2).await.0, Ok(2));
+    let plan = *server
+        .handle
+        .store
+        .load()
+        .unwrap()
+        .0
+        .plans()
+        .keys()
+        .next()
+        .unwrap();
+    let member = server
+        .handle
+        .user_by_email("member@example.com".to_string())
+        .await
+        .unwrap();
+    let member_token = server.handle.store.start_session(member).unwrap();
+    Shared {
+        address,
+        admin,
+        plan,
+        member,
+        member_token,
+    }
+}
+
+fn add_tag(name: &str) -> TenantUpdateType {
+    TenantUpdateType::Tag(Crud::Add(NewTag {
+        id: Uuid::nil(),
+        name: name.to_string(),
+    }))
+}
+
+fn seqs(updates: &[(u64, TenantUpdate)]) -> Vec<u64> {
+    updates.iter().map(|(seq, _)| *seq).collect()
+}
+// }}}
+
+// a_client_that_comes_back_is_sent_only_what_it_missed_and_may_see {{{
+#[tokio::test]
+async fn a_client_that_comes_back_is_sent_only_what_it_missed_and_may_see() {
+    let server = server().await;
+    let Shared {
+        address,
+        mut admin,
+        plan,
+        member,
+        member_token,
+    } = shared(&server).await;
+
+    // a task in the plan the member is not in, then a tag everyone sees
+    let task = PlanUpdate::Task(Crud::Add(NewTask {
+        id: Uuid::nil(),
+        name: "Task".to_string(),
+        parent: Parent::Plan,
+    }));
+    let task = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(task)));
+    send(&mut admin, 3, task).await;
+    assert_eq!(answer(&mut admin, 3).await.0, Ok(3));
+    send(&mut admin, 4, add_tag("Tag")).await;
+    assert_eq!(answer(&mut admin, 4).await.0, Ok(4));
+
+    let resume = Resume {
+        seq: 2,
+        user: member,
+        plans: plans_digest([]),
+    };
+    let mut other = connect_resuming(address, &member_token, Some(resume))
+        .await
+        .unwrap();
+    let ServerMessage::Resumed { seq, updates } = next(&mut other).await else {
+        panic!("the member resumes");
+    };
+    assert_eq!((seq, seqs(&updates)), (4, vec![4]));
+    assert!(matches!(
+        next(&mut other).await,
+        ServerMessage::Schedule { .. }
+    ));
+
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let resume = Resume {
+        seq: 2,
+        user: server.admin,
+        plans: plans_digest([plan]),
+    };
+    let mut again = connect_resuming(address, &token, Some(resume))
+        .await
+        .unwrap();
+    let ServerMessage::Resumed { seq, updates } = next(&mut again).await else {
+        panic!("the admin resumes");
+    };
+    assert_eq!((seq, seqs(&updates)), (4, vec![3, 4]));
+    // and is live again from there
+    send(&mut admin, 5, add_tag("Another")).await;
+    assert_eq!(answer(&mut admin, 5).await.0, Ok(5));
+    loop {
+        if let ServerMessage::Update { seq, .. } = next(&mut again).await {
+            assert_eq!(seq, 5);
+            break;
+        }
+    }
+}
+// }}}
+
+// a_client_that_missed_a_change_to_what_it_sees_gets_a_snapshot {{{
+#[tokio::test]
+async fn a_client_that_missed_a_change_to_what_it_sees_gets_a_snapshot() {
+    let server = server().await;
+    let Shared {
+        address,
+        mut admin,
+        plan,
+        member,
+        member_token,
+    } = shared(&server).await;
+    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: member }));
+    let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+    send(&mut admin, 3, update).await;
+    assert_eq!(answer(&mut admin, 3).await.0, Ok(3));
+
+    let resume = Resume {
+        seq: 2,
+        user: member,
+        plans: plans_digest([]),
+    };
+    let mut other = connect_resuming(address, &member_token, Some(resume))
+        .await
+        .unwrap();
+    let ServerMessage::Snapshot { seq, tenant, .. } = next(&mut other).await else {
+        panic!("the member is sent a snapshot");
+    };
+    assert_eq!((seq, tenant.plans().len()), (3, 1));
+
+    // nor does it resume from a copy with other plans than it may see
+    let resume = Resume {
+        seq: 3,
+        user: member,
+        plans: plans_digest([]),
+    };
+    let mut other = connect_resuming(address, &member_token, Some(resume))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut other).await,
+        ServerMessage::Snapshot { .. }
+    ));
+}
+// }}}
+
+// a_client_too_far_behind_or_from_before_a_snapshot_gets_a_snapshot {{{
+#[tokio::test]
+async fn a_client_too_far_behind_or_from_before_a_snapshot_gets_a_snapshot() {
+    // the server moves the day on as it starts, which takes a snapshot at update 1
+    let server = server_on(NaiveDate::from_ymd_opt(2024, 1, 1).unwrap()).await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut admin = connect(address, &token).await.unwrap();
+    while !matches!(
+        next(&mut admin).await,
+        ServerMessage::Snapshot { seq: 1, .. } | ServerMessage::Update { seq: 1, .. }
+    ) {}
+    let resume = |seq| Resume {
+        seq,
+        user: server.admin,
+        plans: plans_digest([]),
+    };
+    let mut early = connect_resuming(address, &token, Some(resume(0)))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut early).await,
+        ServerMessage::Snapshot { seq: 1, .. }
+    ));
+
+    let last = actor::LONGEST_RESUME as u32 + 3;
+    for request in 2..=last {
+        send(&mut admin, request, add_tag(&format!("Tag {request}"))).await;
+        assert_eq!(answer(&mut admin, request).await.0, Ok(u64::from(request)));
+    }
+    let mut far = connect_resuming(address, &token, Some(resume(2)))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut far).await,
+        ServerMessage::Snapshot { .. }
+    ));
+    let mut near = connect_resuming(address, &token, Some(resume(3)))
+        .await
+        .unwrap();
+    let ServerMessage::Resumed { updates, .. } = next(&mut near).await else {
+        panic!("as far back as the limit resumes");
+    };
+    assert_eq!(updates.len() as u64, actor::LONGEST_RESUME);
 }
 // }}}

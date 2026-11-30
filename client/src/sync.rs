@@ -23,7 +23,7 @@ use plinko::{
         user::Role,
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
-    protocol::{ClientMessage, Created, Profile, ServerMessage},
+    protocol::{ClientMessage, Created, Profile, Resume, ServerMessage, plans_digest},
     scheduler::state::TenantVolatileState,
 };
 use uuid::Uuid;
@@ -61,8 +61,10 @@ pub struct Sync {
     outbox: StoredValue<Option<UnboundedSender<ClientMessage>>>,
     pending: StoredValue<HashMap<u32, Then>, LocalStorage>,
     next_request: StoredValue<u32>,
-    /// Drops the connection and starts again from a snapshot
+    /// Drops the connection and starts again
     resync: StoredValue<bool>,
+    /// The copy of the tenant failed to take an update, so it is not worth resuming from
+    stale: StoredValue<bool>,
     /// Identifies the current connection loop; any other one stops
     epoch: StoredValue<u64>,
     /// Dropping it closes the open socket
@@ -126,6 +128,7 @@ impl Sync {
             pending: StoredValue::new_local(HashMap::new()),
             next_request: StoredValue::new(0),
             resync: StoredValue::new(false),
+            stale: StoredValue::new(false),
             epoch: StoredValue::new(0),
             stop: StoredValue::new(None),
             failures: StoredValue::new(0),
@@ -270,6 +273,29 @@ impl Sync {
         true
     }
 
+    fn live(&self) {
+        self.failures.set_value(0);
+        self.link.set(Link::Live);
+    }
+
+    /// Where the server can carry on from, if this copy is good to keep
+    fn resume(&self) -> Option<Resume> {
+        if self.stale.get_value() {
+            return None;
+        }
+        let user = self.me.with_untracked(|m| m.as_ref().map(|m| m.id))?;
+        let plans = self.tenant.with_untracked(|t| {
+            let plans = t.as_ref()?.plans().keys().copied();
+            Some(plans_digest(plans))
+        })?;
+        // every update the client may see up to a schedule was sent before it
+        let scheduled = self
+            .schedule
+            .with_untracked(|s| s.as_ref().map_or(0, |(seq, _)| *seq));
+        let seq = self.seq.get_untracked().max(scheduled);
+        Some(Resume { seq, user, plans })
+    }
+
     fn handle(&self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot { seq, user, tenant } => {
@@ -283,8 +309,19 @@ impl Sync {
                 self.schedule.set(None);
                 self.tenant.set(Some(*tenant));
                 self.seq.set(seq);
-                self.failures.set_value(0);
-                self.link.set(Link::Live);
+                self.stale.set_value(false);
+                self.live();
+            }
+            ServerMessage::Resumed { seq, updates } => {
+                forget_reload();
+                for (seq, update) in updates {
+                    self.handle(ServerMessage::Update { seq, update });
+                    if self.resync.get_value() {
+                        return;
+                    }
+                }
+                self.seq.set(seq);
+                self.live();
             }
             ServerMessage::Update { seq, update } => {
                 let applied = self.tenant.try_update(|tenant| match tenant {
@@ -292,6 +329,7 @@ impl Sync {
                     None => false,
                 });
                 if applied != Some(true) {
+                    self.stale.set_value(true);
                     self.resync.set_value(true);
                 }
                 // a change of name or role is theirs to see at once
@@ -331,7 +369,8 @@ impl Sync {
         }
     }
 
-    /// Reconnects from a snapshot whenever the link drops; stops any loop already running
+    /// Reconnects whenever the link drops, carrying on from the copy it has where the server can;
+    /// stops any loop already running
     pub fn connect(&self) {
         let sync = *self;
         let epoch = sync.halt();
@@ -340,7 +379,7 @@ impl Sync {
             let mut resynced = false;
             while current() {
                 sync.link.set(Link::Connecting);
-                if let Ok(socket) = WebSocket::open(&socket_url()) {
+                if let Ok(socket) = WebSocket::open(&socket_url(sync.resume())) {
                     sync.run(socket, epoch).await;
                 }
                 if !current() {
@@ -453,10 +492,13 @@ fn forget_reload() {
 // }}}
 
 // socket_url {{{
-fn socket_url() -> String {
+fn socket_url(resume: Option<Resume>) -> String {
     let location = web_sys::window().expect("a browser").location();
     let secure = location.protocol().is_ok_and(|p| p == "https:");
     let host = location.host().unwrap_or_default();
-    format!("{}://{host}/ws", if secure { "wss" } else { "ws" })
+    let query = resume
+        .map(|r| format!("?{}", r.query()))
+        .unwrap_or_default();
+    format!("{}://{host}/ws{query}", if secure { "wss" } else { "ws" })
 }
 // }}}

@@ -1,7 +1,12 @@
 //! The only thing that changes a tenant, so updates are logged and sent in one order.
 
 // modules {{{
-use std::{cell::Cell, collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
@@ -15,7 +20,8 @@ use crate::{
         user::Role,
     },
     net::worker::{self, Applied},
-    protocol::{Created, Profile, ServerMessage},
+    planner::plan_update::PlanUpdate,
+    protocol::{Created, Profile, Resume, ServerMessage, plans_digest},
     scheduler::{solution::Solution, state::TenantVolatileState},
     store::Store,
 };
@@ -26,6 +32,8 @@ use crate::{
 pub const QUEUE: usize = 64;
 /// Under the minute a proxy commonly lets a connection idle, and the client gives the server
 const HEARTBEAT: Duration = Duration::from_secs(25);
+/// The most updates a client is sent to catch up; one further behind is sent a snapshot
+pub const LONGEST_RESUME: u64 = 500;
 // }}}
 
 pub enum Command {
@@ -34,6 +42,7 @@ pub enum Command {
         user: Uuid,
         token: String,
         out: mpsc::Sender<ServerMessage>,
+        resume: Option<Resume>,
         reply: oneshot::Sender<Option<Subscriber>>,
     },
     Unsubscribe(Subscriber),
@@ -99,12 +108,14 @@ impl Handle {
         user: Uuid,
         token: String,
         out: mpsc::Sender<ServerMessage>,
+        resume: Option<Resume>,
     ) -> Option<Subscriber> {
         let (reply, answer) = oneshot::channel();
         let subscribe = Command::Subscribe {
             user,
             token,
             out,
+            resume,
             reply,
         };
         self.commands.send(subscribe).ok()?;
@@ -193,9 +204,10 @@ impl Actor {
                     user,
                     token,
                     out,
+                    resume,
                     reply,
                 } => {
-                    let _ = reply.send(self.subscribe(user, token, out));
+                    let _ = reply.send(self.subscribe(user, token, out, resume));
                 }
                 Command::Unsubscribe(id) => {
                     self.connections.remove(&id);
@@ -275,6 +287,7 @@ impl Actor {
         user: Uuid,
         token: String,
         out: mpsc::Sender<ServerMessage>,
+        resume: Option<Resume>,
     ) -> Option<Subscriber> {
         self.tenant.users().get(&user)?;
         // the session may have ended since the socket was asked for
@@ -288,10 +301,36 @@ impl Actor {
             out,
             stalled: Cell::new(false),
         };
-        connection.send(self.snapshot(user));
+        let missed = resume.and_then(|r| self.missed(user, r));
+        connection.send(match missed {
+            Some(updates) => ServerMessage::Resumed {
+                seq: self.seq,
+                updates,
+            },
+            None => self.snapshot(user),
+        });
         self.send_schedule(&connection);
         self.connections.insert(id, connection);
         Some(id)
+    }
+
+    /// What `user` would have been sent since `resume`, or `None` if a snapshot is needed
+    fn missed(&self, user: Uuid, resume: Resume) -> Option<Vec<(u64, TenantUpdate)>> {
+        let behind = self.seq.checked_sub(resume.seq)?;
+        let visible = self.tenant.visible_plans(&user);
+        let same = resume.user == user && resume.plans == plans_digest(visible.iter().copied());
+        (same && behind <= LONGEST_RESUME).then_some(())?;
+        // a snapshot is taken when loading changes old data, which a copy from before lacks
+        (resume.seq > self.store.last_snapshot().ok()?).then_some(())?;
+        let missed = self.store.since(resume.seq).ok()?;
+        let whole = missed.len() as u64 == behind;
+        let revealing = missed
+            .iter()
+            .any(|(_, u)| changes_visibility(&u.update_type));
+        (whole && !revealing).then_some(())?;
+        // as `apply` sends them, which is with the same plans visible, as none of these changes them
+        let seen = missed.into_iter().filter(|(_, u)| sent_to(u, &visible));
+        Some(seen.collect())
     }
 
     fn update(&mut self, subscriber: Subscriber, request: u32, update_type: TenantUpdateType) {
@@ -341,7 +380,6 @@ impl Actor {
     ) -> Result<(u64, Option<Created>), String> {
         let last = self.schedule.as_ref().map(|(_, s)| s);
         let staged = self.tenant.stage_from(last, Utc::now(), actor, update_type);
-        let plan = plan_of(&staged);
         let before: HashMap<Subscriber, _> = self
             .connections
             .iter()
@@ -367,7 +405,7 @@ impl Actor {
                 connection.send(self.snapshot(connection.user));
                 self.send_schedule(connection);
                 continue;
-            } else if plan.is_none_or(|p| visible.contains(&p)) {
+            } else if sent_to(&copy, &visible) {
                 ServerMessage::Update {
                     seq,
                     update: copy.clone(),
@@ -441,6 +479,25 @@ fn plan_of(update: &TenantUpdate) -> Option<ShortId> {
         TenantUpdateType::Plan(PlanTenantUpdate::Update(id, _) | PlanTenantUpdate::Remove(id))
         | TenantUpdateType::Favourite(id, _) => Some(*id),
         _ => None,
+    }
+}
+
+/// Whether someone who sees `visible` is sent the update, if it did not change what they see
+fn sent_to(update: &TenantUpdate, visible: &HashSet<ShortId>) -> bool {
+    plan_of(update).is_none_or(|p| visible.contains(&p))
+}
+
+/// Whether it can change the plans someone sees, which those who missed it need a snapshot for.
+/// Any change of people or groups counts, for a role or membership.
+fn changes_visibility(update: &TenantUpdateType) -> bool {
+    match update {
+        TenantUpdateType::User(_)
+        | TenantUpdateType::UserGroup(_)
+        | TenantUpdateType::Plan(PlanTenantUpdate::Add(_) | PlanTenantUpdate::Remove(_)) => true,
+        TenantUpdateType::Plan(PlanTenantUpdate::Update(_, update)) => {
+            matches!(**update, PlanUpdate::User(_) | PlanUpdate::UserGroup(_))
+        }
+        _ => false,
     }
 }
 // }}}
