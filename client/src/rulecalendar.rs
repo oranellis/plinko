@@ -824,7 +824,6 @@ fn RuleForm(
 /// or the most there is.
 #[component]
 fn WeekPresets(week: RwSignal<[u8; 7]>, max: u8) -> impl IntoView {
-    use wasm_bindgen::JsCast;
     let set = move |weekdays_only: bool| {
         week.update(|w| {
             let level = w.iter().copied().max().filter(|l| *l > 0).unwrap_or(max);
@@ -834,26 +833,12 @@ fn WeekPresets(week: RwSignal<[u8; 7]>, max: u8) -> impl IntoView {
         });
     };
     let none = move || week.set([0; 7]);
+    let scope = crate::keyscope::current();
     crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
         }
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|t| {
-                t.closest("input, textarea, select")
-                    .ok()
-                    .flatten()
-                    .is_some()
-            });
-        // an open date picker or list has the keys, until escape leaves it
-        let nested = document()
-            .query_selector(".popover")
-            .ok()
-            .flatten()
-            .is_some();
-        if typing || nested {
+        if !scope.on_top() {
             return;
         }
         match ev.key().as_str() {

@@ -21,6 +21,7 @@ mod guard;
 mod help;
 mod home;
 mod icons;
+mod keyscope;
 mod login;
 mod mine;
 mod model;
@@ -47,6 +48,7 @@ use crate::{login::Login, shell::Shell, sync::Sync};
 fn App() -> impl IntoView {
     let sync = Sync::new();
     escape::listen();
+    keyscope::listen();
     escape::release_clicks();
     escape::reveal_on_touch();
     provide_context(sync);

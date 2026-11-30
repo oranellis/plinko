@@ -83,13 +83,17 @@ fn key_at(text: &str, key: char) -> Option<usize> {
 }
 
 /// A label with the letter of its key picked out, shifting between blues at a pace and from a
-/// point of its own while `lit`, which is while the key does something
+/// point of its own while its key does something: while its scope, the nearest one above it
+/// unless given, is on top, and while `lit` if given
 #[component]
 pub fn KeyLabel(
     #[prop(into)] text: String,
     key: char,
     #[prop(optional, into)] lit: Option<Signal<bool>>,
+    #[prop(optional)] scope: Option<crate::keyscope::Scope>,
 ) -> impl IntoView {
+    let scope = scope.unwrap_or_else(crate::keyscope::current);
+    let lit = move || scope.lit() && lit.is_none_or(|l| l.get());
     let Some(at) = key_at(&text, key) else {
         return view! { <span>{text}</span> }.into_any();
     };
@@ -104,7 +108,7 @@ pub fn KeyLabel(
     view! {
         <span>
             {before}
-            <span class="keyletter" class:idle=move || lit.is_some_and(|l| !l.get()) style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{letter}</span>
+            <span class="keyletter" class:idle=move || !lit() style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{letter}</span>
             {after}
         </span>
     }
@@ -126,6 +130,10 @@ pub fn Modal(
 ) -> impl IntoView {
     let label = move || title.get();
     crate::escape::on_escape(|| true, on_close);
+    crate::keyscope::provide(crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Own,
+        || true,
+    ));
     // a press that starts in a field and is released over the backdrop must not close it
     let pressed_on_backdrop = StoredValue::new(false);
     let on_backdrop =
@@ -326,6 +334,7 @@ pub fn Picker(
     on_close: Option<Callback<()>>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
+    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
     if let Some(on_close) = on_close {
         Effect::new(move |was: Option<bool>| {
             let now = open.get();
@@ -606,7 +615,8 @@ pub fn List(
     view! {
         <div class="field">
             {match label_key {
-                Some(key) => view! { <KeyLabel text=label.clone() key=key /> }.into_any(),
+                // the key that brings the keys here is the page's
+                Some(key) => view! { <KeyLabel text=label.clone() key=key scope=crate::keyscope::PAGE /> }.into_any(),
                 None => view! { <span>{label.clone()}</span> }.into_any(),
             }}
             <div class="list">
@@ -805,16 +815,7 @@ pub fn arrows_between(selector: &'static str) {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
         }
-        let target = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        let typing = target.is_some_and(|t| {
-            t.closest("input, textarea, select, .modal")
-                .ok()
-                .flatten()
-                .is_some()
-        });
-        if typing || crate::plan::window_open() {
+        if !crate::keyscope::page_keys() {
             return;
         }
         let Ok(found) = document().query_selector_all(selector) else {

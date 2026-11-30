@@ -145,6 +145,8 @@ pub fn ViewButton(
 ) -> impl IntoView {
     let open = RwSignal::new(false);
     crate::escape::on_escape(move || open.get(), Callback::new(move |()| open.set(false)));
+    let scope = crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || open.get());
+    crate::keyscope::provide(scope);
     let flip = move |get: fn(ViewOptions) -> bool, set: fn(&mut ViewOptions, bool)| {
         let mut o = options.get_untracked();
         let on = !get(o);
@@ -167,24 +169,16 @@ pub fn ViewButton(
     };
     // v opens it and its letters choose, ahead of the page's own letters
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        use wasm_bindgen::JsCast;
         let modifier = matches!(ev.key().as_str(), "Shift" | "Control" | "Alt" | "Meta");
         if ev.ctrl_key() || ev.meta_key() || ev.alt_key() || ev.default_prevented() || modifier {
             return;
         }
-        let target = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        let typing = target.is_some_and(|t| {
-            t.closest("input, textarea, select, .modal")
-                .ok()
-                .flatten()
-                .is_some()
-        }) || crate::plan::window_open();
-        let Some(true) = open.try_get_untracked().map(|o| o || ev.key() == "v") else {
-            return;
+        let ours = match open.try_get_untracked() {
+            Some(true) => scope.on_top(),
+            Some(false) => ev.key() == "v" && crate::keyscope::page_keys(),
+            None => false,
         };
-        if typing {
+        if !ours {
             return;
         }
         match ev.key().as_str() {

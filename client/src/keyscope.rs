@@ -1,0 +1,141 @@
+//! Who the keys are for. Whatever takes the keys pushes a scope while it is active, and a key
+//! label is lit, and its key acts, only while its scope is on top. A text field with focus is
+//! above them all, so no letter is lit while typing.
+
+// modules {{{
+use std::cell::{Cell, RefCell};
+
+use leptos::prelude::*;
+use wasm_bindgen::{JsCast, closure::Closure};
+// }}}
+
+/// What a scope is, which decides whether the page's own keys still apply above it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A mode of the page, such as the workers card, whose keys the page's handlers give out
+    Mode,
+    /// A window, a menu or a list, whose keys are its own
+    Own,
+}
+
+/// The page itself is the scope at the bottom
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Scope(u32);
+
+pub const PAGE: Scope = Scope(0);
+
+// state {{{
+thread_local! {
+    /// Last on top. Reference counted, so no owner being cleaned up takes it away.
+    static STACK: ArcRwSignal<Vec<(Scope, Kind)>> = ArcRwSignal::new(Vec::new());
+    static TYPING: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    static NEXT: Cell<u32> = const { Cell::new(1) };
+    static LISTENING: RefCell<bool> = const { RefCell::new(false) };
+}
+
+fn stack() -> ArcRwSignal<Vec<(Scope, Kind)>> {
+    STACK.with(Clone::clone)
+}
+
+fn typing_signal() -> ArcRwSignal<bool> {
+    TYPING.with(Clone::clone)
+}
+// }}}
+
+// typing {{{
+/// Whether keys pressed on `element` are typed into it
+fn types_into(element: &web_sys::Element) -> bool {
+    if let Some(input) = element.dyn_ref::<web_sys::HtmlInputElement>() {
+        return !matches!(
+            input.type_().as_str(),
+            "checkbox" | "radio" | "button" | "submit" | "reset" | "range" | "color" | "file"
+        );
+    }
+    element
+        .closest("textarea, select, [contenteditable=true]")
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn focus_types() -> bool {
+    document().active_element().is_some_and(|e| types_into(&e))
+}
+
+/// Call once for the whole app: follows focus into and out of text fields
+pub fn listen() {
+    if LISTENING.with(|l| l.replace(true)) {
+        return;
+    }
+    let follow = Closure::<dyn FnMut(web_sys::FocusEvent)>::new(|_: web_sys::FocusEvent| {
+        // focus has not always moved yet when focus leaves, so it is read once it has
+        let typing = typing_signal();
+        let _ = web_sys::window().map(|w| {
+            let check = Closure::once_into_js(move || typing.set(focus_types()));
+            w.set_timeout_with_callback(check.unchecked_ref())
+        });
+    });
+    if let Some(window) = web_sys::window() {
+        for event in ["focusin", "focusout"] {
+            let _ = window.add_event_listener_with_callback_and_bool(
+                event,
+                follow.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+    }
+    follow.forget();
+}
+// }}}
+
+// impl Scope {{{
+impl Scope {
+    /// A scope of its own, on the stack while `active`
+    pub fn new(kind: Kind, active: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        let scope = Scope(NEXT.with(|n| {
+            n.set(n.get() + 1);
+            n.get()
+        }));
+        let active = Memo::new(move |_| active());
+        Effect::new(move |_| {
+            if active.get() {
+                let stack = stack();
+                stack.update(|s| s.push((scope, kind)));
+                on_cleanup(move || stack.update(|s| s.retain(|(id, _)| *id != scope)));
+            }
+        });
+        scope
+    }
+
+    fn on_top_of(self, stack: &[(Scope, Kind)]) -> bool {
+        stack.last().map_or(PAGE, |(id, _)| *id) == self
+    }
+
+    /// Whether its keys act now. Untracked, for key handlers.
+    pub fn on_top(self) -> bool {
+        !focus_types() && stack().with_untracked(|s| self.on_top_of(s))
+    }
+
+    /// Whether its labels are lit. Tracked.
+    pub fn lit(self) -> bool {
+        !typing_signal().get() && stack().with(|s| self.on_top_of(s))
+    }
+}
+// }}}
+
+// helpers {{{
+/// Whether the page's handlers get the keys: nothing but its own modes above it, and no typing
+pub fn page_keys() -> bool {
+    !focus_types() && stack().with_untracked(|s| s.iter().all(|(_, kind)| *kind == Kind::Mode))
+}
+
+/// The scope the labels and keys below belong to
+pub fn provide(scope: Scope) {
+    provide_context(scope);
+}
+
+/// The scope of the nearest window, menu or mode above, or the page
+pub fn current() -> Scope {
+    use_context::<Scope>().unwrap_or(PAGE)
+}
+// }}}

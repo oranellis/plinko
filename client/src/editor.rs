@@ -282,9 +282,14 @@ pub fn WorkersWindow(
             });
         }
     });
+    // the keys are on the card while it has a row marked
+    crate::keyscope::provide(crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
+        move || cursor.with(Option::is_some),
+    ));
     view! {
         <div class="workerwin fadein" class:keys=move || cursor.with(Option::is_some) on:click=|ev| ev.stop_propagation()>
-            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect affine=affine.on /> })}
+            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=cursor open_row=open_row collect=collect /> })}
             <Affinities plan=plan draft=draft keys=affine workers=cursor />
         </div>
     }
@@ -347,8 +352,6 @@ fn Workers(
     cursor: RwSignal<Option<usize>>,
     open_row: RwSignal<Option<usize>>,
     collect: RwSignal<bool>,
-    /// While the keys are on the affinities instead
-    affine: RwSignal<bool>,
 ) -> impl IntoView {
     let named = worker_options(plan);
     let sync = use_sync();
@@ -455,7 +458,6 @@ fn Workers(
             add="Add Worker"
             add_key='a'
             label_key='w'
-            keys_lit=Signal::derive(move || cursor.get().is_some() && !affine.get())
             count=Signal::derive(move || allocations.with(Vec::len))
             on_add=Callback::new(move |()| {
                 let next = allocations.with_untracked(|a| next_worker(use_sync(), plan, a));
@@ -589,12 +591,15 @@ pub struct AffinityKeys {
     pub open: RwSignal<Option<usize>>,
     /// A new row, its list open, until it is picked from or closed
     pub adding: RwSignal<bool>,
+    pub scope: crate::keyscope::Scope,
 }
 
 impl AffinityKeys {
     pub fn new() -> Self {
+        let on = RwSignal::new(false);
         Self {
-            on: RwSignal::new(false),
+            on,
+            scope: crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || on.get()),
             at: RwSignal::new(0),
             open: RwSignal::new(None),
             adding: RwSignal::new(false),
@@ -725,11 +730,7 @@ fn Affinities(
     view! {
         <div class="field affinities" class:keys=move || keys.on.get()>
             <span title="Every one limits it further, to the days they all allow. Affinities are set in the plan settings.">
-                <crate::ui::KeyLabel
-                    text="Affinities"
-                    key='i'
-                    lit=Signal::derive(move || workers.get().is_some() && !keys.on.get())
-                />
+                <crate::ui::KeyLabel text="Affinities" key='i' />
             </span>
             <div class="list">
                 <For each=move || 0..rows.with(Vec::len) key=|i| *i children=move |i| {
@@ -770,7 +771,7 @@ fn Affinities(
             <div class="adds">
                 <button type="button" class="add" on:click=move |_| keys.add()>
                     "+ "
-                    <crate::ui::KeyLabel text="Add Additional Affinity" key='a' lit=keys.on />
+                    <crate::ui::KeyLabel text="Add Additional Affinity" key='a' scope=keys.scope />
                 </button>
             </div>
         </div>

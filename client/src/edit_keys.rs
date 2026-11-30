@@ -61,6 +61,7 @@ impl EditKeys {
             Callback::new(move |()| workers.set(None)),
         );
         let statuses = self.statuses;
+        crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, move || statuses.get());
         Effect::new(move |_| {
             self.item.track();
             statuses.set(false);

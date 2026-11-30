@@ -88,6 +88,7 @@ pub fn DatePicker(
     let week = use_preferences().week_start;
     let today = use_today();
     let open = RwSignal::new(false);
+    crate::keyscope::Scope::new(crate::keyscope::Kind::Own, move || open.get());
     let shown = RwSignal::new(today.get_untracked());
     // the one day of the month tab stops on, which the arrows move
     let cursor = RwSignal::new(today.get_untracked());

@@ -1116,7 +1116,10 @@ fn AddMenu(
     );
     let shown = move || over.get() || pinned.get();
     // the letters choose only once it is opened by key or click, not by hover
-    let keyed = Signal::derive(move || pinned.get());
+    crate::keyscope::provide(crate::keyscope::Scope::new(
+        crate::keyscope::Kind::Mode,
+        move || pinned.get(),
+    ));
     let item =
         move |kind: Kind, icon: IconKind, label: &'static str, key: char, title: &'static str| {
             view! {
@@ -1132,7 +1135,7 @@ fn AddMenu(
                     }
                 >
                     <Icon kind=icon size=20 />
-                    <crate::ui::KeyLabel text=label key=key lit=keyed />
+                    <crate::ui::KeyLabel text=label key=key />
                 </button>
             }
         };
@@ -1358,9 +1361,8 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
         // press it again
         let taken = target.is_some_and(|t| {
             let within = |what: &str| t.closest(what).ok().flatten().is_some();
-            within("input, textarea, select, a, .modal")
-                || within("button") && !within(".contextbar")
-        }) || window_open();
+            within("a") || within("button") && !within(".contextbar")
+        }) || !crate::keyscope::page_keys();
         if !taken {
             ev.prevent_default();
             run.run(());
@@ -1370,7 +1372,6 @@ pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callb
 
 /// A letter typed outside any field, without modifiers. `run` returns whether it was used.
 pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
-    use wasm_bindgen::JsCast;
     crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key();
         let key = ev.key();
@@ -1378,19 +1379,13 @@ pub fn on_letter(run: impl Fn(char) -> bool + 'static) {
         let (Some(letter), None, false) = (letters.next(), letters.next(), held) else {
             return;
         };
-        let target = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        // a window's keys are its own, even with focus fallen out of it
-        let typing = target.is_some_and(|t| {
-            t.closest("input, textarea, select, .modal")
-                .ok()
-                .flatten()
-                .is_some()
-        }) || window_open();
         // shift letters are for the chart's handles
         let capital = letter.is_ascii_uppercase() && ev.shift_key();
-        if !typing && !capital && !ev.default_prevented() && run(letter.to_ascii_lowercase()) {
+        if crate::keyscope::page_keys()
+            && !capital
+            && !ev.default_prevented()
+            && run(letter.to_ascii_lowercase())
+        {
             ev.prevent_default();
         }
     });

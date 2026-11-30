@@ -2,7 +2,6 @@
 
 // modules {{{
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 
 use crate::{
     icons::{Icon, IconKind},
@@ -255,20 +254,7 @@ const PAGES: &[Page] = &[(
 pub fn HelpButton() -> impl IntoView {
     let open = RwSignal::new(false);
     window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
-        let target = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        let typing = target.is_some_and(|t| {
-            t.closest("input, textarea, select")
-                .ok()
-                .flatten()
-                .is_some()
-        });
-        let window_open = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.query_selector(".modal").ok().flatten())
-            .is_some();
-        if ev.key() == "?" && !typing && !window_open && !ev.default_prevented() {
+        if ev.key() == "?" && crate::keyscope::page_keys() && !ev.default_prevented() {
             ev.prevent_default();
             open.try_set(true);
         }
