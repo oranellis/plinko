@@ -55,7 +55,7 @@ pub enum ServerMessage {
 }
 
 /// From `/api/login` and `/api/me`
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: Uuid,
     pub name: String,

@@ -80,9 +80,20 @@ pub fn router(handle: Handle, files: Option<PathBuf>, secure_cookies: bool) -> R
         Some(dir) => {
             let index = ServeFile::new(dir.join("index.html"));
             app.fallback_service(ServeDir::new(dir).fallback(index))
+                .layer(axum::middleware::map_response(revalidated))
         }
         None => app,
     }
+}
+
+/// The client's files keep their names from one release to the next, so the browser checks
+/// them each time, which costs only a not modified while they are the same
+async fn revalidated(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    response
 }
 // }}}
 

@@ -889,6 +889,7 @@ pub fn Status() -> impl IntoView {
             {move || match sync.link.get() {
                 Link::Connecting => "Connecting…",
                 Link::Down => "Offline, reconnecting…",
+                Link::Outdated => "Out of date, reload the page",
                 Link::Live if sync.recalculating() => "Recalculating…",
                 Link::Live => "Up to date",
             }}

@@ -148,6 +148,25 @@ async fn logging_in_gives_a_session_that_logging_out_ends() {
 }
 // }}}
 
+// the_clients_files_are_checked_for_a_new_release_each_time {{{
+#[tokio::test]
+async fn the_clients_files_are_checked_for_a_new_release_each_time() {
+    let server = server().await;
+    let dir = std::env::temp_dir().join(format!("plinko-files-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html>").unwrap();
+    std::fs::write(dir.join("plinko_client.js"), "").unwrap();
+    let app = http::router(server.handle.clone(), Some(dir.clone()), false);
+    for path in ["/", "/plinko_client.js", "/plans"] {
+        let (status, headers, _) =
+            call(&app, Request::get(path).body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{path}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+// }}}
+
 // requests_from_other_origins_are_refused {{{
 #[tokio::test]
 async fn requests_from_other_origins_are_refused() {

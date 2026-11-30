@@ -14,6 +14,7 @@ use futures_util::{
 };
 use gloo_net::websocket::{Message, futures::WebSocket};
 use leptos::{prelude::*, task::spawn_local};
+use uuid::Uuid;
 use plinko::{
     codec,
     common::short_id::ShortId,
@@ -33,7 +34,12 @@ pub enum Link {
     Connecting,
     Live,
     Down,
+    /// The server sends what this page cannot read, being from an older release
+    Outdated,
 }
+
+/// Set while the page reloads to get a newer release, so it does so only once
+const RELOADED: &str = "plinko-reloaded";
 
 // Link supporting types {{{
 type Then = Box<dyn FnOnce(Option<Created>)>;
@@ -202,24 +208,31 @@ impl Sync {
         self.send_then(update, then);
     }
 
+    /// Set only when it changed, as what reads it is rebuilt each time it is set
+    fn set_me(&self, tenant: &Tenant, user: Uuid) -> bool {
+        let Some(found) = tenant.users().get(&user) else {
+            return false;
+        };
+        let profile = Profile {
+            id: user,
+            name: found.name().to_string(),
+            admin: found.role() == Role::Admin,
+        };
+        if self.me.with_untracked(|m| m.as_ref() != Some(&profile)) {
+            self.me.set(Some(profile));
+        }
+        true
+    }
+
     fn handle(&self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot { seq, user, tenant } => {
-                let name = tenant.users().get(&user).map(|u| u.name().to_string());
-                let admin = tenant
-                    .users()
-                    .get(&user)
-                    .is_some_and(|u| u.role() == Role::Admin);
                 // the user was removed
-                let Some(name) = name else {
+                if !self.set_me(&tenant, user) {
                     self.end();
                     return;
-                };
-                self.me.set(Some(Profile {
-                    id: user,
-                    name,
-                    admin,
-                }));
+                }
+                forget_reload();
                 // the schedule that follows is for this snapshot
                 self.schedule.set(None);
                 self.tenant.set(Some(*tenant));
@@ -233,6 +246,15 @@ impl Sync {
                 });
                 if applied != Some(true) {
                     self.resync.set_value(true);
+                }
+                // a change of name or role is theirs to see at once
+                let me = self.me.with_untracked(|m| m.as_ref().map(|m| m.id));
+                if let Some(me) = me {
+                    self.tenant.with_untracked(|t| {
+                        if let Some(t) = t {
+                            self.set_me(t, me);
+                        }
+                    });
                 }
                 self.seq.set(seq);
             }
@@ -316,19 +338,52 @@ impl Sync {
             if self.epoch.get_value() != epoch {
                 break;
             }
-            if let Ok(message) = codec::decode::<ServerMessage>(&bytes) {
-                self.handle(message);
-            }
+            let Ok(message) = codec::decode::<ServerMessage>(&bytes) else {
+                self.outdated();
+                break;
+            };
+            self.handle(message);
             if self.resync.get_value() {
                 break;
             }
         }
+    }
+
+    /// The page reloads to get the server's release, once, and after that says it is out of
+    /// date rather than reloading for ever
+    fn outdated(&self) {
+        let window = web_sys::window();
+        let storage = window
+            .as_ref()
+            .and_then(|w| w.session_storage().ok().flatten());
+        let reloaded = storage
+            .as_ref()
+            .and_then(|s| s.get_item(RELOADED).ok().flatten())
+            .is_some();
+        if let (false, Some(storage), Some(window)) = (reloaded, storage, window)
+            && storage.set_item(RELOADED, "1").is_ok()
+            && window.location().reload().is_ok()
+        {
+            return;
+        }
+        self.halt();
+        self.link.set(Link::Outdated);
     }
 }
 
 impl Default for Sync {
     fn default() -> Self {
         Self::new()
+    }
+}
+// }}}
+
+// forget_reload {{{
+/// A snapshot was read, so this page is the server's release
+fn forget_reload() {
+    let storage = web_sys::window().and_then(|w| w.session_storage().ok().flatten());
+    if let Some(storage) = storage {
+        let _ = storage.remove_item(RELOADED);
     }
 }
 // }}}
