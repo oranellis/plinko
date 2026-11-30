@@ -164,3 +164,46 @@ pub fn current() -> Scope {
     use_context::<Scope>().unwrap_or(PAGE)
 }
 // }}}
+
+// Binding {{{
+/// A row of keys, shown in the help with what it does and, given `run`, run when one of them is
+/// pressed in its mode. `run` is told which key, by its name in `keys` or `also`, and returns
+/// whether it used it.
+pub struct Binding {
+    pub keys: &'static [&'static str],
+    /// Keys that do the same, mentioned in `about` rather than shown
+    pub also: &'static [&'static str],
+    pub about: &'static str,
+    pub run: Option<fn(&crate::edit_keys::EditKeys, &str) -> bool>,
+}
+
+/// A row the help shows, whose keys something else handles
+pub const fn doc(keys: &'static [&'static str], about: &'static str) -> Binding {
+    Binding {
+        keys,
+        also: &[],
+        about,
+        run: None,
+    }
+}
+
+/// The name a key goes by in the tables
+pub fn key_name(key: &str) -> String {
+    match key {
+        "ArrowUp" => "↑".to_string(),
+        "ArrowDown" => "↓".to_string(),
+        "ArrowLeft" => "←".to_string(),
+        "ArrowRight" => "→".to_string(),
+        other => other.to_lowercase(),
+    }
+}
+
+/// Runs the row `key` is in, if it has something to run; returns whether it was used
+pub fn run(table: &[Binding], keys: &crate::edit_keys::EditKeys, key: &str) -> bool {
+    table
+        .iter()
+        .find(|b| b.keys.contains(&key) || b.also.contains(&key))
+        .and_then(|b| b.run)
+        .is_some_and(|run| run(keys, key))
+}
+// }}}

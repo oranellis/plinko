@@ -4,13 +4,15 @@
 use leptos::prelude::*;
 
 use crate::{
+    edit_keys::{AFFINITY_KEYS, STATUS_KEYS, WORKER_KEYS},
     icons::{Icon, IconKind},
+    keyscope::{Binding, doc},
     ui::{Modal, window_listener},
 };
 // }}}
 
 // constants {{{
-type Keys = &'static [(&'static [&'static str], &'static str)];
+type Keys = &'static [Binding];
 /// The mode box at the top left of the chart: its icon and its tone class
 type Shown = Option<(IconKind, &'static str)>;
 type Mode = (Shown, &'static str, Keys);
@@ -26,26 +28,26 @@ const PAGES: &[Page] = &[(
                 None,
                 "Anywhere on the chart",
                 &[
-                    (
+                    doc(
                         &["a"],
                         "Add an item: then t task, m milestone, g group, b buffer, d delay",
                     ),
-                    (&["/"], "Search the plan"),
-                    (
+                    doc(&["/"], "Search the plan"),
+                    doc(
                         &["↑", "↓", "←", "→"],
                         "Select the nearest item that way, or with nothing selected the first",
                     ),
-                    (&["t"], "Jump to today"),
-                    (
+                    doc(&["t"], "Jump to today"),
+                    doc(
                         &["v"],
                         "View options: then l list, m my items, s split by person",
                     ),
-                    (
+                    doc(
                         &["shift"],
                         "Hold to show the handles of the item the pointer is near",
                     ),
-                    (&["?"], "This help"),
-                    (
+                    doc(&["?"], "This help"),
+                    doc(
                         &["ctrl", "k"],
                         "Go to a page or plan, from anywhere in the app",
                     ),
@@ -55,189 +57,149 @@ const PAGES: &[Page] = &[(
                 None,
                 "With an item selected",
                 &[
-                    (&["e"], "Edit it"),
-                    (
+                    doc(&["e"], "Edit it"),
+                    doc(
                         &["s"],
                         "List its statuses (a task), or pin or unpin its start (a buffer)",
                     ),
-                    (&["d"], "Pick what it waits for, with clicks or the search"),
-                    (&["f"], "Pick what waits for it"),
-                    (
+                    doc(&["d"], "Pick what it waits for, with clicks or the search"),
+                    doc(&["f"], "Pick what waits for it"),
+                    doc(
                         &["g"],
                         "Pick its group: click a group, or nothing for the top level",
                     ),
-                    (&["c"], "Edit it and take hold of the day it is held to"),
-                    (&["m"], "Move its days, then s its start, e its end"),
-                    (&["delete"], "Delete it, after asking, as backspace does"),
-                    (&["escape"], "End a pick"),
+                    doc(&["c"], "Edit it and take hold of the day it is held to"),
+                    doc(&["m"], "Move its days, then s its start, e its end"),
+                    doc(&["delete"], "Delete it, after asking, as backspace does"),
+                    doc(&["escape"], "End a pick"),
                 ],
             ),
             (
                 Some((IconKind::Pencil, "")),
                 "Creating or editing",
                 &[
-                    (&["n"], "Type in its name, at the end"),
-                    (&["tab"], "Leave the name for these keys"),
-                    (&["l"], "Type its days"),
-                    (&["m"], "Move its days, then s its start, e its end"),
-                    (&["w"], "Put the keys on its workers (a task)"),
-                    (
+                    doc(&["n"], "Type in its name, at the end"),
+                    doc(&["tab"], "Leave the name for these keys"),
+                    doc(&["l"], "Type its days"),
+                    doc(&["m"], "Move its days, then s its start, e its end"),
+                    doc(&["w"], "Put the keys on its workers (a task)"),
+                    doc(
                         &["d", "f", "g"],
                         "Pick what it waits for, what waits for it, or its group",
                     ),
-                    (
+                    doc(
                         &["c"],
                         "Take hold of its day, holding it first; again goes round start, end and none",
                     ),
-                    (
+                    doc(
                         &["s"],
                         "List its statuses (a task), or pin or unpin its start (a buffer)",
                     ),
-                    (&["enter"], "Save it"),
-                    (
+                    doc(&["enter"], "Save it"),
+                    doc(
                         &["escape"],
                         "End a pick, then leave it, asking first when there are changes",
                     ),
-                    (&["delete"], "Delete it, after asking, as backspace does"),
+                    doc(&["delete"], "Delete it, after asking, as backspace does"),
                 ],
             ),
             (
                 Some((IconKind::Plus, "")),
                 "Choosing what to add",
                 &[
-                    (
+                    doc(
                         &["t", "m", "g", "b", "d"],
                         "A task, milestone, group, buffer or delay",
                     ),
-                    (&["escape"], "Add nothing"),
+                    doc(&["escape"], "Add nothing"),
                 ],
             ),
             (
                 Some((IconKind::Circle, "before")),
                 "Picking what it waits for, what waits for it, or its group",
                 &[
-                    (
+                    doc(
                         &["click"],
                         "Link it, or take the link away; a group puts it in it",
                     ),
-                    (&["/"], "Search for one to pick, enter picking it"),
-                    (&["t"], "Picking its group, the top level"),
-                    (&["escape"], "Stop picking, as a click on nothing does"),
+                    doc(&["/"], "Search for one to pick, enter picking it"),
+                    doc(&["t"], "Picking its group, the top level"),
+                    doc(&["escape"], "Stop picking, as a click on nothing does"),
                 ],
             ),
             (
                 Some((IconKind::Timer, "day")),
                 "With its day taken hold of",
                 &[
-                    (
+                    doc(
                         &["←", "→"],
                         "Move the day a day either way, as h and l do, or move the pointer",
                     ),
-                    (&["enter"], "Put it there, as a click on a day does"),
-                    (
+                    doc(&["enter"], "Put it there, as a click on a day does"),
+                    doc(
                         &["e", "f", "d"],
                         "Hold it no earlier, exactly, or no later (a deadline)",
                     ),
-                    (&["c"], "Go round holding its start, its end, or nothing"),
-                    (&["escape"], "Leave it where it was"),
+                    doc(&["c"], "Go round holding its start, its end, or nothing"),
+                    doc(&["escape"], "Leave it where it was"),
                 ],
             ),
             (
                 Some((IconKind::Move, "")),
                 "Moving its days",
                 &[
-                    (&["←", "→"], "A day either way, as h and l do"),
-                    (
+                    doc(&["←", "→"], "A day either way, as h and l do"),
+                    doc(
                         &["s", "e"],
                         "Its start, or its end, which for one not started is how long it lasts",
                     ),
-                    (&["m"], "All of its days, for a task that has started"),
-                    (&["enter"], "Stop, as escape does"),
+                    doc(&["m"], "All of its days, for a task that has started"),
+                    doc(&["enter"], "Stop, as escape does"),
                 ],
             ),
             (
                 Some((IconKind::Play, "")),
                 "With the statuses listed",
-                &[
-                    (&["s"], "The next status, as the button shows"),
-                    (
-                        &["n", "i", "o", "c", "d"],
-                        "Not started, in progress, on hold, complete, dropped",
-                    ),
-                    (&["escape"], "Close them"),
-                ],
+                STATUS_KEYS,
             ),
-            (
-                Some((IconKind::Person, "")),
-                "On the workers",
-                &[
-                    (&["↑", "↓"], "Move along them, as k and j do"),
-                    (&["←", "→"], "Fewer or more hours a day, as h and l do"),
-                    (&["a"], "Add a person, their list open to search"),
-                    (
-                        &["f"],
-                        "Add from a collection: a group, or everyone, and tags they all have",
-                    ),
-                    (
-                        &["c"],
-                        "Change who the marked one is, from its list or window",
-                    ),
-                    (&["p"], "Add a placeholder"),
-                    (&["delete"], "Take the marked one away, as backspace does"),
-                    (&["i"], "Put the keys on the affinities"),
-                    (&["w"], "Leave them, as escape does"),
-                ],
-            ),
-            (
-                None,
-                "On the affinities",
-                &[
-                    (&["↑", "↓"], "Move along them, as k and j do"),
-                    (&["c"], "Change the marked one, from its list"),
-                    (&["a"], "Add another, its list open to search"),
-                    (
-                        &["delete"],
-                        "Take the marked one away, as backspace does; the next takes the place of the first",
-                    ),
-                    (&["escape"], "Back to the workers"),
-                ],
-            ),
+            (Some((IconKind::Person, "")), "On the workers", WORKER_KEYS),
+            (None, "On the affinities", AFFINITY_KEYS),
             (
                 None,
                 "In the search",
                 &[
-                    (&["↑", "↓"], "Move down the list"),
-                    (
+                    doc(&["↑", "↓"], "Move down the list"),
+                    doc(
                         &["enter"],
                         "Select it and show it, or while picking, pick it",
                     ),
-                    (&["escape"], "Close it"),
+                    doc(&["escape"], "Close it"),
                 ],
             ),
             (
                 None,
                 "Adding a collection",
                 &[
-                    (&["↑", "↓"], "Move down the groups or the tags"),
-                    (
+                    doc(&["↑", "↓"], "Move down the groups or the tags"),
+                    doc(
                         &["enter"],
                         "Pick the group or the best tag; with no tag typed, use the collection",
                     ),
-                    (&["tab"], "Go between the two searches"),
-                    (
+                    doc(&["tab"], "Go between the two searches"),
+                    doc(
                         &["backspace"],
                         "At the start of the tag search, drop the tag before it",
                     ),
-                    (&["ctrl", "enter"], "Use the collection"),
-                    (&["escape"], "Close it"),
+                    doc(&["ctrl", "enter"], "Use the collection"),
+                    doc(&["escape"], "Close it"),
                 ],
             ),
             (
                 None,
                 "In a question",
                 &[
-                    (&["enter"], "Yes: save, or delete"),
-                    (
+                    doc(&["enter"], "Yes: save, or delete"),
+                    doc(
                         &["escape"],
                         "Unsaved changes: discard them. Deleting: keep it",
                     ),
@@ -301,10 +263,10 @@ fn HelpWindow(on_close: Callback<()>) -> impl IntoView {
                                 {*mode}
                             </h4>
                             <table class="keys">
-                                {keys.iter().map(|(pressed, does)| view! {
+                                {keys.iter().map(|b| view! {
                                     <tr>
-                                        <td>{pressed.iter().map(|k| view! { <kbd>{*k}</kbd> }).collect_view()}</td>
-                                        <td>{*does}</td>
+                                        <td>{b.keys.iter().map(|k| view! { <kbd>{*k}</kbd> }).collect_view()}</td>
+                                        <td>{b.about}</td>
                                     </tr>
                                 }).collect_view()}
                             </table>

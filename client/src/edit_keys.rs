@@ -14,6 +14,7 @@ use crate::{
     draft::{Draft, Pick},
     editor,
     gantt::shift::Held,
+    keyscope::{Binding, doc},
     plan::{on_key, window_open},
     sync::Sync,
 };
@@ -133,56 +134,36 @@ impl EditKeys {
             move || statuses.get(),
             Callback::new(move |()| statuses.set(false)),
         );
-        let now = move || mode.try_get_untracked().unwrap_or_default();
-        let on_affinities = move || now().affinity().is_some() && !window_open();
-        on_key(
-            "ArrowDown",
-            on_affinities,
-            Callback::new(move |()| self.mark_affinity(1)),
-        );
-        on_key(
-            "ArrowUp",
-            on_affinities,
-            Callback::new(move |()| self.mark_affinity(-1)),
-        );
-        for key in ["Delete", "Backspace"] {
-            on_key(
-                key,
-                on_affinities,
-                Callback::new(move |()| self.remove_affinity()),
-            );
-        }
-        let on_workers = move || now().worker().is_some() && !window_open();
-        let worker_key = move |f: fn(&mut Vec<(Worker, u8)>, &mut usize)| {
-            Callback::new(move |()| self.staff(&f))
-        };
-        on_key("ArrowDown", on_workers, worker_key(|_, at| *at += 1));
-        on_key(
-            "ArrowUp",
-            on_workers,
-            worker_key(|_, at| *at = at.saturating_sub(1)),
-        );
-        on_key(
-            "ArrowLeft",
-            on_workers,
-            worker_key(|a, at| hours_by(a, *at, -1)),
-        );
-        on_key(
-            "ArrowRight",
-            on_workers,
-            worker_key(|a, at| hours_by(a, *at, 1)),
-        );
-        for key in ["Delete", "Backspace"] {
-            on_key(
-                key,
-                on_workers,
-                worker_key(|a, at| {
-                    if *at < a.len() {
-                        a.remove(*at);
-                    }
-                }),
-            );
-        }
+        // the keys of the mode the bar is in, ahead of the page's own
+        crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
+            use wasm_bindgen::JsCast;
+            let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key();
+            if held || ev.default_prevented() || !crate::keyscope::page_keys() {
+                return;
+            }
+            let table = match mode.try_get_untracked() {
+                Some(KeyMode::Statuses) => STATUS_KEYS,
+                Some(KeyMode::Workers(_)) => WORKER_KEYS,
+                Some(KeyMode::Affinities { .. }) => AFFINITY_KEYS,
+                _ => return,
+            };
+            let name = crate::keyscope::key_name(&ev.key());
+            let letter = name.chars().count() == 1 && !name.starts_with(['↑', '↓', '←', '→']);
+            // shift letters are the chart's, and a focused button keeps its own other keys
+            let on_button = ev
+                .target()
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|t| {
+                    let within = |what: &str| t.closest(what).ok().flatten().is_some();
+                    within("a") || within("button") && !within(".contextbar")
+                });
+            if (letter && ev.shift_key()) || (!letter && on_button) {
+                return;
+            }
+            if crate::keyscope::run(table, &self, &name) {
+                ev.prevent_default();
+            }
+        });
         // while picking the held day, arrows move the aim and Enter places it, as a click would
         let picking_day = move || self.picking_day() && !window_open();
         let aim = move |days: i64| {
@@ -285,92 +266,14 @@ impl EditKeys {
 
     /// A letter for the item being edited, or for the page; returns whether it was used
     pub fn letter(&self, key: char) -> bool {
+        // a mode's own table had the key first; the bar's letters wait until it is left
+        if self.mode.get_untracked() != KeyMode::Bar && self.mode.get_untracked() != KeyMode::Days {
+            return false;
+        }
         let sync = self.sync;
         let plan = self.plan.get_untracked();
         let draft = self.draft;
-        let mode = self.mode.get_untracked();
-        if let KeyMode::Affinities { at, .. } = mode {
-            match key {
-                'j' => self.mark_affinity(1),
-                'k' => self.mark_affinity(-1),
-                'c' => self.affine.open.set(Some(at)),
-                'a' => self.affine.add(),
-                'w' => self.mode.set(KeyMode::Bar),
-                _ => return false,
-            }
-            return true;
-        }
-        if let KeyMode::Workers(worker) = mode {
-            let task = draft.with_untracked(|d| {
-                d.as_ref()
-                    .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
-            });
-            match key {
-                'i' => self.mode.set(KeyMode::Affinities { worker, at: 0 }),
-                'w' => self.mode.set(KeyMode::Bar),
-                // the rest are a task's workers
-                _ if !task => return false,
-                'j' => self.staff(&|_, at| *at += 1),
-                'k' => self.staff(&|_, at| *at = at.saturating_sub(1)),
-                'h' => self.staff(&|a, at| hours_by(a, *at, -1)),
-                'l' => self.staff(&|a, at| hours_by(a, *at, 1)),
-                'a' => {
-                    let asked = draft.with_untracked(|d| {
-                        d.as_ref()
-                            .map(|d| d.allocations.clone())
-                            .unwrap_or_default()
-                    });
-                    let Some(next) = plan.and_then(|p| editor::next_worker(sync, p, &asked)) else {
-                        sync.notice
-                            .set(Some("Everyone in the plan already works on it".to_string()));
-                        return true;
-                    };
-                    self.staff(&|a, at| {
-                        a.push((next.clone(), 4));
-                        *at = a.len() - 1;
-                    });
-                    self.open_row.set(self.mode.get_untracked().worker());
-                }
-                'p' => self.staff(&|a, at| match a
-                    .iter()
-                    .position(|(w, _)| *w == Worker::Placeholder)
-                {
-                    Some(there) => *at = there,
-                    None => {
-                        a.push((Worker::Placeholder, 4));
-                        *at = a.len() - 1;
-                    }
-                }),
-                // open the row's worker list with the cursor in its search
-                'c' => self.open_row.set(Some(worker)),
-                'f' => self.collect.set(true),
-                _ => return false,
-            }
-            return true;
-        }
         let item = self.item.get_untracked();
-        if let (true, Some(PlanNode::Task(task)), Some(plan)) =
-            (mode == KeyMode::Statuses, item, plan)
-        {
-            let now = sync.tenant.with_untracked(|t| {
-                let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
-                Some(task.persistent_state().status)
-            });
-            let to = match key {
-                's' => now.map(crate::context::next),
-                'n' => Some(Status::NotStarted),
-                'i' => Some(Status::InProgress),
-                'o' => Some(Status::OnHold),
-                'c' => Some(Status::Completed),
-                'd' => Some(Status::Dropped),
-                _ => return false,
-            };
-            self.mode.set(KeyMode::Bar);
-            if let Some(to) = to {
-                crate::mine::set_status_with(sync, plan, task, to);
-            }
-            return true;
-        }
         let pick = draft.with_untracked(|d| d.as_ref().and_then(|d| d.pick));
         // picking a group, t picks the top level, as a click on nothing does
         if key == 't' && pick == Some(Pick::Group) {
@@ -444,6 +347,246 @@ impl EditKeys {
         true
     }
 }
+// }}}
+
+// the modes' keys {{{
+impl EditKeys {
+    fn on_task(&self) -> bool {
+        self.draft.with_untracked(|d| {
+            d.as_ref()
+                .is_some_and(|d| matches!(d.node, PlanNode::Task(_)))
+        })
+    }
+
+    /// A task's workers only: a delay or buffer has its affinities alone
+    fn staff_task(&self, f: &Staffing<'_>) -> bool {
+        if !self.on_task() {
+            return false;
+        }
+        self.staff(f);
+        true
+    }
+
+    fn add_worker(&self) -> bool {
+        if !self.on_task() {
+            return false;
+        }
+        let Some(plan) = self.plan.get_untracked() else {
+            return false;
+        };
+        let asked = self.draft.with_untracked(|d| {
+            d.as_ref()
+                .map(|d| d.allocations.clone())
+                .unwrap_or_default()
+        });
+        let Some(next) = editor::next_worker(self.sync, plan, &asked) else {
+            self.sync
+                .notice
+                .set(Some("Everyone in the plan already works on it".to_string()));
+            return true;
+        };
+        self.staff(&|a, at| {
+            a.push((next.clone(), 4));
+            *at = a.len() - 1;
+        });
+        self.open_row.set(self.mode.get_untracked().worker());
+        true
+    }
+
+    fn set_status(&self, key: &str) -> bool {
+        let (Some(PlanNode::Task(task)), Some(plan)) =
+            (self.item.get_untracked(), self.plan.get_untracked())
+        else {
+            return false;
+        };
+        let now = self.sync.tenant.with_untracked(|t| {
+            let task = t.as_ref()?.plans().get(&plan)?.tasks().get(&task)?;
+            Some(task.persistent_state().status)
+        });
+        let to = match key {
+            "s" => now.map(crate::context::next),
+            "n" => Some(Status::NotStarted),
+            "i" => Some(Status::InProgress),
+            "o" => Some(Status::OnHold),
+            "c" => Some(Status::Completed),
+            "d" => Some(Status::Dropped),
+            _ => return false,
+        };
+        self.mode.set(KeyMode::Bar);
+        if let Some(to) = to {
+            crate::mine::set_status_with(self.sync, plan, task, to);
+        }
+        true
+    }
+
+    fn leave_card(&self) -> bool {
+        self.mode.set(KeyMode::Bar);
+        true
+    }
+}
+
+fn down(key: &str) -> bool {
+    matches!(key, "↓" | "j")
+}
+
+pub const STATUS_KEYS: &[Binding] = &[
+    Binding {
+        keys: &["s"],
+        also: &[],
+        about: "The next status, as the button shows",
+        run: Some(|k, key| k.set_status(key)),
+    },
+    Binding {
+        keys: &["n", "i", "o", "c", "d"],
+        also: &[],
+        about: "Not started, in progress, on hold, complete, dropped",
+        run: Some(|k, key| k.set_status(key)),
+    },
+    doc(&["escape"], "Close them"),
+];
+
+pub const WORKER_KEYS: &[Binding] = &[
+    Binding {
+        keys: &["↑", "↓"],
+        also: &["k", "j"],
+        about: "Move along them, as k and j do",
+        run: Some(|k, key| match down(key) {
+            true => k.staff_task(&|_, at| *at += 1),
+            false => k.staff_task(&|_, at| *at = at.saturating_sub(1)),
+        }),
+    },
+    Binding {
+        keys: &["←", "→"],
+        also: &["h", "l"],
+        about: "Fewer or more hours a day, as h and l do",
+        run: Some(|k, key| match matches!(key, "→" | "l") {
+            true => k.staff_task(&|a, at| hours_by(a, *at, 1)),
+            false => k.staff_task(&|a, at| hours_by(a, *at, -1)),
+        }),
+    },
+    Binding {
+        keys: &["a"],
+        also: &[],
+        about: "Add a person, their list open to search",
+        run: Some(|k, _| k.add_worker()),
+    },
+    Binding {
+        keys: &["f"],
+        also: &[],
+        about: "Add from a collection: a group, or everyone, and tags they all have",
+        run: Some(|k, _| {
+            let task = k.on_task();
+            if task {
+                k.collect.set(true);
+            }
+            task
+        }),
+    },
+    Binding {
+        keys: &["c"],
+        also: &[],
+        about: "Change who the marked one is, from its list or window",
+        run: Some(|k, _| {
+            let task = k.on_task();
+            if task {
+                k.open_row.set(k.mode.get_untracked().worker());
+            }
+            task
+        }),
+    },
+    Binding {
+        keys: &["p"],
+        also: &[],
+        about: "Add a placeholder",
+        run: Some(|k, _| {
+            k.staff_task(
+                &|a, at| match a.iter().position(|(w, _)| *w == Worker::Placeholder) {
+                    Some(there) => *at = there,
+                    None => {
+                        a.push((Worker::Placeholder, 4));
+                        *at = a.len() - 1;
+                    }
+                },
+            )
+        }),
+    },
+    Binding {
+        keys: &["delete"],
+        also: &["backspace"],
+        about: "Take the marked one away, as backspace does",
+        run: Some(|k, _| {
+            k.staff_task(&|a, at| {
+                if *at < a.len() {
+                    a.remove(*at);
+                }
+            })
+        }),
+    },
+    Binding {
+        keys: &["i"],
+        also: &[],
+        about: "Put the keys on the affinities",
+        run: Some(|k, _| match k.mode.get_untracked() {
+            KeyMode::Workers(worker) => {
+                k.mode.set(KeyMode::Affinities { worker, at: 0 });
+                true
+            }
+            _ => false,
+        }),
+    },
+    Binding {
+        keys: &["w"],
+        also: &[],
+        about: "Leave them, as escape does",
+        run: Some(|k, _| k.leave_card()),
+    },
+];
+
+pub const AFFINITY_KEYS: &[Binding] = &[
+    Binding {
+        keys: &["↑", "↓"],
+        also: &["k", "j"],
+        about: "Move along them, as k and j do",
+        run: Some(|k, key| {
+            k.mark_affinity(if down(key) { 1 } else { -1 });
+            true
+        }),
+    },
+    Binding {
+        keys: &["c"],
+        also: &[],
+        about: "Change the marked one, from its list",
+        run: Some(|k, _| {
+            k.affine.open.set(k.mode.get_untracked().affinity());
+            true
+        }),
+    },
+    Binding {
+        keys: &["a"],
+        also: &[],
+        about: "Add another, its list open to search",
+        run: Some(|k, _| {
+            k.affine.add();
+            true
+        }),
+    },
+    Binding {
+        keys: &["delete"],
+        also: &["backspace"],
+        about: "Take the marked one away, as backspace does; the next takes the place of the first",
+        run: Some(|k, _| {
+            k.remove_affinity();
+            true
+        }),
+    },
+    Binding {
+        keys: &["w"],
+        also: &[],
+        about: "Leave the card",
+        run: Some(|k, _| k.leave_card()),
+    },
+    doc(&["escape"], "Back to the workers"),
+];
 // }}}
 
 // helpers {{{
