@@ -120,9 +120,14 @@ fn improve(
     stop: Instant,
 ) -> Trial {
     let mut tried: HashSet<Flip> = HashSet::new();
+    let mut tried_sooner: Option<Overrides> = None;
     while *spent < budget && Instant::now() < stop {
-        // missed dates made more pressing is one thing to try, flips are the rest
-        let sooner = sooner(ctx, &base);
+        // missed dates made more pressing is one thing to try, flips are the rest. The same
+        // overrides would give the same schedule, so they are not tried again.
+        let sooner = sooner(ctx, &base).filter(|o| tried_sooner.as_ref() != Some(o));
+        if sooner.is_some() {
+            tried_sooner.clone_from(&sooner);
+        }
         let flips: Vec<Flip> = flips(ctx, &base)
             .into_iter()
             .filter(|flip| !tried.contains(flip))

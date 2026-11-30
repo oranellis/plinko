@@ -152,7 +152,8 @@ keeps the best of a round if it is better:
   held hours others were waiting for. A flip makes such an arc wait until the one it held up is
   placed, or gives a slot to the next best person.
 - **Sooner.** Every missed hard date counts as due sooner by the days it was missed, so the work
-  leading to it goes earlier.
+  leading to it goes earlier. While a round keeps nothing it is not tried again, as it would give
+  the same schedule, and a flip takes its place.
 
 Every try is justified (`justify.rs`): everything is pushed as late as it can go without a goal
 ending later, then placed again as early as it can go in that order, and the better of the two is
