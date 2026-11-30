@@ -58,6 +58,9 @@ pub(crate) struct Graph<'a> {
 struct Reach<'a, 'p> {
     graph: &'a Graph<'p>,
     known: HashMap<(Vertex, Option<Vertex>), bool>,
+    /// Each vertex's place in an order where it comes after everything it waits on, so nothing
+    /// leads to a vertex placed after it. Vertices on a loop have none.
+    order: HashMap<Vertex, usize>,
 }
 // }}}
 
@@ -177,19 +180,44 @@ pub(crate) fn nodes<T: PlanItem>(plan: &Plan) -> Vec<PlanNode> {
 
 // impl Reach {{{
 impl Reach<'_, '_> {
+    /// Without recursion, as a chain can be thousands of items long
     fn leads(&mut self, from: Vertex, to: Option<Vertex>) -> bool {
         if let Some(known) = self.known.get(&(from, to)) {
             return *known;
         }
-        // provisional false stops a cycle recursing for ever
-        self.known.insert((from, to), false);
-        let leads = self
-            .graph
-            .edges(from)
-            .into_iter()
-            .any(|edge| edge.from == to || edge.from.is_some_and(|u| self.leads(u, to)));
-        self.known.insert((from, to), leads);
-        leads
+        let floor = to.and_then(|to| self.order.get(&to).copied());
+        let before_floor =
+            |v: &Vertex| floor.is_some_and(|f| self.order.get(v).is_some_and(|o| *o <= f));
+        let mut seen = HashSet::new();
+        let mut stack = vec![from];
+        let mut found = false;
+        while let Some(v) = stack.pop() {
+            if found {
+                break;
+            }
+            if !seen.insert(v) {
+                continue;
+            }
+            match self.known.get(&(v, to)) {
+                Some(true) => found = true,
+                Some(false) => {}
+                // what `to` comes after cannot lead to it
+                None if before_floor(&v) => {}
+                None => {
+                    for edge in self.graph.edges(v) {
+                        found |= edge.from == to;
+                        stack.extend(edge.from);
+                    }
+                }
+            }
+        }
+        // a search that found nothing went everywhere each of them leads
+        if !found {
+            self.known
+                .extend(seen.into_iter().map(|v| ((v, to), false)));
+        }
+        self.known.insert((from, to), found);
+        found
     }
 }
 // }}}
@@ -217,9 +245,31 @@ pub fn simplified(plan: &Plan, touched: PlanNode) -> Vec<(PlanNode, Vec<PlanNode
             pending.extend(dependents.get(&v).into_iter().flatten());
         }
     }
+    let mut waiting: HashMap<Vertex, usize> = vertices
+        .iter()
+        .map(|v| (*v, graph.waits_on(*v).len()))
+        .collect();
+    let mut ready: Vec<Vertex> = vertices
+        .iter()
+        .filter(|v| waiting[*v] == 0)
+        .copied()
+        .collect();
+    let mut order = HashMap::new();
+    while let Some(v) = ready.pop() {
+        order.insert(v, order.len());
+        for next in dependents.get(&v).into_iter().flatten() {
+            if let Some(left) = waiting.get_mut(next) {
+                *left -= 1;
+                if *left == 0 {
+                    ready.push(*next);
+                }
+            }
+        }
+    }
     let mut reach = Reach {
         graph: &graph,
         known: HashMap::new(),
+        order,
     };
     let mut changed = Vec::new();
     for v in vertices.into_iter().filter(|v| affected.contains(v)) {
