@@ -214,20 +214,27 @@ async fn password(
     })
     .await;
     if set.is_none() {
+        let _ = state.handle.commands.send(Command::SessionsOfEnded(target));
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let _ = state.handle.commands.send(Command::SessionsOfEnded(target));
     if target != me {
+        let _ = state.handle.commands.send(Command::SessionsOfEnded(target));
         return StatusCode::NO_CONTENT.into_response();
     }
-    // changing your own password ends every session, so this one starts again
-    match blocking(&store, move |s| s.start_session(me)).await {
-        Some(token) => {
-            let cookie = session_cookie(&state, &token, SESSION_LIFETIME.as_secs());
-            ([cookie], StatusCode::NO_CONTENT).into_response()
-        }
-        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    // changing your own password ends every session, so this one starts again. This browser's
+    // sockets go on under it: closed, they would reconnect with the old cookie and be logged out.
+    let Some(fresh) = blocking(&store, move |s| s.start_session(me)).await else {
+        let _ = state.handle.commands.send(Command::SessionsOfEnded(me));
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let renewed = Command::SessionRenewed {
+        user: me,
+        old: token(&headers),
+        new: fresh.clone(),
+    };
+    let _ = state.handle.commands.send(renewed);
+    let cookie = session_cookie(&state, &fresh, SESSION_LIFETIME.as_secs());
+    ([cookie], StatusCode::NO_CONTENT).into_response()
 }
 // }}}
 

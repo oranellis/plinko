@@ -32,6 +32,12 @@ pub enum Command {
     Unsubscribe(Subscriber),
     SessionEnded(String),
     SessionsOfEnded(Uuid),
+    /// The user's sessions ended but for `old`, which goes on as `new`
+    SessionRenewed {
+        user: Uuid,
+        old: Option<String>,
+        new: String,
+    },
     Update {
         subscriber: Subscriber,
         request: u32,
@@ -175,6 +181,15 @@ impl Actor {
                 Command::SessionsOfEnded(user) => {
                     self.connections.retain(|_, c| c.user != user);
                 }
+                Command::SessionRenewed { user, old, new } => {
+                    self.connections.retain(|_, c| {
+                        let kept = c.user != user || old.as_ref() == Some(&c.token);
+                        if kept && c.user == user {
+                            c.token.clone_from(&new);
+                        }
+                        kept
+                    });
+                }
                 Command::Update {
                     subscriber,
                     request,
@@ -293,7 +308,10 @@ impl Actor {
         for (id, connection) in &self.connections {
             let visible = self.tenant.visible_plans(&connection.user);
             let message = if visible != before[id] {
-                self.snapshot(connection.user)
+                // a snapshot drops the schedule the client had, so the last one follows it
+                let _ = connection.out.send(self.snapshot(connection.user));
+                self.send_schedule(connection);
+                continue;
             } else if plan.is_none_or(|p| visible.contains(&p)) {
                 ServerMessage::Update {
                     seq,

@@ -399,6 +399,11 @@ async fn updates_are_applied_in_order_and_shared_with_those_who_may_see_them() {
             break;
         }
     }
+    // with the last schedule at once, as the client drops the one it had for a snapshot
+    assert!(matches!(
+        next(&mut other).await,
+        ServerMessage::Schedule { seq: 2, .. }
+    ));
 }
 // }}}
 
@@ -560,6 +565,43 @@ async fn a_burst_of_updates_ends_with_a_schedule_for_the_last() {
         next(&mut socket).await,
         ServerMessage::Schedule { seq: 10, .. }
     ) {}
+}
+// }}}
+
+// a_new_password_keeps_this_browsers_sockets_and_closes_the_others {{{
+#[tokio::test]
+async fn a_new_password_keeps_this_browsers_sockets_and_closes_the_others() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let login = post("/api/login", "")
+        .body(login_body("admin@example.com", PASSWORD))
+        .unwrap();
+    let cookie = cookie_of(&call(&server.app, login).await.1);
+    let token = cookie.strip_prefix("plinko_session=").unwrap();
+    let mut here = connect(address, token).await.unwrap();
+    let other = server.handle.store.start_session(server.admin).unwrap();
+    let mut elsewhere = connect(address, &other).await.unwrap();
+    for socket in [&mut here, &mut elsewhere] {
+        assert!(matches!(next(socket).await, ServerMessage::Snapshot { .. }));
+    }
+    let change = post("/api/password", "")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(
+            r#"{"current":"correct horse","new":"another one"}"#,
+        ))
+        .unwrap();
+    let (status, headers, _) = call(&server.app, change).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(closes(&mut elsewhere).await);
+    // this browser's socket goes on, and is the new session's: logging out of it closes it
+    send(&mut here, 1, TenantUpdateType::SetToday(today())).await;
+    assert!(answer(&mut here, 1).await.0.is_err());
+    let logout = Request::post("/api/logout")
+        .header(header::COOKIE, cookie_of(&headers))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(&server.app, logout).await.0, StatusCode::NO_CONTENT);
+    assert!(closes(&mut here).await);
 }
 // }}}
 
