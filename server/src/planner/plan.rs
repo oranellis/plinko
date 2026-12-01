@@ -58,6 +58,9 @@ pub struct Plan {
     pub(super) targets: HashMap<Uuid, Target>,
     default_availability: RuleSet<Workload>,
     scheduler_data: PlanSchedulerData,
+    /// Shown to everyone in the tenant, who can look at it and join it, not only its people
+    #[serde(default)]
+    public: bool,
 }
 
 // impl Plan{{{
@@ -78,6 +81,7 @@ impl From<NewPlan> for Plan {
             targets: HashMap::new(),
             default_availability: RuleSet::default(),
             scheduler_data: PlanSchedulerData::default(),
+            public: false,
         }
     }
 }
@@ -124,6 +128,22 @@ impl Plan {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn public(&self) -> bool {
+        self.public
+    }
+
+    /// Someone leaving the plan leaves their work to placeholders, as do the days they were
+    /// recorded working it; a task already asking for a placeholder keeps its own
+    fn unassign(&mut self, user: Uuid) {
+        let mut ids: Vec<Uuid> = self.tasks.keys().copied().collect();
+        ids.sort();
+        for id in ids {
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.hand_to_placeholder(&Worker::User(user));
+            }
+        }
     }
 
     /// The affinities of a task, delay or buffer
@@ -361,7 +381,18 @@ impl Plan {
                 self.forget_removed_defaults();
                 Ok(())
             }
+            PlanUpdate::User(Crud::Remove(id)) => {
+                if !self.users.contains_key(&id) {
+                    return Err(PlinkoError::ItemDoesNotExist(id));
+                }
+                self.unassign(id);
+                PlanUserData::apply_crud(self, Crud::Remove(id))
+            }
             PlanUpdate::User(update) => PlanUserData::apply_crud(self, update),
+            PlanUpdate::Public(public) => {
+                self.public = public;
+                Ok(())
+            }
             PlanUpdate::UserGroup(update) => PlanUserGroupData::apply_crud(self, update),
             PlanUpdate::Tag(update) => Tag::apply_crud(self, update),
             PlanUpdate::Target(update) => Target::apply_crud(self, update),

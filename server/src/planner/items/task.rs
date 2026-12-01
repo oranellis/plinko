@@ -70,6 +70,18 @@ impl Task {
         &self.name
     }
 
+    /// `worker`'s hours and record go to a placeholder, unless it asks for one already
+    pub(crate) fn hand_to_placeholder(&mut self, worker: &Worker) {
+        if let Some(hours) = self.allocations.remove(worker) {
+            self.allocations.entry(Worker::Placeholder).or_insert(hours);
+        }
+        if let Some(who) = self.actual_workers.remove(worker) {
+            self.actual_workers
+                .entry(Worker::Placeholder)
+                .or_insert(who);
+        }
+    }
+
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
     }

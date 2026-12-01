@@ -230,6 +230,17 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         Route::Plan(_, _, open) => open,
         _ => None,
     });
+    // someone not in the plan, looking at it as it is public, changes nothing in it; an admin can
+    let me_in = Memo::new(move |_| {
+        let me = sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin)));
+        let member = me.is_some_and(|(me, _)| {
+            sync.tenant
+                .with(|t| t.as_ref().is_some_and(|t| t.member_of(&plan, &me)))
+        });
+        (member, me.is_some_and(|(_, admin)| admin))
+    });
+    let member = Memo::new(move |_| me_in.get().0);
+    let can_edit = Memo::new(move |_| me_in.with(|(member, admin)| *member || *admin));
     let exists = Memo::new(move |_| {
         sync.tenant
             .with(|t| t.as_ref().is_some_and(|t| t.plans().contains_key(&plan)))
@@ -462,6 +473,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     };
     // asks about unsaved changes before switching item
     let on_open = Callback::new(move |node: PlanNode| {
+        if !can_edit.get_untracked() {
+            selected.set(Some(node));
+            return;
+        }
         if card_click(Some(node)) {
             return;
         }
@@ -503,7 +518,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 "What was being edited was deleted, so the edit is gone".to_string(),
             ));
         }
-        let open = node.get().filter(|_| tab.get() != PlanTab::Settings);
+        let open = node
+            .get()
+            .filter(|_| tab.get() != PlanTab::Settings && can_edit.get());
         let new = adding.get_untracked().map(|(_, parent)| parent);
         let next = open.and_then(|node| Draft::open(sync, plan, node, new));
         if let Some(next) = next.as_ref().filter(|d| !d.new) {
@@ -615,7 +632,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             });
         }),
         paused: Signal::derive(move || {
-            moving.with(Option::is_some) || menu.get() || tab.get() != PlanTab::Gantt
+            moving.with(Option::is_some)
+                || menu.get()
+                || tab.get() != PlanTab::Gantt
+                || !can_edit.get()
         }),
     };
     keys.listen();
@@ -765,7 +785,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         making,
     };
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        if tab.try_get_untracked() != Some(PlanTab::Gantt) {
+        if tab.try_get_untracked() != Some(PlanTab::Gantt)
+            || can_edit.try_get_untracked() != Some(true)
+        {
             return;
         }
         let Some(name) = crate::keyscope::page_key(&ev) else {
@@ -818,7 +840,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             <Show when=move || tab.get() == PlanTab::Gantt>
                                 {keeping_button("Jump to today", IconKind::Today, Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
-                            <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu />
+                            <Show when=move || can_edit.get()>
+                                <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu />
+                            </Show>
                             {keeping_button("Search", IconKind::Search, Callback::new(move |_| searching.set(true)))}
                         </Show>
                     </div>
@@ -845,16 +869,21 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 )
                             />
                         </Show>
-                        <button
-                            type="button"
-                            class="toolbar-btn"
-                            class:active=move || tab.get() == PlanTab::Settings
-                            title="Plan settings"
-                            aria-label="Plan settings"
-                            on:click=move |_| go(if tab.get_untracked() == PlanTab::Settings { PlanTab::Gantt } else { PlanTab::Settings }, None)
-                        >
-                            <Icon kind=IconKind::Settings />
-                        </button>
+                        <Show when=move || !member.get()>
+                            <button type="button" class="primary joinplan" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
+                        </Show>
+                        <Show when=move || can_edit.get()>
+                            <button
+                                type="button"
+                                class="toolbar-btn"
+                                class:active=move || tab.get() == PlanTab::Settings
+                                title="Plan settings"
+                                aria-label="Plan settings"
+                                on:click=move |_| go(if tab.get_untracked() == PlanTab::Settings { PlanTab::Gantt } else { PlanTab::Settings }, None)
+                            >
+                                <Icon kind=IconKind::Settings />
+                            </button>
+                        </Show>
                     </div>
                     </div>
                 </div>
@@ -874,7 +903,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 violation=violation
                                 on_open=on_tap
                                 on_edit=on_open
-                                editing=edits
+                                editing=if can_edit.get() { edits } else { gantt::shift::Editing::none() }
+                                readonly=!can_edit.get()
                                 selected=Signal::derive(move || chosen.get())
                                 on_toggle=on_toggle
                                 on_blank=on_blank
@@ -917,7 +947,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         // rebuilt only for another item, so it slides when docked
                         let plan_node = bar_of.get().filter(|_| !making.get());
                         let shown = making.get() || plan_node.is_some() && bar_shown.get();
-                        (tab.get() == PlanTab::Gantt && shown).then(|| view! {
+                        (tab.get() == PlanTab::Gantt && shown && can_edit.get()).then(|| view! {
                             <ContextBar
                                 plan=plan
                                 node=plan_node

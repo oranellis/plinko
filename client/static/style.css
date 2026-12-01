@@ -106,6 +106,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.star { position: absolute; top: 10px; right: 10px; background: none; padding: 2px 6px; min-height: 0; font-size: 18px; line-height: 1; color: #555; }
 button.star:hover { background: var(--raised); color: #8a7a2a; }
 button.star.on { color: #ffd600; }
+.toolbar button.joinplan { min-height: 0; padding: 6px 14px; font-size: 13px; align-self: center; }
+.cards button.join { position: absolute; right: 10px; bottom: 10px; min-height: 0; padding: 5px 12px; font-size: 13px; }
+.card span.private { justify-self: start; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 h2.section { margin: 16px 0 8px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
 .card strong { padding-right: 28px; font-size: 15px; color: var(--title); }
 .card.allcard { border-style: dashed; background: color-mix(in srgb, var(--panel) 35%, var(--bg)); place-content: center; text-align: center; }

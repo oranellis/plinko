@@ -45,6 +45,8 @@ pub enum PlanUpdate {
     Describe(PlanNode, Option<String>),
     Availability(RuleSetUpdate<Workload>),
     SchedulerData(PlanSchedulerDataPatch),
+    /// Shows the plan to everyone in the tenant, or only to its people
+    Public(bool),
 }
 
 // impl PlanUpdate {{{
@@ -148,7 +150,10 @@ impl PlanUpdate {
             PlanUpdate::Data(_, update) => update.assign_id(),
             PlanUpdate::Describe(..) => {}
             PlanUpdate::Availability(update) => update.assign_ids(),
-            PlanUpdate::User(_) | PlanUpdate::UserGroup(_) | PlanUpdate::SchedulerData(_) => {}
+            PlanUpdate::User(_)
+            | PlanUpdate::UserGroup(_)
+            | PlanUpdate::SchedulerData(_)
+            | PlanUpdate::Public(_) => {}
         }
     }
 }

@@ -47,6 +47,11 @@ pub fn AllPlans() -> impl IntoView {
         sync.tenant
             .with(|t| t.as_ref().map(|t| t.today()).unwrap_or_default())
     });
+    // the plans someone is in, or every plan for an admin, not public plans they only look at
+    let admin = Memo::new(move |_| sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin)));
+    let shows = move |t: &plinko::multitenancy::tenant::Tenant, plan: &ShortId| {
+        admin.get() || me.get().is_some_and(|me| t.member_of(plan, &me))
+    };
     let scene = Memo::new(move |_| {
         let options = view.get();
         sync.schedule.with(|schedule| {
@@ -59,6 +64,7 @@ pub fn AllPlans() -> impl IntoView {
                     let mut shown: Vec<Shown> = t
                         .plans()
                         .iter()
+                        .filter(|(id, _)| shows(t, id))
                         .map(|(id, plan)| Shown {
                             id: *id,
                             plan,
@@ -340,7 +346,13 @@ pub fn AllPlans() -> impl IntoView {
         sync.tenant.with(|t| {
             let mut ids: Vec<ShortId> = t
                 .as_ref()
-                .map(|t| t.plans().keys().copied().collect())
+                .map(|t| {
+                    t.plans()
+                        .keys()
+                        .filter(|id| shows(t, id))
+                        .copied()
+                        .collect()
+                })
                 .unwrap_or_default();
             ids.sort();
             ids

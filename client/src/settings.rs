@@ -63,6 +63,7 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
                     <AvailabilityWindow of=Availability::Plan(plan) on_close=Callback::new(move |()| hours.set(false)) />
                 </Show>
             </section>
+            <Membership plan=plan />
             <Targets plan=plan />
             <People plan=plan />
             <Affinities plan=plan />
@@ -81,6 +82,71 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
         </div>
     }
     .into_any()
+}
+// }}}
+
+// Membership {{{
+/// Whether everyone may see the plan, and leaving it or joining it
+#[component]
+fn Membership(plan: ShortId) -> impl IntoView {
+    let sync = use_sync();
+    let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin))));
+    let public = Memo::new(move |_| sync.with_plan(plan, |p| Some(p.public())).unwrap_or(false));
+    // by name, which can be left, or only through a group, which cannot from here
+    let named = Memo::new(move |_| {
+        let Some((me, _)) = me.get() else {
+            return false;
+        };
+        sync.with_plan(plan, |p| Some(p.users().contains_key(&me)))
+            .unwrap_or(false)
+    });
+    let member = Memo::new(move |_| {
+        let Some((me, _)) = me.get() else {
+            return false;
+        };
+        sync.tenant
+            .with(|t| t.as_ref().is_some_and(|t| t.member_of(&plan, &me)))
+    });
+    let admin = move || me.get().is_some_and(|(_, admin)| admin);
+    let leave = move |_| {
+        let Some((me, admin)) = me.get_untracked() else {
+            return;
+        };
+        sync.plan(plan, PlanUpdate::User(Crud::Remove(me)));
+        // a private plan goes out of sight with it
+        if !admin && !public.get_untracked() {
+            navigate(Route::Plans);
+        }
+    };
+    view! {
+        <section>
+            <h2>"Visibility"</h2>
+            <label class="check">
+                <crate::ui::Toggle
+                    on=public
+                    on_change=Callback::new(move |on: bool| sync.plan(plan, PlanUpdate::Public(on)))
+                    label="Public"
+                />
+                {move || match public.get() {
+                    true => "Public: everyone can see this plan and join it",
+                    false => "Private: only its people, and admins, can see it",
+                }}
+            </label>
+            {move || match (named.get(), member.get()) {
+                (true, _) => view! {
+                    <p class="small">"Leaving hands your work on its tasks to placeholders."</p>
+                    <button type="button" on:click=leave>"Leave Plan"</button>
+                }.into_any(),
+                (false, true) => view! {
+                    <p class="small">"You are in this plan through a group, which only the plan's people can take off."</p>
+                }.into_any(),
+                (false, false) => view! {
+                    <p class="small">{if admin() { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
+                    <button type="button" class="primary" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
+                }.into_any(),
+            }}
+        </section>
+    }
 }
 // }}}
 

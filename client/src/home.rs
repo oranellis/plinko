@@ -59,7 +59,7 @@ pub fn Home() -> impl IntoView {
     });
     let cards = use_cards();
     let quick = Memo::new(move |_| {
-        let all = cards.get();
+        let all: Vec<_> = cards.get().into_iter().filter(|c| c.member).collect();
         let starred: Vec<_> = all.iter().filter(|c| c.favourite).cloned().collect();
         if starred.is_empty() {
             all.into_iter().take(4).collect()

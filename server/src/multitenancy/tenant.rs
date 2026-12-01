@@ -250,7 +250,10 @@ impl Tenant {
                 self.default_schedule.apply_update(update)
             }
             TenantUpdateType::Favourite(plan, starred) => {
-                self.authorize_plan(u.actor, is_admin, &plan)?;
+                let public = self.plans.get(&plan).is_some_and(Plan::public);
+                if !public {
+                    self.authorize_plan(u.actor, is_admin, &plan)?;
+                }
                 let favourites = &mut self
                     .users
                     .get_mut(&u.actor)
@@ -315,7 +318,12 @@ impl Tenant {
                     .ok_or(PlinkoError::PlanDoesNotExist(id))
             }
             PlanTenantUpdate::Update(id, update) => {
-                self.authorize_plan(actor, is_admin, &id)?;
+                // anyone may join a plan shown to everyone, which is all they may do to it
+                let joining = matches!(&*update, PlanUpdate::User(Crud::Add(new)) if new.id == actor)
+                    && self.plans.get(&id).is_some_and(Plan::public);
+                if !joining {
+                    self.authorize_plan(actor, is_admin, &id)?;
+                }
                 self.ensure_plan_refs_exist(&update)?;
                 self.ensure_staffable(&id, &update)?;
                 let mut update = *update;
@@ -431,6 +439,11 @@ impl Tenant {
         allow(is_admin || self.in_plan(plan, &actor), actor)
     }
 
+    /// In the plan by name or through a group, which seeing it public is not
+    pub fn member_of(&self, plan: &ShortId, user: &Uuid) -> bool {
+        self.plans.get(plan).is_some_and(|p| self.in_plan(p, user))
+    }
+
     fn in_plan(&self, plan: &Plan, user: &Uuid) -> bool {
         plan.users().contains_key(user)
             || plan
@@ -445,7 +458,7 @@ impl Tenant {
             .get(user)
             .is_some_and(|u| u.role() == Role::Admin);
         let plans = self.plans.iter();
-        let visible = plans.filter(|(_, p)| is_admin || self.in_plan(p, user));
+        let visible = plans.filter(|(_, p)| is_admin || p.public() || self.in_plan(p, user));
         visible.map(|(id, _)| *id).collect()
     }
 

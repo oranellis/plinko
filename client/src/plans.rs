@@ -2,9 +2,9 @@
 use chrono::NaiveDate;
 use leptos::prelude::*;
 use plinko::{
-    common::short_id::ShortId,
+    common::{crud::Crud, short_id::ShortId},
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
-    planner::plan::NewPlan,
+    planner::{plan::NewPlan, plan_update::PlanUpdate, resources::user::NewPlanUser},
     protocol::Created,
 };
 
@@ -27,6 +27,9 @@ pub struct Card {
     problems: usize,
     /// Starred by the signed-in person
     pub favourite: bool,
+    /// The signed-in person is in it, so not only looking at a public plan or as an admin
+    pub member: bool,
+    pub public: bool,
 }
 
 // use_cards {{{
@@ -62,6 +65,8 @@ pub fn use_cards() -> Memo<Vec<Card>> {
                             problems: state
                                 .map_or(0, |s| s.unscheduled.len() + s.constraint_violations.len()),
                             favourite: starred.contains(plan.id()),
+                            member: me.is_some_and(|me| tenant.member_of(plan.id(), &me)),
+                            public: plan.public(),
                         }
                     })
                     .collect();
@@ -116,7 +121,11 @@ pub fn PlanCards(
                             {(card.problems > 0).then(|| view! {
                                 <span class="problem">{format!("⚠ {} need attention", card.problems)}</span>
                             })}
+                            {(!card.member && !card.public).then(|| view! { <span class="private">"Private"</span> })}
                         </a>
+                        {(!card.member).then(|| view! {
+                            <button type="button" class="join primary" on:click=move |_| join(sync, id)>"Join Plan"</button>
+                        })}
                         <button
                             type="button"
                             class="star"
@@ -135,26 +144,28 @@ pub fn PlanCards(
 }
 // }}}
 
+/// Puts the signed-in person in the plan
+pub fn join(sync: crate::sync::Sync, plan: ShortId) {
+    let Some(me) = sync.me.with_untracked(|m| m.as_ref().map(|m| m.id)) else {
+        return;
+    };
+    sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id: me })));
+}
+
 // Plans {{{
 #[component]
 pub fn Plans() -> impl IntoView {
     let cards = use_cards();
-    let favourites = Memo::new(move |_| {
-        cards.with(|c| {
-            c.iter()
-                .filter(|c| c.favourite)
-                .cloned()
-                .collect::<Vec<_>>()
+    let pick = move |keep: fn(&Card) -> bool| {
+        Memo::new(move |_| {
+            cards.with(|c| c.iter().filter(|c| keep(c)).cloned().collect::<Vec<_>>())
         })
-    });
-    let others = Memo::new(move |_| {
-        cards.with(|c| {
-            c.iter()
-                .filter(|c| !c.favourite)
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-    });
+    };
+    let mine = pick(|c| c.member);
+    let favourites = pick(|c| c.member && c.favourite);
+    let others = pick(|c| c.member && !c.favourite);
+    // public plans to join, and for an admin every plan they are not in
+    let joinable = pick(|c| !c.member);
     let creating = RwSignal::new(false);
     crate::ui::arrows_between(".page a.card");
     view! {
@@ -162,7 +173,7 @@ pub fn Plans() -> impl IntoView {
             <h1>"Plans"</h1>
             <button type="button" class="primary" on:click=move |_| creating.set(true)>"New Plan"</button>
         </div>
-        <Show when=move || cards.with(Vec::is_empty)>
+        <Show when=move || mine.with(Vec::is_empty)>
             <div class="empty">
                 <img src="plinko_logo.svg" alt="" />
                 <p class="title">"Plinko"</p>
@@ -174,7 +185,11 @@ pub fn Plans() -> impl IntoView {
             <PlanCards cards=favourites />
             <h2 class="section">"Other Plans"</h2>
         </Show>
-        <PlanCards cards=others all=cards />
+        <PlanCards cards=others all=mine />
+        <Show when=move || joinable.with(|j| !j.is_empty())>
+            <h2 class="section">"Plans You Can Join"</h2>
+            <PlanCards cards=joinable />
+        </Show>
         <Show when=move || creating.get()>
             <NewPlanForm on_close=Callback::new(move |_| creating.set(false)) />
         </Show>

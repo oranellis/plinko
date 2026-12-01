@@ -11,7 +11,7 @@ use crate::{
         parent::Parent,
         plan_buffer::{NewPlanBuffer, PlanBuffer, PlanBufferPatch},
         plan_delay::{NewPlanDelay, PlanDelay, PlanDelayPatch},
-        task::{Assignee, NewTask, Task, TaskPatch, Worker},
+        task::{NewTask, Task, TaskPatch, Worker},
         task_group::{NewTaskGroup, TaskGroup, TaskGroupPatch},
     },
     planner::plan::Plan,
@@ -170,7 +170,8 @@ impl Entity<Plan> for PlanUserData {
         }
     }
     fn in_use(plan: &Plan, id: Uuid) -> bool {
-        plan.worker_in_use(Worker::User(id)) || plan.recorded_in_use(Assignee::User(id))
+        // only before their work is handed to placeholders, which leaving does first
+        plan.worker_in_use(Worker::User(id))
     }
 }
 // }}}

@@ -903,6 +903,116 @@ fn the_clock_is_a_tenant_setting_only_admins_move() {
 }
 // }}}
 
+// a_public_plan_is_seen_by_everyone_and_joined_but_only_edited_by_its_people {{{
+#[test]
+fn a_public_plan_is_seen_by_everyone_and_joined_but_only_edited_by_its_people() {
+    let (mut tenant, root) = new_tenant();
+    let (alice, bob) = (
+        add_user(&mut tenant, root, Role::Member),
+        add_user(&mut tenant, root, Role::Member),
+    );
+    let plan = add_plan(&mut tenant, alice).unwrap();
+    let join = |who: Uuid| PlanUpdate::User(Crud::Add(NewPlanUser { id: who }));
+    // private: hidden from bob, who can neither join nor make it public
+    assert!(!tenant.visible_plans(&bob).contains(&plan));
+    assert!(plan_update(&mut tenant, bob, plan, join(bob)).is_err());
+    assert!(plan_update(&mut tenant, bob, plan, PlanUpdate::Public(true)).is_err());
+    // its people make it public
+    plan_update(&mut tenant, alice, plan, PlanUpdate::Public(true)).unwrap();
+    assert!(tenant.visible_plans(&bob).contains(&plan));
+    assert!(tenant.visible_to(&bob).plans().contains_key(&plan));
+    // bob sees it but changes nothing in it, and adds nobody else
+    assert!(add_task(&mut tenant, bob, plan).is_err());
+    let charlie = add_user(&mut tenant, root, Role::Member);
+    assert!(plan_update(&mut tenant, bob, plan, join(charlie)).is_err());
+    // until he joins
+    plan_update(&mut tenant, bob, plan, join(bob)).unwrap();
+    add_task(&mut tenant, bob, plan).unwrap();
+    // an admin edits any plan without being in it
+    plan_update(&mut tenant, alice, plan, PlanUpdate::Public(false)).unwrap();
+    assert!(!tenant.visible_plans(&charlie).contains(&plan));
+    add_task(&mut tenant, root, plan).unwrap();
+}
+// }}}
+
+// leaving_a_plan_hands_your_work_to_placeholders {{{
+#[test]
+fn leaving_a_plan_hands_your_work_to_placeholders() {
+    let (mut tenant, root) = new_tenant();
+    let alice = add_user(&mut tenant, root, Role::Member);
+    let plan = add_plan(&mut tenant, root).unwrap();
+    plan_update(
+        &mut tenant,
+        root,
+        plan,
+        PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
+    )
+    .unwrap();
+    let hours = |h: u8| Workload::new_const(h);
+    let task = |tenant: &mut Tenant, workers: HashMap<Worker, Workload>| {
+        let id = Uuid::new_v4();
+        let new = NewTask {
+            id,
+            name: "Task".to_string(),
+            parent: Parent::Plan,
+        };
+        plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Add(new))).unwrap();
+        let patch = task_patch(id, |p| p.allocations = Some(workers));
+        plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch))).unwrap();
+        id
+    };
+    let alone = task(
+        &mut tenant,
+        HashMap::from([(Worker::User(alice), hours(6))]),
+    );
+    let shared = task(
+        &mut tenant,
+        HashMap::from([
+            (Worker::User(alice), hours(6)),
+            (Worker::Placeholder, hours(2)),
+        ]),
+    );
+    // she was recorded working the first
+    let record = task_patch(alone, |p| {
+        p.actual_workers = Some(HashMap::from([(
+            Worker::User(alice),
+            Assignee::User(alice),
+        )]));
+    });
+    plan_update(
+        &mut tenant,
+        root,
+        plan,
+        PlanUpdate::Task(Crud::Update(record)),
+    )
+    .unwrap();
+    // she leaves of her own accord
+    plan_update(
+        &mut tenant,
+        alice,
+        plan,
+        PlanUpdate::User(Crud::Remove(alice)),
+    )
+    .unwrap();
+    let tasks = tenant.plans()[&plan].tasks();
+    assert!(!tenant.plans()[&plan].users().contains_key(&alice));
+    assert_eq!(
+        tasks[&alone].allocations(),
+        &HashMap::from([(Worker::Placeholder, hours(6))])
+    );
+    // who did it stays on record, on the placeholder's row
+    assert_eq!(
+        tasks[&alone].actual_workers(),
+        &HashMap::from([(Worker::Placeholder, Assignee::User(alice))])
+    );
+    // a task that asked for a placeholder already keeps its own
+    assert_eq!(
+        tasks[&shared].allocations(),
+        &HashMap::from([(Worker::Placeholder, hours(2))])
+    );
+}
+// }}}
+
 // the_name_and_time_zone_are_settings_only_admins_change {{{
 #[test]
 fn the_name_and_time_zone_are_settings_only_admins_change() {
