@@ -234,7 +234,7 @@ fn Marks(#[prop(into)] leaf: Signal<bool>) -> impl IntoView {
     view! {
         <div class="marks">
             <Show when=move || leaf.get()>
-                <span class="mark" title="Nothing waits for it"><Icon kind=IconKind::Leaf size=16 /></span>
+                <span class="mark" title="Nothing waits for it"><Icon kind=IconKind::Leaf size=20 /></span>
             </Show>
         </div>
     }
