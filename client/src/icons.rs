@@ -199,6 +199,11 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
             <path d="M3.6 12.6C4.6 10.7 6.1 9.9 8 9.9S11.4 10.7 12.4 12.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
         }
         .into_any(),
+        IconKind::Leaf => view! {
+            <path d="M3 13C3 7.5 7 3 13 3C13 8.5 8.5 13 3 13Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
+            <path d="M3 13L9.5 6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+        }
+        .into_any(),
         IconKind::Alert => view! {
             <path d="M8 2L14.5 13.5H1.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
             <line x1="8" y1="6.3" x2="8" y2="9.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
@@ -233,6 +238,7 @@ pub enum IconKind {
     AddBuffer,
     AddDelay,
     Alert,
+    Leaf,
     Person,
     Tick,
     Placeholder,

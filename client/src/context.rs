@@ -119,8 +119,6 @@ pub fn ContextBar(
             class="contextbar"
             node_ref=bar
             class:docked=move || docked.get()
-            // nothing waits for it
-            class:leaf=move || docked.get() && draft.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))
             class:fadein=node.is_none()
             style=move || match (docked.get(), at.get()) {
                 (false, Some((left, top))) => {
@@ -133,6 +131,10 @@ pub fn ContextBar(
             }
             on:click=|ev| ev.stop_propagation()
         >
+            // docked, the bar is the right of the card the item's panel makes with it
+            <Show when=move || docked.get()>
+                <Marks leaf=Signal::derive(move || draft.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) />
+            </Show>
             <Show when=move || docked.get()>
                 <Card plan=plan draft=draft probe=probe spot=spot typing=typing on_change=on_change />
             </Show>
@@ -209,16 +211,31 @@ pub fn InfoPanel(
             class="infopanel"
             class:docked=move || edited.get().is_some()
             class:gone=move || shown.with(Option::is_none)
-            // nothing waits for it
-            class:leaf=move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))
             on:click=|ev| ev.stop_propagation()
         >
+            <Show when=move || edited.get().is_none()>
+                <Marks leaf=Signal::derive(move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) />
+            </Show>
             // rebuilt for each item edited, so a new one's name is selected to type over
             {move || match edited.get() {
                 Some(_) => view! { <NameBox draft=draft on_save=on_save /> }.into_any(),
                 None => view! { <p class="infoname">{name}</p> }.into_any(),
             }}
             <Facts plan=plan of=shown />
+        </div>
+    }
+}
+// }}}
+
+// Marks {{{
+/// What is worth knowing at a glance about an item, a column of icons in the top right corner
+#[component]
+fn Marks(#[prop(into)] leaf: Signal<bool>) -> impl IntoView {
+    view! {
+        <div class="marks">
+            <Show when=move || leaf.get()>
+                <span class="mark" title="Nothing waits for it"><Icon kind=IconKind::Leaf size=14 /></span>
+            </Show>
         </div>
     }
 }
