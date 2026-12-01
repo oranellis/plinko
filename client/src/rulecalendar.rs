@@ -532,7 +532,11 @@ pub fn RuleCalendar<V: Value>(
                     <button type="button" on:click=move |_| to_today()>"Today"</button>
                 </div>
                 <div class="months" node_ref=scroller on:scroll=move |_| measure() on:keydown=on_arrow>
-                    <div class="monthspace" style=move || format!("height:{}px", f64::from(last.get() - first.get() + 1) * MONTH_HEIGHT)>
+                    <div class="monthspace" style=move || {
+                        // `first` before `last`, which is made from it (see AGENTS.md)
+                        let first = first.get();
+                        format!("height:{}px", f64::from(last.get() - first + 1) * MONTH_HEIGHT)
+                    }>
                         <For
                             each=move || { let (top, bottom) = in_view.get(); top..=bottom }
                             key=|index| *index

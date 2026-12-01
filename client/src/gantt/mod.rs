@@ -929,9 +929,10 @@ pub fn Gantt(
     let pinned = move || staged.and_then(|s| s.with_untracked(|s| s.as_ref()?.item));
     let due = StoredValue::new_local(false);
     Effect::new(move |_| {
-        // any change to these asks for one draw on the next frame. The memos made from the
-        // others come last: checked first, one would bring `staged` up to date while this effect
-        // is the observer, so its change would never mark this effect dirty.
+        // any change to these asks for one draw on the next frame. Each is tracked before what
+        // is made from it (see AGENTS.md): `scene` before `staged` and the page's `selected`,
+        // and those before `linked` and `tags`.
+        let _ = (scene.track(), staged.map(|s| s.track()));
         let hovered = hover.get();
         let (dragging, shifted) = (drag.get().is_some(), shift.get());
         let _ = (
@@ -941,9 +942,7 @@ pub fn Gantt(
             flash.track(),
             today.track(),
             nearby.track(),
-            scene.track(),
             canvas.track(),
-            staged.map(|s| s.track()),
             spot.map(|s| s.track()),
             gripped_by_page.map(|h| h.track()),
             moving.map(|m| m.track()),

@@ -538,6 +538,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let (typing, statuses) = (session.typing(), session.statuses());
     Effect::new(move |_| {
         added.track();
+        // before `node`, which is made from it (see AGENTS.md)
+        open.track();
         // the edited item vanishing while open means someone else deleted it
         let edited = draft.with_untracked(|d| d.as_ref().filter(|d| !d.new).map(|d| d.node));
         if edited.is_some_and(|e| node.get().is_none() && open.get() == Some(e.id())) {

@@ -161,13 +161,14 @@ fn Membership(plan: ShortId) -> impl IntoView {
                     false => "Private: only its people, and admins, can see it",
                 }}
             </label>
-            {move || match member.get() {
-                true => view! {
+            // `me`, through `admin`, before `member`, which is made from it (see AGENTS.md)
+            {move || match (admin(), member.get()) {
+                (_, true) => view! {
                     <p class="small">"Leaving hands your work on its tasks to placeholders."</p>
                     <button type="button" on:click=leave>"Leave Plan"</button>
                 }.into_any(),
-                false => view! {
-                    <p class="small">{if admin() { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
+                (admin, false) => view! {
+                    <p class="small">{if admin { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
                     <button type="button" class="primary" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
                 }.into_any(),
             }}
