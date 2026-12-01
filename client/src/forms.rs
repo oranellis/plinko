@@ -14,8 +14,6 @@ use uuid::Uuid;
 pub fn worker_value(worker: &Worker) -> String {
     match worker {
         Worker::User(id) => format!("user:{id}"),
-        Worker::Tag(id) => format!("tag:{id}"),
-        Worker::UserGroup(id) => format!("group:{id}"),
         Worker::Placeholder => "placeholder".to_string(),
         Worker::Collection(c) => {
             let group = c.group.map(|g| g.to_string()).unwrap_or_default();
@@ -41,12 +39,7 @@ pub fn parse_worker(text: &str) -> Option<Worker> {
         return Some(Worker::Collection(Collection::new(group, tags?)));
     }
     let id = Uuid::parse_str(rest).ok()?;
-    match kind {
-        "user" => Some(Worker::User(id)),
-        "tag" => Some(Worker::Tag(id)),
-        "group" => Some(Worker::UserGroup(id)),
-        _ => None,
-    }
+    (kind == "user").then_some(Worker::User(id))
 }
 
 /// What a worker is called: a person's name, or a collection's group, Everyone without one, and
@@ -73,8 +66,6 @@ pub fn worker_label(tenant: &Tenant, worker: &Worker) -> String {
             .map_or("Someone", |u| u.name())
             .to_string(),
         Worker::Placeholder => "Placeholder".to_string(),
-        Worker::Tag(id) => tag(id),
-        Worker::UserGroup(id) => group(id),
         Worker::Collection(c) => {
             let mut label = c.group.as_ref().map_or("Everyone".to_string(), group);
             let tags: Vec<String> = c.tags.iter().map(tag).collect();
@@ -110,8 +101,6 @@ mod tests {
     fn what_a_select_picks_is_read_back() {
         for worker in [
             Worker::User(id()),
-            Worker::Tag(id()),
-            Worker::UserGroup(id()),
             Worker::Placeholder,
             Worker::Collection(Collection::new(None, [])),
             Worker::Collection(Collection::new(Some(id()), [id(), Uuid::nil()])),

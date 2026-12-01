@@ -19,10 +19,7 @@ use plinko::{
         parent::Parent,
         task::{self, Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
-    planner::resources::{
-        tag::NewTag,
-        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch},
-    },
+    planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{
         plan::{NewPlan, Plan},
         plan_update::PlanUpdate,
@@ -387,86 +384,6 @@ fn workers_that_need_one_person_twice_are_not_saved() {
     let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: bob }));
     plan_update(&mut tenant, root, plan, join).unwrap();
     staff(&mut tenant, vec![Worker::User(alice), tagged]).unwrap();
-}
-// }}}
-
-// old_tags_and_groups_become_the_tenants {{{
-#[test]
-fn old_tags_and_groups_become_the_tenants() {
-    let (mut tenant, root) = new_tenant();
-    let (alice, bob) = (
-        add_user(&mut tenant, root, Role::Member),
-        add_user(&mut tenant, root, Role::Member),
-    );
-    let team = add_group(&mut tenant, root, None, &[bob]).unwrap();
-    let (first, second) = (
-        add_plan(&mut tenant, root).unwrap(),
-        add_plan(&mut tenant, root).unwrap(),
-    );
-    // as saved before tags were the tenant's: a tag of the same name in each plan
-    let old = |tenant: &mut Tenant, plan, update| {
-        let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
-        let time = DateTime::from_timestamp(0, 0).unwrap();
-        let logged = TenantUpdate {
-            time,
-            actor: root,
-            update_type: update,
-        };
-        tenant.apply_logged(logged).unwrap();
-    };
-    let tags = [Uuid::from_u128(1), Uuid::from_u128(2)];
-    let mut tasks = Vec::new();
-    for (plan, tag) in [first, second].into_iter().zip(tags) {
-        let new = NewTag {
-            id: tag,
-            name: format!(" Design{} ", if tag == tags[0] { "" } else { " " }),
-        };
-        old(&mut tenant, plan, PlanUpdate::Tag(Crud::Add(new)));
-        old(
-            &mut tenant,
-            plan,
-            PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
-        );
-        let tagged = PlanUserDataPatch {
-            id: alice,
-            tags: Some([tag].into()),
-        };
-        old(&mut tenant, plan, PlanUpdate::User(Crud::Update(tagged)));
-        old(
-            &mut tenant,
-            plan,
-            PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id: team })),
-        );
-        let task = add_task_for_placeholder(&mut tenant, root, plan);
-        let patch = task_patch(task, |p| {
-            p.allocations = Some(HashMap::from([
-                (Worker::Tag(tag), Workload::new_const(4)),
-                (Worker::UserGroup(team), Workload::new_const(4)),
-            ]));
-        });
-        old(&mut tenant, plan, PlanUpdate::Task(Crud::Update(patch)));
-        tasks.push((plan, task));
-    }
-
-    assert!(tenant.migrate());
-    assert!(!tenant.migrate());
-    // one tag, kept under the first id
-    assert_eq!(tenant.tags().keys().collect::<Vec<_>>(), [&tags[0]]);
-    assert_eq!(tenant.users()[&alice].tags(), &HashSet::from([tags[0]]));
-    for (plan, task) in tasks {
-        let plan = &tenant.plans()[&plan];
-        assert!(plan.tags().is_empty() && plan.user_groups().is_empty());
-        assert!(plan.users().values().all(|u| u.tags().is_empty()));
-        // whoever the group gave the plan is in it
-        assert!(plan.users().contains_key(&bob));
-        let mut asked: Vec<Worker> = plan.tasks()[&task].allocations().keys().cloned().collect();
-        asked.sort_by_key(|w| format!("{w:?}"));
-        let expected = [
-            Worker::Collection(Collection::new(None, [tags[0]])),
-            Worker::Collection(Collection::new(Some(team), [])),
-        ];
-        assert!(expected.iter().all(|w| asked.contains(w)), "{asked:?}");
-    }
 }
 // }}}
 

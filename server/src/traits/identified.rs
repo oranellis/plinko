@@ -19,7 +19,7 @@ use crate::{
         data_block::{DataBlockPatch, Link, NewDataBlock, TodoItem},
         tag::{NewTag, TagPatch},
         target::{NewTarget, TargetPatch},
-        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch, PlanUserGroupPatch},
+        user::{NewPlanUser, PlanUserDataPatch},
     },
 };
 // }}}
@@ -67,8 +67,6 @@ identified!(
     TargetPatch,
     NewPlanUser,
     PlanUserDataPatch,
-    NewPlanUserGroup,
-    PlanUserGroupPatch,
     NewTenantLoginUser,
     TenantLoginUserPatch,
     NewTenantUserGroup,

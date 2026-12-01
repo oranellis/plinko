@@ -26,21 +26,13 @@ use crate::{
     planner::resources::{
         affinity::{Affinity, ItemAffinities},
         data_block::DataBlock,
-        tag::Tag,
         target::Target,
-        user::{PlanUserData, PlanUserGroupData},
+        user::PlanUserData,
     },
     planner::{graph, plan_entity::PlanItem, plan_update::PlanUpdate},
     traits::{entity::Entity, patch::Patchable},
 };
 // }}}
-
-/// See `Plan::take_old_people`
-pub(crate) struct OldPeople {
-    pub tags: Vec<Tag>,
-    pub tagged: Vec<(Uuid, HashSet<Uuid>)>,
-    pub groups: Vec<Uuid>,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -52,14 +44,11 @@ pub struct Plan {
     pub(super) plan_buffers: HashMap<Uuid, PlanBuffer>,
     pub(super) plan_delays: HashMap<Uuid, PlanDelay>,
     pub(super) users: HashMap<Uuid, PlanUserData>,
-    pub(super) user_groups: HashMap<Uuid, PlanUserGroupData>,
-    pub(super) tags: HashMap<Uuid, Tag>,
     pub(super) affinities: HashMap<Uuid, Affinity>,
     pub(super) targets: HashMap<Uuid, Target>,
     default_availability: RuleSet<Workload>,
     scheduler_data: PlanSchedulerData,
     /// Shown to everyone in the tenant, who can look at it and join it, not only its people
-    #[serde(default)]
     public: bool,
 }
 
@@ -75,8 +64,6 @@ impl From<NewPlan> for Plan {
             plan_buffers: HashMap::new(),
             plan_delays: HashMap::new(),
             users: HashMap::new(),
-            user_groups: HashMap::new(),
-            tags: HashMap::new(),
             affinities: HashMap::new(),
             targets: HashMap::new(),
             default_availability: RuleSet::default(),
@@ -87,41 +74,6 @@ impl From<NewPlan> for Plan {
 }
 
 impl Plan {
-    /// Takes what the plan kept before tags were the tenant's and groups were asked for by
-    /// collection: its tags, who had which, and the groups it took people from
-    pub(crate) fn take_old_people(&mut self) -> OldPeople {
-        let mut tags: Vec<Tag> = self.tags.drain().map(|(_, t)| t).collect();
-        tags.sort_by_key(|t| *t.id());
-        let mut groups: Vec<Uuid> = self.user_groups.drain().map(|(id, _)| id).collect();
-        groups.sort();
-        let tagged = self
-            .users
-            .iter_mut()
-            .map(|(id, u)| (*id, u.take_tags()))
-            .filter(|(_, t)| !t.is_empty())
-            .collect();
-        OldPeople {
-            tags,
-            tagged,
-            groups,
-        }
-    }
-
-    pub(crate) fn add_users(&mut self, ids: impl IntoIterator<Item = Uuid>) {
-        for id in ids {
-            self.users.entry(id).or_default();
-        }
-    }
-
-    /// Every task's workers as `f` makes them, and whether any changed
-    pub(crate) fn map_workers(&mut self, f: impl Fn(&Worker) -> Worker) -> bool {
-        let mut changed = false;
-        for task in self.tasks.values_mut() {
-            changed |= task.map_workers(&f);
-        }
-        changed
-    }
-
     pub fn id(&self) -> &ShortId {
         &self.id
     }
@@ -180,10 +132,6 @@ impl Plan {
         &self.users
     }
 
-    pub fn user_groups(&self) -> &HashMap<Uuid, PlanUserGroupData> {
-        &self.user_groups
-    }
-
     pub fn affinities(&self) -> &HashMap<Uuid, Affinity> {
         &self.affinities
     }
@@ -191,10 +139,6 @@ impl Plan {
     /// No targets means the whole plan's end is the target
     pub fn targets(&self) -> &HashMap<Uuid, Target> {
         &self.targets
-    }
-
-    pub fn tags(&self) -> &HashMap<Uuid, Tag> {
-        &self.tags
     }
 
     /// Availability of placeholder users
@@ -234,9 +178,7 @@ impl Plan {
 
     fn ensure_worker_exists(&self, worker: &Worker) -> PlinkoResult<()> {
         let (id, exists) = match worker {
-            Worker::Tag(id) => (id, self.tags.contains_key(id)),
             Worker::User(id) => (id, self.users.contains_key(id)),
-            Worker::UserGroup(id) => (id, self.user_groups.contains_key(id)),
             // its group and tags are the tenant's, checked there
             Worker::Placeholder | Worker::Collection(_) => return Ok(()),
         };
@@ -393,8 +335,6 @@ impl Plan {
                 self.public = public;
                 Ok(())
             }
-            PlanUpdate::UserGroup(update) => PlanUserGroupData::apply_crud(self, update),
-            PlanUpdate::Tag(update) => Tag::apply_crud(self, update),
             PlanUpdate::Target(update) => Target::apply_crud(self, update),
             PlanUpdate::Affinity(update) => Affinity::apply_crud(self, update),
             PlanUpdate::AffinityRules(id, update) => self
@@ -509,18 +449,6 @@ impl Plan {
         Ok(())
     }
 
-    /// Plans saved with a single default start wait for it in the new list
-    pub(crate) fn migrate_defaults(&mut self) -> bool {
-        let data = &mut self.scheduler_data;
-        let Some(start) = data.default_start.take() else {
-            return false;
-        };
-        if data.default_dependencies.is_empty() {
-            data.default_dependencies.push(start);
-        }
-        true
-    }
-
     pub fn get_node_dependencies(&self, node: &Uuid) -> PlinkoResult<&[PlanNode]> {
         let node = self
             .node(node)
@@ -542,17 +470,11 @@ impl Plan {
 pub struct PlanSchedulerData {
     priority: i32,
     /// What items added in the default place wait for, tried in order
-    #[serde(default)]
     default_dependencies: Vec<PlanNode>,
     /// What waits for items added in the default place, tried in order
-    #[serde(default)]
     default_dependents: Vec<PlanNode>,
     /// Where items added at the top level go
-    #[serde(default)]
     default_group: Option<Uuid>,
-    /// Old plans only, moved into `default_dependencies` on load
-    #[serde(default, skip_serializing)]
-    default_start: Option<PlanNode>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -601,9 +523,6 @@ impl Patchable<PlanSchedulerDataPatch> for PlanSchedulerData {
             nodes.into_iter().filter(|n| seen.insert(*n)).collect()
         };
         crate::traits::patch::take!(self, patch; default_dependencies => unique, default_dependents => unique, default_group);
-        if let Some(start) = patch.default_start {
-            self.default_dependencies = start.into_iter().collect();
-        }
         Ok(())
     }
 }
@@ -623,12 +542,5 @@ pub struct PlanSchedulerDataPatch {
         with = "double_option"
     )]
     pub default_group: Option<Option<Uuid>>,
-    /// Old records only, the single default start; replaces `default_dependencies`
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "double_option"
-    )]
-    pub default_start: Option<Option<PlanNode>>,
 }
 // }}}

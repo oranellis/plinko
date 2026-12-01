@@ -380,18 +380,6 @@ fn deleting_an_item_takes_it_off_the_defaults() {
 }
 
 #[test]
-fn an_old_default_start_becomes_the_first_default_dependency() {
-    let mut plan = new_plan();
-    let a = PlanNode::Task(add_task(&mut plan, Parent::Plan));
-    let old = PlanSchedulerDataPatch {
-        default_start: Some(Some(a)),
-        ..Default::default()
-    };
-    plan.apply_update(PlanUpdate::SchedulerData(old)).unwrap();
-    assert_eq!(plan.scheduler_data().default_dependencies(), &[a]);
-}
-
-#[test]
 fn removing_an_item_joins_what_was_before_to_what_was_after() {
     let mut plan = new_plan();
     let ids: Vec<Uuid> = (0..4).map(|_| add_task(&mut plan, Parent::Plan)).collect();

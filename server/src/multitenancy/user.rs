@@ -20,10 +20,8 @@ pub struct TenantLoginUser {
     email: String,
     role: Role,
     pub(super) availability: RuleSet<Workload>,
-    #[serde(default)]
     pub(super) favourites: HashSet<ShortId>,
     /// The tenant's tags this person has
-    #[serde(default)]
     pub(super) tags: HashSet<Uuid>,
 }
 
@@ -126,7 +124,6 @@ pub struct TenantLoginUserPatch {
     pub name: Option<String>,
     pub email: Option<String>,
     pub role: Option<Role>,
-    #[serde(default)]
     pub tags: Option<HashSet<Uuid>>,
 }
 // }}}

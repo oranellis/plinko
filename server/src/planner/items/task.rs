@@ -31,7 +31,6 @@ pub struct Task {
     /// Hours per day
     allocations: HashMap<Worker, Workload>,
     /// Only worked on days every one of them allows
-    #[serde(default)]
     affinities: ItemAffinities,
     /// Filled in when the task starts, by default with whoever was last scheduled. Slots without
     /// an entry fall back to the scheduler's choice, or the named user.
@@ -44,27 +43,6 @@ pub struct Task {
 // impl Task {{{
 impl Task {
     core_accessors!();
-
-    /// Gives every worker it asks for or has recorded as `f` makes it, and whether any changed
-    pub(crate) fn map_workers(&mut self, f: impl Fn(&Worker) -> Worker) -> bool {
-        let mut changed = false;
-        let mut mapped = |w: &Worker| {
-            let to = f(w);
-            changed |= to != *w;
-            to
-        };
-        self.allocations = self
-            .allocations
-            .iter()
-            .map(|(w, h)| (mapped(w), *h))
-            .collect();
-        self.actual_workers = self
-            .actual_workers
-            .iter()
-            .map(|(w, a)| (mapped(w), *a))
-            .collect();
-        changed
-    }
 
     pub fn name(&self) -> &str {
         &self.name
@@ -149,11 +127,11 @@ impl Patchable<TaskPatch> for Task {
         }
 
         crate::traits::patch::take!(self.core, patch; parent, dependencies => PlanNode::merged);
-        crate::traits::patch::take!(self, patch; name, duration, time_constraint, allocations => current);
+        crate::traits::patch::take!(self, patch; name, duration, time_constraint, allocations => normalised);
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }
-        crate::traits::patch::take!(self, patch; actual_workers => current, persistent_state);
+        crate::traits::patch::take!(self, patch; actual_workers => normalised, persistent_state);
         Ok(())
     }
 }
@@ -197,11 +175,7 @@ pub enum Status {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Worker {
-    /// Read from old data only, and made a collection of the tag when applied
-    Tag(Uuid),
     User(Uuid),
-    /// Read from old data only, and made a collection of the group when applied
-    UserGroup(Uuid),
     /// Always free, available per the plan's default availability
     Placeholder,
     Collection(Collection),
@@ -225,19 +199,20 @@ impl Collection {
 }
 
 impl Worker {
-    /// What the old kinds of worker are now
-    pub fn current(self) -> Self {
+    /// A collection's tags in order without repeats, so equal ones are one worker
+    pub fn normalised(self) -> Self {
         match self {
-            Worker::Tag(tag) => Worker::Collection(Collection::new(None, [tag])),
-            Worker::UserGroup(group) => Worker::Collection(Collection::new(Some(group), [])),
             Worker::Collection(c) => Worker::Collection(Collection::new(c.group, c.tags)),
             other => other,
         }
     }
 }
 
-fn current<V>(workers: HashMap<Worker, V>) -> HashMap<Worker, V> {
-    workers.into_iter().map(|(w, v)| (w.current(), v)).collect()
+fn normalised<V>(workers: HashMap<Worker, V>) -> HashMap<Worker, V> {
+    workers
+        .into_iter()
+        .map(|(w, v)| (w.normalised(), v))
+        .collect()
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -256,7 +231,6 @@ pub struct TaskPatch {
     pub time_constraint: Option<NodeConstraint>,
     pub dependencies: Option<Vec<PlanNode>>,
     pub allocations: Option<HashMap<Worker, Workload>>,
-    #[serde(default)]
     pub affinities: Option<ItemAffinitiesPatch>,
     pub actual_workers: Option<HashMap<Worker, Assignee>>,
     pub persistent_state: Option<PersistentState>,

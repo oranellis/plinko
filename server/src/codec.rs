@@ -1,5 +1,5 @@
-//! Wire and storage format: MessagePack with field names, so fields added later with a default
-//! still read old data, and with non-string map keys, which `HashMap<Worker, Workload>` needs.
+//! Wire and storage format: MessagePack with field names, and with non-string map keys, which
+//! `HashMap<Worker, Workload>` needs.
 
 // modules {{{
 use serde::{Serialize, de::DeserializeOwned};
@@ -38,7 +38,7 @@ mod tests {
             duration: Some(3),
             allocations: Some(HashMap::from([
                 (Worker::Placeholder, Workload::new_const(4)),
-                (Worker::Tag(Uuid::new_v4()), Workload::new_const(8)),
+                (Worker::User(Uuid::new_v4()), Workload::new_const(8)),
             ])),
             ..Default::default()
         }

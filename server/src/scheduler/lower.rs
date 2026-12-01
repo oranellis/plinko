@@ -497,7 +497,7 @@ impl Lowering<'_> {
                 (Some(who), _) => self.row(*who).into_iter().collect(),
                 (None, Worker::User(user)) => self.row(Assignee::User(*user)).into_iter().collect(),
                 (None, Worker::Placeholder) => vec![self.plan_row()],
-                (None, Worker::Tag(_) | Worker::UserGroup(_) | Worker::Collection(_)) => {
+                (None, Worker::Collection(_)) => {
                     let people = self.eligible(&worker).into_iter();
                     let mut rows: Vec<RowId> =
                         people.filter_map(|u| self.row(Assignee::User(u))).collect();
@@ -547,7 +547,6 @@ impl Lowering<'_> {
     fn eligible(&self, worker: &Worker) -> Vec<Uuid> {
         match worker {
             Worker::Collection(c) => self.tenant.collection_members(self.plan, c),
-            Worker::Tag(_) | Worker::UserGroup(_) => self.eligible(&worker.clone().current()),
             Worker::User(_) | Worker::Placeholder => Vec::new(),
         }
     }
@@ -575,10 +574,8 @@ fn items<T: PlanItem>(plan: &Plan) -> Vec<(PlanNode, Item)> {
 fn worker_key(worker: &Worker) -> (u8, Uuid, Vec<Uuid>) {
     match worker {
         Worker::User(id) => (0, *id, Vec::new()),
-        Worker::Tag(id) => (1, *id, Vec::new()),
-        Worker::UserGroup(id) => (2, *id, Vec::new()),
-        Worker::Placeholder => (3, Uuid::nil(), Vec::new()),
-        Worker::Collection(c) => (4, c.group.unwrap_or_default(), c.tags.clone()),
+        Worker::Placeholder => (1, Uuid::nil(), Vec::new()),
+        Worker::Collection(c) => (2, c.group.unwrap_or_default(), c.tags.clone()),
     }
 }
 // }}}

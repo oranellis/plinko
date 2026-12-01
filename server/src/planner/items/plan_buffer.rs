@@ -19,7 +19,6 @@ pub struct PlanBuffer {
     core: ItemCore,
     set_start_day: Option<NaiveDate>,
     duration: u32,
-    #[serde(default)]
     affinities: ItemAffinities,
 }
 
@@ -91,7 +90,6 @@ pub struct PlanBufferPatch {
     )]
     pub set_start_day: Option<Option<NaiveDate>>,
     pub duration: Option<u32>,
-    #[serde(default)]
     pub affinities: Option<ItemAffinitiesPatch>,
 }
 // }}}

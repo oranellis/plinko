@@ -19,9 +19,8 @@ use crate::{
     planner::resources::{
         affinity::{AffinityPatch, NewAffinity},
         data_block::{DataBlockPatch, NewDataBlock},
-        tag::{NewTag, TagPatch},
         target::{NewTarget, TargetPatch},
-        user::{NewPlanUser, NewPlanUserGroup, PlanUserDataPatch, PlanUserGroupPatch},
+        user::{NewPlanUser, PlanUserDataPatch},
     },
 };
 // }}}
@@ -34,8 +33,6 @@ pub enum PlanUpdate {
     PlanBuffer(Crud<NewPlanBuffer, PlanBufferPatch>),
     PlanDelay(Crud<NewPlanDelay, PlanDelayPatch>),
     User(Crud<NewPlanUser, PlanUserDataPatch>),
-    UserGroup(Crud<NewPlanUserGroup, PlanUserGroupPatch>),
-    Tag(Crud<NewTag, TagPatch>),
     Target(Crud<NewTarget, TargetPatch>),
     Affinity(Crud<NewAffinity, AffinityPatch>),
     AffinityRules(Uuid, RuleSetUpdate<bool>),
@@ -134,7 +131,7 @@ impl PlanUpdate {
         }
     }
 
-    /// Users and user groups keep their ids, as they are existing tenant ones
+    /// Users keep their ids, as they are existing tenant ones
     pub fn assign_ids(&mut self) {
         match self {
             PlanUpdate::Task(update) => update.assign_id(),
@@ -142,7 +139,6 @@ impl PlanUpdate {
             PlanUpdate::Milestone(update) => update.assign_id(),
             PlanUpdate::PlanBuffer(update) => update.assign_id(),
             PlanUpdate::PlanDelay(update) => update.assign_id(),
-            PlanUpdate::Tag(update) => update.assign_id(),
             PlanUpdate::Target(update) => update.assign_id(),
             PlanUpdate::Affinity(update) => update.assign_id(),
             PlanUpdate::AffinityRules(_, update) => update.assign_ids(),
@@ -150,10 +146,7 @@ impl PlanUpdate {
             PlanUpdate::Data(_, update) => update.assign_id(),
             PlanUpdate::Describe(..) => {}
             PlanUpdate::Availability(update) => update.assign_ids(),
-            PlanUpdate::User(_)
-            | PlanUpdate::UserGroup(_)
-            | PlanUpdate::SchedulerData(_)
-            | PlanUpdate::Public(_) => {}
+            PlanUpdate::User(_) | PlanUpdate::SchedulerData(_) | PlanUpdate::Public(_) => {}
         }
     }
 }

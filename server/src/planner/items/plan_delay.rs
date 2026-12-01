@@ -19,7 +19,6 @@ pub struct PlanDelay {
     core: ItemCore,
     name: Option<String>,
     duration: u32,
-    #[serde(default)]
     affinities: ItemAffinities,
 }
 
@@ -96,7 +95,6 @@ pub struct PlanDelayPatch {
     pub parent: Option<Parent>,
     pub dependencies: Option<Vec<PlanNode>>,
     pub duration: Option<u32>,
-    #[serde(default)]
     pub affinities: Option<ItemAffinitiesPatch>,
 }
 // }}}

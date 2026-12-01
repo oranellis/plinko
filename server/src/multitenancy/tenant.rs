@@ -21,7 +21,7 @@ use crate::{
     },
     planner::{
         items::task::{Assignee, Collection, Status, Worker},
-        plan::{OldPeople, Plan},
+        plan::Plan,
         plan_update::PlanUpdate,
         resources::{tag::Tag, user::NewPlanUser},
     },
@@ -49,7 +49,6 @@ pub struct Tenant {
     today: NaiveDate,
     pub(super) users: HashMap<Uuid, TenantLoginUser>,
     pub(super) user_groups: HashMap<Uuid, TenantUserGroup>,
-    #[serde(default)]
     pub(super) tags: HashMap<Uuid, Tag>,
     #[serde(skip)]
     volatile: HashMap<Uuid, TenantUserVolatileState>,
@@ -66,7 +65,6 @@ pub struct Tenant {
     hints: Hints,
     pub(super) plans: HashMap<ShortId, Plan>,
     pub(super) default_schedule: RuleSet<Workload>,
-    #[serde(default)]
     time_zone: Option<String>,
 }
 
@@ -439,17 +437,13 @@ impl Tenant {
         allow(is_admin || self.in_plan(plan, &actor), actor)
     }
 
-    /// In the plan by name or through a group, which seeing it public is not
+    /// In the plan, which seeing it public is not
     pub fn member_of(&self, plan: &ShortId, user: &Uuid) -> bool {
         self.plans.get(plan).is_some_and(|p| self.in_plan(p, user))
     }
 
     fn in_plan(&self, plan: &Plan, user: &Uuid) -> bool {
         plan.users().contains_key(user)
-            || plan
-                .user_groups()
-                .keys()
-                .any(|g| self.group_members(*g).contains(user))
     }
 
     pub fn visible_plans(&self, user: &Uuid) -> HashSet<ShortId> {
@@ -508,7 +502,10 @@ impl Tenant {
         // workers left as they were, with only their hours changed, are not new
         let was = plan.tasks().get(&patch.id).map(|t| t.allocations());
         let unchanged = was.is_some_and(|was| {
-            was.len() == asked.len() && asked.keys().all(|w| was.contains_key(&w.clone().current()))
+            was.len() == asked.len()
+                && asked
+                    .keys()
+                    .all(|w| was.contains_key(&w.clone().normalised()))
         });
         if unchanged {
             return Ok(());
@@ -521,15 +518,8 @@ impl Tenant {
 
     fn ensure_plan_refs_exist(&self, update: &PlanUpdate) -> PlinkoResult<()> {
         let missing = match update {
-            // tags and the groups a plan took people from are the tenant's now
-            PlanUpdate::Tag(_) | PlanUpdate::UserGroup(_) if !self.logged => {
-                return Err(PlinkoError::Forbidden(Uuid::nil()));
-            }
             PlanUpdate::User(Crud::Add(new)) => {
                 Some(new.id).filter(|id| !self.users.contains_key(id))
-            }
-            PlanUpdate::UserGroup(Crud::Add(new)) => {
-                Some(new.id).filter(|id| !self.user_groups.contains_key(id))
             }
             PlanUpdate::Task(Crud::Update(patch)) => {
                 let recorded = patch.actual_workers.iter().flat_map(|w| w.values());
@@ -539,8 +529,7 @@ impl Tenant {
                         _ => None,
                     })
                     .next();
-                // what a collection asks for is the tenant's, and old kinds of worker are not
-                // sent any more
+                // what a collection asks for is the tenant's
                 let workers = patch.allocations.iter().flat_map(|a| a.keys());
                 let missing_collection = workers
                     .filter(|_| !self.logged)
@@ -551,7 +540,6 @@ impl Tenant {
                             .or_else(|| {
                                 c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()
                             }),
-                        Worker::Tag(id) | Worker::UserGroup(id) => Some(*id),
                         Worker::User(id) => Some(*id).filter(|id| !self.users.contains_key(id)),
                         Worker::Placeholder => None,
                     })
@@ -654,7 +642,7 @@ impl Tenant {
             .and_then(|p| p.tasks.get(&patch.id));
         // the schedule can be from before the workers changed, so only those still asked for
         let asked: Vec<Worker> = match (&patch.allocations, task) {
-            (Some(asked), _) => asked.keys().cloned().map(Worker::current).collect(),
+            (Some(asked), _) => asked.keys().cloned().map(Worker::normalised).collect(),
             (None, Some(task)) => task.allocations().keys().cloned().collect(),
             (None, None) => Vec::new(),
         };
@@ -708,66 +696,6 @@ impl Tenant {
         }
     }
 
-    /// Includes the members of groups below it
-    /// Moves what plans kept before tags were the tenant's and groups were asked for by
-    /// collection. Tags of the same name are one, under the lowest id. People a plan took
-    /// through a group join the plan, so the same people can still be asked. Tag and group
-    /// workers become collections. Returns whether anything changed.
-    pub fn migrate(&mut self) -> bool {
-        let mut names: HashMap<String, Uuid> = self
-            .tags
-            .values()
-            .map(|t| (t.name().trim().to_lowercase(), *t.id()))
-            .collect();
-        let mut renamed: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut ids: Vec<ShortId> = self.plans.keys().copied().collect();
-        ids.sort();
-        let olds: Vec<(ShortId, OldPeople)> = ids
-            .iter()
-            .filter_map(|id| Some((*id, self.plans.get_mut(id)?.take_old_people())))
-            .collect();
-        let mut tags: Vec<&Tag> = olds.iter().flat_map(|(_, old)| &old.tags).collect();
-        tags.sort_by_key(|t| *t.id());
-        let mut changed = !tags.is_empty();
-        for tag in tags {
-            let key = tag.name().trim().to_lowercase();
-            let kept = *names.entry(key).or_insert(*tag.id());
-            renamed.insert(*tag.id(), kept);
-            self.tags.entry(kept).or_insert_with(|| tag.clone());
-        }
-        for (id, old) in olds {
-            for (user, tags) in old.tagged {
-                changed = true;
-                if let Some(user) = self.users.get_mut(&user) {
-                    user.tags
-                        .extend(tags.iter().map(|t| *renamed.get(t).unwrap_or(t)));
-                }
-            }
-            let joining: HashSet<Uuid> = old
-                .groups
-                .iter()
-                .flat_map(|g| self.group_members(*g))
-                .filter(|u| self.users.contains_key(u))
-                .collect();
-            changed |= !old.groups.is_empty();
-            if let Some(plan) = self.plans.get_mut(&id) {
-                plan.add_users(joining);
-            }
-        }
-        let current = |w: &Worker| match w.clone().current() {
-            Worker::Collection(c) => {
-                let mapped = c.tags.iter().map(|t| *renamed.get(t).unwrap_or(t));
-                Worker::Collection(Collection::new(c.group, mapped))
-            }
-            other => other,
-        };
-        for plan in self.plans.values_mut() {
-            changed |= plan.map_workers(current);
-            changed |= plan.migrate_defaults();
-        }
-        changed
-    }
-
     /// Whether each of `workers` can have someone of their own in `plan`, as nobody works a
     /// task twice. The placeholder is not a person.
     pub fn staffable<'a>(
@@ -777,11 +705,10 @@ impl Tenant {
     ) -> bool {
         let people: Vec<Vec<Uuid>> = workers
             .into_iter()
-            .filter_map(|w| match w.clone().current() {
+            .filter_map(|w| match w.clone().normalised() {
                 Worker::Placeholder => None,
                 Worker::User(id) => Some(vec![id]),
                 Worker::Collection(c) => Some(self.collection_members(plan, &c)),
-                Worker::Tag(_) | Worker::UserGroup(_) => Some(Vec::new()),
             })
             .collect();
         distinct(&people)
@@ -804,6 +731,7 @@ impl Tenant {
         members
     }
 
+    /// Includes the members of groups below it
     pub fn group_members(&self, group: Uuid) -> HashSet<Uuid> {
         let mut members = HashSet::new();
         let mut pending = vec![group];

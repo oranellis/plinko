@@ -92,14 +92,6 @@ fn Membership(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin))));
     let public = Memo::new(move |_| sync.with_plan(plan, |p| Some(p.public())).unwrap_or(false));
-    // by name, which can be left, or only through a group, which cannot from here
-    let named = Memo::new(move |_| {
-        let Some((me, _)) = me.get() else {
-            return false;
-        };
-        sync.with_plan(plan, |p| Some(p.users().contains_key(&me)))
-            .unwrap_or(false)
-    });
     let member = Memo::new(move |_| {
         let Some((me, _)) = me.get() else {
             return false;
@@ -132,15 +124,12 @@ fn Membership(plan: ShortId) -> impl IntoView {
                     false => "Private: only its people, and admins, can see it",
                 }}
             </label>
-            {move || match (named.get(), member.get()) {
-                (true, _) => view! {
+            {move || match member.get() {
+                true => view! {
                     <p class="small">"Leaving hands your work on its tasks to placeholders."</p>
                     <button type="button" on:click=leave>"Leave Plan"</button>
                 }.into_any(),
-                (false, true) => view! {
-                    <p class="small">"You are in this plan through a group, which only the plan's people can take off."</p>
-                }.into_any(),
-                (false, false) => view! {
+                false => view! {
                     <p class="small">{if admin() { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
                     <button type="button" class="primary" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
                 }.into_any(),

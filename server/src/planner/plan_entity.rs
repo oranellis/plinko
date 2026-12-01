@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::{
-    common::error::{PlinkoError, PlinkoResult},
+    common::error::PlinkoResult,
     planner::items::{
         dependency::{PlanNode, PlanNodeType},
         milestone::{Milestone, MilestonePatch, NewMilestone},
@@ -17,12 +17,8 @@ use crate::{
     planner::plan::Plan,
     planner::resources::{
         affinity::{Affinity, AffinityPatch, NewAffinity},
-        tag::{NewTag, Tag, TagPatch},
         target::{NewTarget, Target, TargetPatch},
-        user::{
-            NewPlanUser, NewPlanUserGroup, PlanUserData, PlanUserDataPatch, PlanUserGroupData,
-            PlanUserGroupPatch,
-        },
+        user::{NewPlanUser, PlanUserData, PlanUserDataPatch},
     },
     traits::entity::Entity,
 };
@@ -131,23 +127,6 @@ plan_item!(
 );
 // }}}
 
-// impl Entity for Tag {{{
-impl Entity<Plan> for Tag {
-    type New = NewTag;
-    type Patch = TagPatch;
-
-    fn entities(plan: &Plan) -> &HashMap<Uuid, Self> {
-        &plan.tags
-    }
-    fn entities_mut(plan: &mut Plan) -> &mut HashMap<Uuid, Self> {
-        &mut plan.tags
-    }
-    fn in_use(plan: &Plan, id: Uuid) -> bool {
-        plan.worker_in_use(Worker::Tag(id)) || plan.users.values().any(|u| u.tags().contains(&id))
-    }
-}
-// }}}
-
 // impl Entity for PlanUserData {{{
 impl Entity<Plan> for PlanUserData {
     type New = NewPlanUser;
@@ -159,36 +138,9 @@ impl Entity<Plan> for PlanUserData {
     fn entities_mut(plan: &mut Plan) -> &mut HashMap<Uuid, Self> {
         &mut plan.users
     }
-    fn validate(plan: &Plan, id: Uuid) -> PlinkoResult<()> {
-        match plan.users[&id]
-            .tags()
-            .iter()
-            .find(|t| !plan.tags.contains_key(t))
-        {
-            Some(missing) => Err(PlinkoError::ItemDoesNotExist(*missing)),
-            None => Ok(()),
-        }
-    }
     fn in_use(plan: &Plan, id: Uuid) -> bool {
         // only before their work is handed to placeholders, which leaving does first
         plan.worker_in_use(Worker::User(id))
-    }
-}
-// }}}
-
-// impl Entity for PlanUserGroupData {{{
-impl Entity<Plan> for PlanUserGroupData {
-    type New = NewPlanUserGroup;
-    type Patch = PlanUserGroupPatch;
-
-    fn entities(plan: &Plan) -> &HashMap<Uuid, Self> {
-        &plan.user_groups
-    }
-    fn entities_mut(plan: &mut Plan) -> &mut HashMap<Uuid, Self> {
-        &mut plan.user_groups
-    }
-    fn in_use(plan: &Plan, id: Uuid) -> bool {
-        plan.worker_in_use(Worker::UserGroup(id))
     }
 }
 // }}}

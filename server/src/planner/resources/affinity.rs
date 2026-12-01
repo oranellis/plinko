@@ -37,9 +37,7 @@ impl BaseAffinity {
 /// The days a task, delay or buffer keeps to: those of its base and of every other one
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemAffinities {
-    #[serde(default)]
     pub base: BaseAffinity,
-    #[serde(default)]
     pub others: HashSet<Uuid>,
 }
 
@@ -60,9 +58,7 @@ impl ItemAffinities {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemAffinitiesPatch {
-    #[serde(default)]
     pub base: Option<BaseAffinity>,
-    #[serde(default)]
     pub others: Option<HashSet<Uuid>>,
 }
 

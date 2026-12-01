@@ -516,10 +516,7 @@ fn changes_visibility(update: &TenantUpdateType) -> bool {
         | TenantUpdateType::UserGroup(_)
         | TenantUpdateType::Plan(PlanTenantUpdate::Add(_) | PlanTenantUpdate::Remove(_)) => true,
         TenantUpdateType::Plan(PlanTenantUpdate::Update(_, update)) => {
-            matches!(
-                **update,
-                PlanUpdate::User(_) | PlanUpdate::UserGroup(_) | PlanUpdate::Public(_)
-            )
+            matches!(**update, PlanUpdate::User(_) | PlanUpdate::Public(_))
         }
         _ => false,
     }

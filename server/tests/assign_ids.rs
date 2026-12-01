@@ -19,9 +19,8 @@ use plinko::{
     planner::resources::{
         affinity::NewAffinity,
         data_block::{BlockContent, NewDataBlock},
-        tag::NewTag,
         target::NewTarget,
-        user::{NewPlanUser, NewPlanUserGroup},
+        user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
 };
@@ -55,14 +54,12 @@ fn plan_update_ids(mut update: PlanUpdate) -> Uuid {
         PlanUpdate::TaskGroup(Crud::Add(new)) => new.id,
         PlanUpdate::Milestone(Crud::Add(new)) => new.id,
         PlanUpdate::PlanBuffer(Crud::Add(new)) => new.id,
-        PlanUpdate::Tag(Crud::Add(new)) => new.id,
         PlanUpdate::Target(Crud::Add(new)) => new.id,
         PlanUpdate::Affinity(Crud::Add(new)) => new.id,
         PlanUpdate::AffinityRules(_, update) => rule_id(&update),
         PlanUpdate::Data(_, Crud::Add(new)) => new.id,
         PlanUpdate::Availability(update) => rule_id(&update),
         PlanUpdate::User(Crud::Add(new)) => new.id,
-        PlanUpdate::UserGroup(Crud::Add(new)) => new.id,
         _ => panic!("expected an add"),
     }
 }
@@ -95,10 +92,6 @@ fn plan_adds_get_fresh_ids() {
             parent,
             duration: 1,
         })),
-        PlanUpdate::Tag(Crud::Add(NewTag {
-            id: CLIENT_ID,
-            name: name(),
-        })),
         PlanUpdate::Target(Crud::Add(NewTarget {
             id: CLIENT_ID,
             node: PlanNode::Task(CLIENT_ID),
@@ -125,13 +118,11 @@ fn plan_adds_get_fresh_ids() {
 }
 // }}}
 
-// existing_tenant_users_and_groups_keep_their_ids_in_a_plan {{{
+// existing_tenant_users_keep_their_ids_in_a_plan {{{
 #[test]
-fn existing_tenant_users_and_groups_keep_their_ids_in_a_plan() {
+fn existing_tenant_users_keep_their_ids_in_a_plan() {
     let user = PlanUpdate::User(Crud::Add(NewPlanUser { id: CLIENT_ID }));
     assert_eq!(plan_update_ids(user), CLIENT_ID);
-    let group = PlanUpdate::UserGroup(Crud::Add(NewPlanUserGroup { id: CLIENT_ID }));
-    assert_eq!(plan_update_ids(group), CLIENT_ID);
 }
 // }}}
 

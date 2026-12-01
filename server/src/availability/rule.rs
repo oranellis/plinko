@@ -162,7 +162,6 @@ pub struct Every {
     pub n: u32,
     pub unit: Unit,
     /// For aligned months: count weekdays from the end of the month
-    #[serde(default)]
     pub from_end: bool,
 }
 
@@ -264,10 +263,8 @@ pub struct NewRule<V> {
     pub id: Uuid,
     pub start_day: NaiveDate,
     /// Exclusive
-    #[serde(default)]
     pub stop_day: Option<NaiveDate>,
     pub kind: RuleKind<V>,
-    #[serde(default)]
     pub name: String,
 }
 

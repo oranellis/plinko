@@ -21,8 +21,8 @@ use plinko::{
     planner::resources::{
         affinity::{AffinityPatch, BaseAffinity, ItemAffinitiesPatch, NewAffinity},
         data_block::{
-            BlockContent, DataBlock, DataBlockPatch, Link, LinkPatch, NewDataBlock, Row, RowPatch,
-            RowUpdate, TodoItem, TodoPatch,
+            BlockContent, DataBlockPatch, Link, LinkPatch, NewDataBlock, Row, RowPatch, RowUpdate,
+            TodoItem, TodoPatch,
         },
         target::{NewTarget, TargetPatch},
     },
@@ -307,7 +307,7 @@ fn plan_priority_defaults_to_zero_and_is_patched() {
 // todo {{{
 fn todo(items: &[(&str, bool)]) -> BlockContent {
     let items = items.iter().map(|&(text, done)| TodoItem {
-        id: Uuid::nil(),
+        id: Uuid::new_v4(),
         text: text.to_string(),
         done,
     });
@@ -437,44 +437,6 @@ fn a_new_affinity_allows_every_day() {
 }
 // }}}
 
-// plan_users_hold_tags_by_id {{{
-#[test]
-fn plan_users_hold_tags_by_id() {
-    use plinko::planner::resources::{
-        tag::NewTag,
-        user::{NewPlanUser, PlanUserDataPatch},
-    };
-    let mut plan = new_plan();
-    let (user, tag) = (Uuid::new_v4(), Uuid::new_v4());
-    let new = NewPlanUser { id: user };
-    plan.apply_update(PlanUpdate::User(Crud::Add(new))).unwrap();
-    let hold = |tags: &[Uuid]| {
-        PlanUpdate::User(Crud::Update(PlanUserDataPatch {
-            id: user,
-            tags: Some(tags.iter().copied().collect()),
-        }))
-    };
-    assert!(
-        plan.apply_update(hold(&[tag])).is_err(),
-        "the tag must exist"
-    );
-
-    let new = NewTag {
-        id: tag,
-        name: "Designer".to_string(),
-    };
-    plan.apply_update(PlanUpdate::Tag(Crud::Add(new))).unwrap();
-    plan.apply_update(hold(&[tag])).unwrap();
-    assert!(plan.users()[&user].tags().contains(&tag));
-
-    // a tag someone holds cannot be removed
-    let remove = || PlanUpdate::Tag(Crud::Remove(tag));
-    assert!(plan.apply_update(remove()).is_err());
-    plan.apply_update(hold(&[])).unwrap();
-    plan.apply_update(remove()).unwrap();
-}
-// }}}
-
 // record {{{
 fn record(plan: &mut Plan, task: Uuid, workers: &[(Worker, Assignee)]) -> PlinkoResult<()> {
     let patch = TaskPatch {
@@ -501,7 +463,7 @@ fn the_person_who_did_the_work_is_recorded_per_requested_worker() {
         };
         patch_task(plan, patch)
     };
-    let (slot, other) = (Worker::Placeholder, Worker::UserGroup(Uuid::new_v4()));
+    let (slot, other) = (Worker::Placeholder, Worker::User(Uuid::new_v4()));
     let person = Assignee::User(Uuid::new_v4());
 
     // only workers the task asks for can have someone recorded
@@ -730,95 +692,6 @@ fn changes_to_rows_that_are_gone_do_nothing() {
     }));
     assert!(row(&mut plan, task, block, wrong).is_err());
     assert_eq!(items(&plan, task, block), before);
-}
-// }}}
-
-// rows_saved_without_ids_are_named_alike_by_a_snapshot_and_the_log {{{
-#[derive(serde::Serialize)]
-struct OldTodo {
-    text: String,
-    done: bool,
-}
-
-#[derive(serde::Serialize)]
-enum OldContent {
-    TodoList(Vec<OldTodo>),
-}
-
-#[derive(serde::Serialize)]
-struct OldBlock {
-    id: Uuid,
-    title: String,
-    content: OldContent,
-}
-
-#[derive(serde::Serialize)]
-struct OldPatch {
-    id: Uuid,
-    title: Option<String>,
-    content: Option<OldContent>,
-}
-
-fn old_rows(texts: &[&str]) -> OldContent {
-    let rows = texts.iter().map(|t| OldTodo {
-        text: t.to_string(),
-        done: false,
-    });
-    OldContent::TodoList(rows.collect())
-}
-
-#[test]
-fn rows_saved_without_ids_are_named_alike_by_a_snapshot_and_the_log() {
-    use plinko::codec::{decode, encode};
-    let mut start = new_plan();
-    let task = add_task(&mut start, Parent::Plan);
-    let block = Uuid::new_v4();
-    let log = [
-        Crud::<OldBlock, OldPatch>::Add(OldBlock {
-            id: block,
-            title: "Checklist".to_string(),
-            content: old_rows(&["a"]),
-        }),
-        Crud::Update(OldPatch {
-            id: block,
-            title: None,
-            content: Some(old_rows(&["a", "b", "c"])),
-        }),
-    ];
-    let log: Vec<Vec<u8>> = log.iter().map(|u| encode(u).unwrap()).collect();
-    let replay = || {
-        let mut plan = start.clone();
-        for bytes in &log {
-            let update = decode(bytes).unwrap();
-            plan.apply_update(PlanUpdate::Data(PlanNode::Task(task), update))
-                .unwrap();
-        }
-        plan
-    };
-    let plan = replay();
-    let rows = items(&plan, task, block);
-    assert_eq!(items(&replay(), task, block), rows);
-    let ids: Vec<Uuid> = rows.iter().map(|i| i.id).collect();
-    assert!(ids.iter().all(|id| !id.is_nil()));
-    assert!((1..ids.len()).all(|at| !ids[..at].contains(&ids[at])));
-
-    // a block in an old snapshot gets the ids the log would have given it
-    let old = OldBlock {
-        id: block,
-        title: "Checklist".to_string(),
-        content: old_rows(&["a", "b", "c"]),
-    };
-    let snapshot: DataBlock = decode(&encode(&old).unwrap()).unwrap();
-    assert_eq!(snapshot.content(), &BlockContent::TodoList(rows.clone()));
-
-    // the ids are kept by a snapshot taken now, and rows are then changed by them
-    let mut plan: Plan = decode(&encode(&plan).unwrap()).unwrap();
-    assert_eq!(items(&plan, task, block), rows);
-    row(&mut plan, task, block, RowUpdate::Remove(ids[1])).unwrap();
-    assert_eq!(
-        texts(&plan, task, block),
-        [("a".to_string(), false), ("c".to_string(), false)]
-    );
 }
 // }}}
 

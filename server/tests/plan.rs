@@ -10,7 +10,7 @@ use plinko::{
         task::{NewTask, TaskPatch},
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
-    planner::resources::{tag::NewTag, user::NewPlanUser},
+    planner::resources::user::NewPlanUser,
     planner::{plan::*, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
@@ -82,25 +82,6 @@ fn add_user_to_plan() {
     let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: user_id }));
     plan.apply_update(update).expect("should not error");
     assert!(plan.users().contains_key(&user_id));
-}
-// }}}
-
-// add_tag_to_plan {{{
-#[test]
-fn add_tag_to_plan() {
-    let id = ShortId::from_str_checked("ABCDEFGH").expect("should always be valid");
-    let mut plan = Plan::from(NewPlan {
-        id,
-        name: "My Plan".to_owned(),
-    });
-    let tag = NewTag {
-        id: Uuid::new_v4(),
-        name: "John Doe".to_string(),
-    };
-    let tag_id = tag.id;
-    let update = PlanUpdate::Tag(Crud::Add(tag));
-    plan.apply_update(update).expect("should not error");
-    assert!(plan.tags().contains_key(&tag_id));
 }
 // }}}
 

@@ -25,9 +25,7 @@ impl DataBlocks {
 // }}}
 
 // DataBlocks supporting types {{{
-/// Read through `NewDataBlock`, so rows saved without ids get theirs
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(from = "NewDataBlock")]
 pub struct DataBlock {
     id: Uuid,
     title: String,
@@ -99,12 +97,10 @@ impl DataBlock {
 
 impl From<NewDataBlock> for DataBlock {
     fn from(new: NewDataBlock) -> Self {
-        let mut content = new.content;
-        content.name_rows(new.id);
         Self {
             id: new.id,
             title: new.title,
-            content,
+            content: new.content,
         }
     }
 }
@@ -113,7 +109,6 @@ impl Patchable<DataBlockPatch> for DataBlock {
     fn apply_patch(&mut self, patch: DataBlockPatch) -> PlinkoResult<()> {
         check_id_match(self.id, patch.id)?;
         crate::traits::patch::take!(self, patch; title, content);
-        self.content.name_rows(self.id);
         match patch.row {
             Some(update) => self.apply_row_update(update),
             None => Ok(()),
@@ -162,27 +157,11 @@ impl BlockContent {
             BlockContent::Budget(_) => Vec::new(),
         }
     }
-
-    /// Rows saved before rows had ids, or sent whole without them, are named by their block and
-    /// place, so every replay of a log names them alike
-    fn name_rows(&mut self, block: Uuid) {
-        let ids: Vec<&mut Uuid> = match self {
-            BlockContent::TodoList(items) => items.iter_mut().map(|i| &mut i.id).collect(),
-            BlockContent::Links(links) => links.iter_mut().map(|l| &mut l.id).collect(),
-            BlockContent::Budget(_) => return,
-        };
-        for (at, id) in ids.into_iter().enumerate() {
-            if id.is_nil() {
-                *id = Uuid::new_v5(&block, &(at as u64).to_be_bytes());
-            }
-        }
-    }
 }
 // }}}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TodoItem {
-    #[serde(default)]
     pub id: Uuid,
     pub text: String,
     pub done: bool,
@@ -190,7 +169,6 @@ pub struct TodoItem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Link {
-    #[serde(default)]
     pub id: Uuid,
     pub name: String,
     pub url: String,
@@ -217,7 +195,6 @@ pub struct DataBlockPatch {
     pub title: Option<String>,
     /// Replaces every row, so lists are changed a row at a time with `row`
     pub content: Option<BlockContent>,
-    #[serde(default)]
     pub row: Option<RowUpdate>,
 }
 
