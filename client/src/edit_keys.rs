@@ -15,7 +15,7 @@ use crate::{
     draft::{Draft, Pick},
     editor,
     gantt::shift::Held,
-    keyscope::{Action, Binding, Table, block, doc},
+    keyscope::{Action, Binding, Table, doc},
     session::EditSession,
     sync::Sync,
 };
@@ -588,7 +588,7 @@ const SELECTED_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
-        inherit: true,
+        inherit: false,
         about: "Delete it, after asking, as backspace does",
         action: Action::Run(|k, _| {
             k.delete.run(());
@@ -678,7 +678,7 @@ const EDIT_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
-        inherit: true,
+        inherit: false,
         about: "Delete it, after asking, as backspace does",
         action: Action::Run(|k, _| {
             k.delete.run(());
@@ -770,10 +770,6 @@ const DAY_ROWS: &[Binding<EditKeys>] = &[
             true
         }),
     },
-    block(
-        &["delete", "backspace"],
-        "Nothing, so a slip while steering the day deletes nothing",
-    ),
     doc(&["escape"], "Leave it where it was"),
 ];
 

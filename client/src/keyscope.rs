@@ -189,6 +189,7 @@ pub enum Action<C: 'static> {
     /// Only shown: something else handles it, such as escape
     Doc,
     /// Does nothing here, rather than what a table above has it do
+    #[allow(dead_code, reason = "no table turns a key off yet")]
     Block,
 }
 
@@ -204,6 +205,7 @@ pub const fn doc<C>(keys: &'static [&'static str], about: &'static str) -> Bindi
 }
 
 /// A row that turns off what the tables above have its keys do
+#[allow(dead_code, reason = "no table turns a key off yet")]
 pub const fn block<C>(keys: &'static [&'static str], about: &'static str) -> Binding<C> {
     Binding {
         keys,
