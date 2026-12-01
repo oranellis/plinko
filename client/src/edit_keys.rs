@@ -15,7 +15,7 @@ use crate::{
     draft::{Draft, Pick},
     editor,
     gantt::shift::Held,
-    keyscope::{Binding, doc},
+    keyscope::{Action, Binding, Table, block, doc},
     session::EditSession,
     sync::Sync,
 };
@@ -154,42 +154,33 @@ impl EditKeys {
             if self.paused.try_get_untracked().unwrap_or(true) {
                 return;
             }
-            let mode = self.mode.try_get_untracked();
-            // a selected item's keys still open it from its status list
-            let used = self
-                .table()
-                .is_some_and(|table| crate::keyscope::run(table, &self, &name))
-                || (mode == Some(KeyMode::Statuses)
-                    && crate::keyscope::run(SELECTED_KEYS, &self, &name))
-                || (mode == Some(KeyMode::Bar) && crate::keyscope::run(CHART_KEYS, &self, &name));
-            if used {
+            if self.table().is_some_and(|table| table.run(&self, &name)) {
                 ev.prevent_default();
             }
         });
     }
 
     /// The keys of what the bar is doing
-    fn table(&self) -> Option<&'static [Binding<EditKeys>]> {
+    fn table(&self) -> Option<&'static Table<EditKeys>> {
         if self.paused.try_get_untracked().unwrap_or(true) {
             return None;
         }
-        match self.mode.try_get_untracked()? {
-            KeyMode::Statuses => Some(STATUS_KEYS),
-            KeyMode::Workers(_) => Some(WORKER_KEYS),
-            KeyMode::Affinities { .. } => Some(AFFINITY_KEYS),
-            KeyMode::Days => None,
-            KeyMode::Bar => {
-                let (open, pick) = self
-                    .draft
-                    .with_untracked(|d| (d.is_some(), d.as_ref().and_then(|d| d.pick)));
-                Some(match (open, pick) {
-                    (_, Some(Pick::Day)) => DAY_KEYS,
-                    (_, Some(_)) => PICK_KEYS,
-                    (true, None) => EDIT_KEYS,
-                    (false, None) => SELECTED_KEYS,
-                })
-            }
-        }
+        let (open, pick) = self
+            .draft
+            .try_with_untracked(|d| (d.is_some(), d.as_ref().and_then(|d| d.pick)))?;
+        Some(match self.mode.try_get_untracked()? {
+            KeyMode::Statuses if open => &STATUS_EDITING,
+            KeyMode::Statuses => &STATUS_KEYS,
+            KeyMode::Workers(_) => &WORKER_KEYS,
+            KeyMode::Affinities { .. } => &AFFINITY_KEYS,
+            KeyMode::Days => return None,
+            KeyMode::Bar => match (open, pick) {
+                (_, Some(Pick::Day)) => &DAY_KEYS,
+                (_, Some(_)) => &PICK_KEYS,
+                (true, None) => &EDIT_KEYS,
+                (false, None) => &SELECTED_KEYS,
+            },
+        })
     }
 
     fn affinity_rows(&self) -> usize {
@@ -336,6 +327,15 @@ impl EditKeys {
         self.mode.set(KeyMode::Bar);
         true
     }
+
+    /// Ends picking, or holding the day
+    fn stop_picking(&self) {
+        self.edit_draft(|d| {
+            if let Some(pick) = d.pick {
+                d.pick(pick);
+            }
+        });
+    }
 }
 
 impl EditKeys {
@@ -413,13 +413,90 @@ impl EditKeys {
     }
 }
 
-/// Anywhere on the chart, after the keys of whatever the bar is doing
-pub const CHART_KEYS: &[Binding<EditKeys>] = &[
+// the tables {{{
+pub static CHART_KEYS: Table<EditKeys> = Table {
+    name: "Anywhere on the chart",
+    rows: CHART_ROWS,
+    parent: None,
+    leave: None,
+};
+
+pub static SELECTED_KEYS: Table<EditKeys> = Table {
+    name: "With an item selected",
+    rows: SELECTED_ROWS,
+    parent: Some(&CHART_KEYS),
+    leave: None,
+};
+
+pub static EDIT_KEYS: Table<EditKeys> = Table {
+    name: "Creating or editing",
+    rows: EDIT_ROWS,
+    parent: Some(&CHART_KEYS),
+    leave: None,
+};
+
+pub static PICK_KEYS: Table<EditKeys> = Table {
+    name: "Picking what it waits for, what waits for it, or its group",
+    rows: PICK_ROWS,
+    parent: Some(&EDIT_KEYS),
+    leave: Some(EditKeys::stop_picking),
+};
+
+pub static DAY_KEYS: Table<EditKeys> = Table {
+    name: "With its day taken hold of",
+    rows: DAY_ROWS,
+    parent: Some(&EDIT_KEYS),
+    leave: Some(EditKeys::stop_picking),
+};
+
+fn close_statuses(k: &EditKeys) {
+    k.mode.set(KeyMode::Bar);
+}
+
+/// Listed for an item only selected
+pub static STATUS_KEYS: Table<EditKeys> = Table {
+    name: "With the statuses listed",
+    rows: STATUS_ROWS,
+    parent: Some(&SELECTED_KEYS),
+    leave: Some(close_statuses),
+};
+
+/// Listed for the item being edited
+pub static STATUS_EDITING: Table<EditKeys> = Table {
+    name: "With the statuses listed",
+    rows: STATUS_ROWS,
+    parent: Some(&EDIT_KEYS),
+    leave: Some(close_statuses),
+};
+
+pub static WORKER_KEYS: Table<EditKeys> = Table {
+    name: "On the workers",
+    rows: WORKER_ROWS,
+    parent: Some(&EDIT_KEYS),
+    leave: Some(|k| {
+        k.leave_card();
+    }),
+};
+
+pub static AFFINITY_KEYS: Table<EditKeys> = Table {
+    name: "On the affinities",
+    rows: AFFINITY_ROWS,
+    parent: Some(&WORKER_KEYS),
+    leave: Some(|k| {
+        if let KeyMode::Affinities { worker, .. } = k.mode.get_untracked() {
+            k.mode.set(KeyMode::Workers(worker));
+        }
+    }),
+};
+// }}}
+
+const CHART_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["/"],
         also: &[],
+        inherit: true,
         about: "Search the plan, or while picking, search for one to pick",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.searching.set(true);
             true
         }),
@@ -431,8 +508,9 @@ pub const CHART_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["t"],
         also: &[],
+        inherit: true,
         about: "Jump to today",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.jump.update(|n| *n += 1);
             true
         }),
@@ -452,50 +530,57 @@ pub const CHART_KEYS: &[Binding<EditKeys>] = &[
     ),
 ];
 
-pub const SELECTED_KEYS: &[Binding<EditKeys>] = &[
+const SELECTED_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["e"],
         also: &[],
+        inherit: true,
         about: "Edit it",
-        run: Some(|k, _| k.open_picking(None)),
+        action: Action::Run(|k, _| k.open_picking(None)),
     },
     Binding {
         keys: &["s"],
         also: &[],
+        inherit: true,
         about: "List its statuses (a task), or pin or unpin its start (a buffer)",
-        run: Some(|k, _| k.statuses_or_pin()),
+        action: Action::Run(|k, _| k.statuses_or_pin()),
     },
     Binding {
         keys: &["d"],
         also: &[],
+        inherit: true,
         about: "Pick what it waits for, with clicks or the search",
-        run: Some(|k, _| k.open_picking(Some(Pick::Before))),
+        action: Action::Run(|k, _| k.open_picking(Some(Pick::Before))),
     },
     Binding {
         keys: &["f"],
         also: &[],
+        inherit: true,
         about: "Pick what waits for it",
-        run: Some(|k, _| k.open_picking(Some(Pick::After))),
+        action: Action::Run(|k, _| k.open_picking(Some(Pick::After))),
     },
     Binding {
         keys: &["g"],
         also: &[],
+        inherit: true,
         about: "Pick its group: click a group, or nothing for the top level",
-        run: Some(|k, _| k.open_picking(Some(Pick::Group))),
+        action: Action::Run(|k, _| k.open_picking(Some(Pick::Group))),
     },
     Binding {
         keys: &["c"],
         also: &[],
+        inherit: true,
         about: "Edit it and take hold of the day it is held to",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.selected().is_some_and(|n| n.can_hold()) && k.open_picking(Some(Pick::Day))
         }),
     },
     Binding {
         keys: &["l"],
         also: &[],
+        inherit: true,
         about: "Edit it, typing its days",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.session.lengthening.set_value(k.selected().is_some());
             k.open_picking(None)
         }),
@@ -503,8 +588,9 @@ pub const SELECTED_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
+        inherit: true,
         about: "Delete it, after asking, as backspace does",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.delete.run(());
             true
         }),
@@ -512,12 +598,13 @@ pub const SELECTED_KEYS: &[Binding<EditKeys>] = &[
     doc(&["escape"], "Let go of it"),
 ];
 
-pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
+const EDIT_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["n"],
         also: &[],
+        inherit: true,
         about: "Type in its name, at the end",
-        run: Some(|_, _| {
+        action: Action::Run(|_, _| {
             name_box_end();
             true
         }),
@@ -526,8 +613,9 @@ pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["l"],
         also: &[],
+        inherit: true,
         about: "Type its days",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             let lasts = k
                 .draft
                 .with_untracked(|d| d.as_ref().is_some_and(|d| d.duration.is_some()));
@@ -540,8 +628,9 @@ pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["w"],
         also: &[],
+        inherit: true,
         about: "Put the keys on its workers card: a task's workers, or the affinities of a task, delay or buffer",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             let card = k
                 .draft
                 .with_untracked(|d| d.as_ref().is_some_and(|d| d.node.has_card()));
@@ -554,26 +643,30 @@ pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["d", "f", "g"],
         also: &[],
+        inherit: true,
         about: "Pick what it waits for, what waits for it, or its group",
-        run: Some(|k, key| k.light_on(key)),
+        action: Action::Run(|k, key| k.light_on(key)),
     },
     Binding {
         keys: &["c"],
         also: &[],
+        inherit: true,
         about: "Take hold of its day, holding it first; again goes round start, end and none",
-        run: Some(|k, _| k.take_hold()),
+        action: Action::Run(|k, _| k.take_hold()),
     },
     Binding {
         keys: &["s"],
         also: &[],
+        inherit: true,
         about: "List its statuses (a task), or pin or unpin its start (a buffer)",
-        run: Some(|k, _| k.statuses_or_pin()),
+        action: Action::Run(|k, _| k.statuses_or_pin()),
     },
     Binding {
         keys: &["enter"],
         also: &[],
+        inherit: true,
         about: "Save it",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.save.run(());
             true
         }),
@@ -585,24 +678,33 @@ pub const EDIT_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
+        inherit: true,
         about: "Delete it, after asking, as backspace does",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.delete.run(());
             true
         }),
     },
 ];
 
-pub const PICK_KEYS: &[Binding<EditKeys>] = &[
+const PICK_ROWS: &[Binding<EditKeys>] = &[
     doc(
         &["click"],
         "Link it, or take the link away; a group puts it in it",
     ),
     Binding {
+        keys: &["d", "f", "g"],
+        also: &[],
+        inherit: false,
+        about: "Pick the other side or the group instead; the same again stops picking",
+        action: Action::Run(|k, key| k.light_on(key)),
+    },
+    Binding {
         keys: &["/"],
         also: &[],
+        inherit: false,
         about: "Search for one to pick, enter picking it",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.searching.set(true);
             true
         }),
@@ -610,8 +712,9 @@ pub const PICK_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["t"],
         also: &[],
+        inherit: false,
         about: "Picking its group, the top level",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             let group = k
                 .draft
                 .with_untracked(|d| d.as_ref().is_some_and(|d| d.pick == Some(Pick::Group)));
@@ -624,26 +727,29 @@ pub const PICK_KEYS: &[Binding<EditKeys>] = &[
     doc(&["escape"], "Stop picking, as a click on nothing does"),
 ];
 
-pub const DAY_KEYS: &[Binding<EditKeys>] = &[
+const DAY_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["←", "→"],
         also: &["h", "l"],
+        inherit: false,
         about: "Move the day a day either way, as h and l do, or move the pointer",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             k.edit_draft(|d| d.aim_by(if matches!(key, "→" | "l") { 1 } else { -1 }))
         }),
     },
     Binding {
         keys: &["enter"],
         also: &[],
+        inherit: false,
         about: "Put it there, as a click on a day does",
-        run: Some(|k, _| k.edit_draft(Draft::aimed)),
+        action: Action::Run(|k, _| k.edit_draft(Draft::aimed)),
     },
     Binding {
         keys: &["e", "f", "d"],
         also: &[],
+        inherit: false,
         about: "Hold it no earlier, exactly, or no later (a deadline)",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             let held = match key {
                 "e" => Held::Earliest,
                 "f" => Held::Fixed,
@@ -655,14 +761,19 @@ pub const DAY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["c"],
         also: &[],
+        inherit: false,
         about: "Go round holding its start, its end, or nothing",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             if let Some(plan) = k.plan.get_untracked() {
                 crate::context::hold_next(k.sync, plan, k.draft);
             }
             true
         }),
     },
+    block(
+        &["delete", "backspace"],
+        "Nothing, so a slip while steering the day deletes nothing",
+    ),
     doc(&["escape"], "Leave it where it was"),
 ];
 
@@ -670,28 +781,31 @@ fn down(key: &str) -> bool {
     matches!(key, "↓" | "j")
 }
 
-pub const STATUS_KEYS: &[Binding<EditKeys>] = &[
+const STATUS_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["s"],
         also: &[],
+        inherit: false,
         about: "The next status, as the button shows",
-        run: Some(|k, key| k.set_status(key)),
+        action: Action::Run(|k, key| k.set_status(key)),
     },
     Binding {
         keys: &["n", "i", "o", "c", "d"],
         also: &[],
+        inherit: false,
         about: "Not started, in progress, on hold, complete, dropped",
-        run: Some(|k, key| k.set_status(key)),
+        action: Action::Run(|k, key| k.set_status(key)),
     },
     doc(&["escape"], "Close them"),
 ];
 
-pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
+const WORKER_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["↑", "↓"],
         also: &["k", "j"],
+        inherit: false,
         about: "Move along them, as k and j do",
-        run: Some(|k, key| match down(key) {
+        action: Action::Run(|k, key| match down(key) {
             true => k.staff_task(&|_, at| *at += 1),
             false => k.staff_task(&|_, at| *at = at.saturating_sub(1)),
         }),
@@ -699,8 +813,9 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["←", "→"],
         also: &["h", "l"],
+        inherit: false,
         about: "Fewer or more hours a day, as h and l do",
-        run: Some(|k, key| match matches!(key, "→" | "l") {
+        action: Action::Run(|k, key| match matches!(key, "→" | "l") {
             true => k.staff_task(&|a, at| hours_by(a, *at, 1)),
             false => k.staff_task(&|a, at| hours_by(a, *at, -1)),
         }),
@@ -708,14 +823,16 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["a"],
         also: &[],
+        inherit: false,
         about: "Add a person, their list open to search",
-        run: Some(|k, _| k.add_worker()),
+        action: Action::Run(|k, _| k.add_worker()),
     },
     Binding {
         keys: &["f"],
         also: &[],
+        inherit: false,
         about: "Add from a collection: a group, or everyone, and tags they all have",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             let task = k.on_task();
             if task {
                 k.collect.set(true);
@@ -726,8 +843,9 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["c"],
         also: &[],
+        inherit: false,
         about: "Change who the marked one is, from its list or window",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             let task = k.on_task();
             let rows = k
                 .draft
@@ -742,8 +860,9 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["p"],
         also: &[],
+        inherit: false,
         about: "Add a placeholder",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.staff_task(
                 &|a, at| match a.iter().position(|(w, _)| *w == Worker::Placeholder) {
                     Some(there) => *at = there,
@@ -758,8 +877,9 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
+        inherit: false,
         about: "Take the marked one away, as backspace does",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.staff_task(&|a, at| {
                 if *at < a.len() {
                     a.remove(*at);
@@ -770,8 +890,9 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["i"],
         also: &[],
+        inherit: false,
         about: "Put the keys on the affinities",
-        run: Some(|k, _| match k.mode.get_untracked() {
+        action: Action::Run(|k, _| match k.mode.get_untracked() {
             KeyMode::Workers(worker) => {
                 k.mode.set(KeyMode::Affinities { worker, at: 0 });
                 true
@@ -782,17 +903,19 @@ pub const WORKER_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["w"],
         also: &[],
+        inherit: false,
         about: "Leave them, as escape does",
-        run: Some(|k, _| k.leave_card()),
+        action: Action::Run(|k, _| k.leave_card()),
     },
 ];
 
-pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
+const AFFINITY_ROWS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["↑", "↓"],
         also: &["k", "j"],
+        inherit: false,
         about: "Move along them, as k and j do",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             k.mark_affinity(if down(key) { 1 } else { -1 });
             true
         }),
@@ -800,8 +923,9 @@ pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["c"],
         also: &[],
+        inherit: false,
         about: "Change the marked one, from its list",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.affine.open.set(k.mode.get_untracked().affinity());
             true
         }),
@@ -809,8 +933,9 @@ pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["a"],
         also: &[],
+        inherit: false,
         about: "Add another, its list open to search",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.affine.add();
             true
         }),
@@ -818,8 +943,9 @@ pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["delete"],
         also: &["backspace"],
+        inherit: false,
         about: "Take the marked one away, as backspace does; the next takes the place of the first",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.remove_affinity();
             true
         }),
@@ -827,8 +953,9 @@ pub const AFFINITY_KEYS: &[Binding<EditKeys>] = &[
     Binding {
         keys: &["w"],
         also: &[],
+        inherit: false,
         about: "Leave the card",
-        run: Some(|k, _| k.leave_card()),
+        action: Action::Run(|k, _| k.leave_card()),
     },
     doc(&["escape"], "Back to the workers"),
 ];

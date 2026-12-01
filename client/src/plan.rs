@@ -28,7 +28,7 @@ use crate::{
     },
     guard::ConfirmLeave,
     icons::{Icon, IconKind},
-    keyscope::{Binding, doc},
+    keyscope::{Action, Binding, Table, doc},
     model::{self, Look, Row},
     nav::{PlanTab, Route, navigate},
     session::EditSession,
@@ -105,13 +105,13 @@ pub struct PlanKeys {
 }
 
 impl PlanKeys {
-    fn table(&self) -> &'static [Binding<PlanKeys>] {
+    fn table(&self) -> &'static Table<PlanKeys> {
         if self.moving.with_untracked(Option::is_some) {
-            MOVING_KEYS
+            &MOVING_KEYS
         } else if self.menu.get_untracked() {
-            ADD_KEYS
+            &ADD_KEYS
         } else {
-            PLAN_KEYS
+            &PLAN_KEYS
         }
     }
 
@@ -122,12 +122,34 @@ impl PlanKeys {
 }
 
 /// After the bar's keys, so the workers card keeps its own a
-pub const PLAN_KEYS: &[Binding<PlanKeys>] = &[
+pub static PLAN_KEYS: Table<PlanKeys> = Table {
+    name: "Anywhere on the chart",
+    rows: PLAN_ROWS,
+    parent: None,
+    leave: None,
+};
+
+pub static ADD_KEYS: Table<PlanKeys> = Table {
+    name: "Choosing what to add",
+    rows: ADD_ROWS,
+    parent: None,
+    leave: None,
+};
+
+pub static MOVING_KEYS: Table<PlanKeys> = Table {
+    name: "Moving its days",
+    rows: MOVING_ROWS,
+    parent: None,
+    leave: None,
+};
+
+const PLAN_ROWS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["a"],
         also: &[],
+        inherit: false,
         about: "Add an item: then t task, m milestone, g group, b buffer, d delay",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.menu.set(true);
             true
         }),
@@ -135,8 +157,9 @@ pub const PLAN_KEYS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["m"],
         also: &[],
+        inherit: false,
         about: "Move the days of the item selected or open, then s its start, e its end",
-        run: Some(|k, _| match k.item.get_untracked() {
+        action: Action::Run(|k, _| match k.item.get_untracked() {
             Some(node) if !k.making.get_untracked() => {
                 k.moving.set(Some((node, Moving::All)));
                 true
@@ -146,12 +169,13 @@ pub const PLAN_KEYS: &[Binding<PlanKeys>] = &[
     },
 ];
 
-pub const ADD_KEYS: &[Binding<PlanKeys>] = &[
+const ADD_ROWS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["t", "m", "g", "b", "d"],
         also: &[],
+        inherit: false,
         about: "A task, milestone, group, buffer or delay",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             let kind = match key {
                 "t" => Kind::Task,
                 "m" => Kind::Milestone,
@@ -167,12 +191,13 @@ pub const ADD_KEYS: &[Binding<PlanKeys>] = &[
     doc(&["escape"], "Add nothing"),
 ];
 
-pub const MOVING_KEYS: &[Binding<PlanKeys>] = &[
+const MOVING_ROWS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["←", "→"],
         also: &["h", "l"],
+        inherit: false,
         about: "A day either way, as h and l do",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             k.move_by.run(if matches!(key, "→" | "l") { 1 } else { -1 });
             true
         }),
@@ -180,8 +205,9 @@ pub const MOVING_KEYS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["s", "e"],
         also: &[],
+        inherit: false,
         about: "Its start, or its end, which for one not started is how long it lasts",
-        run: Some(|k, key| {
+        action: Action::Run(|k, key| {
             k.moving_as(if key == "s" {
                 Moving::Start
             } else {
@@ -192,14 +218,16 @@ pub const MOVING_KEYS: &[Binding<PlanKeys>] = &[
     Binding {
         keys: &["m"],
         also: &[],
+        inherit: false,
         about: "All of its days, for a task that has started",
-        run: Some(|k, _| k.moving_as(Moving::All)),
+        action: Action::Run(|k, _| k.moving_as(Moving::All)),
     },
     Binding {
         keys: &["enter"],
         also: &[],
+        inherit: false,
         about: "Stop, as escape does",
-        run: Some(|k, _| {
+        action: Action::Run(|k, _| {
             k.moving.set(None);
             true
         }),
@@ -792,7 +820,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let Some(name) = crate::keyscope::page_key(&ev) else {
             return;
         };
-        if crate::keyscope::run(page_keys.table(), &page_keys, &name) {
+        if page_keys.table().run(&page_keys, &name) {
             ev.prevent_default();
         }
     });

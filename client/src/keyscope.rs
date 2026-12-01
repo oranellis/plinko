@@ -171,15 +171,25 @@ pub fn current() -> Scope {
 // }}}
 
 // Binding {{{
-/// A row of keys, shown in the help with what it does and, given `run`, run on `C` when one
-/// of them is pressed while its table is the one in use. `run` is told which key, by its name in
-/// `keys` or `also`, and returns whether it used it.
+/// A row of keys, shown in the help with what it does, and acted on as `action` says when one
+/// of them is pressed while its table, or one below that inherits it, is the one in use
 pub struct Binding<C: 'static = ()> {
     pub keys: &'static [&'static str],
     /// Keys that do the same, mentioned in `about` rather than shown
     pub also: &'static [&'static str],
     pub about: &'static str,
-    pub run: Option<fn(&C, &str) -> bool>,
+    pub action: Action<C>,
+    /// Whether the tables below this one have it too
+    pub inherit: bool,
+}
+
+pub enum Action<C: 'static> {
+    /// Told which key, by its name in `keys` or `also`; returns whether it used it
+    Run(fn(&C, &str) -> bool),
+    /// Only shown: something else handles it, such as escape
+    Doc,
+    /// Does nothing here, rather than what a table above has it do
+    Block,
 }
 
 /// A row the help shows, whose keys something else handles
@@ -188,7 +198,99 @@ pub const fn doc<C>(keys: &'static [&'static str], about: &'static str) -> Bindi
         keys,
         also: &[],
         about,
-        run: None,
+        action: Action::Doc,
+        inherit: false,
+    }
+}
+
+/// A row that turns off what the tables above have its keys do
+pub const fn block<C>(keys: &'static [&'static str], about: &'static str) -> Binding<C> {
+    Binding {
+        keys,
+        also: &[],
+        about,
+        action: Action::Block,
+        inherit: false,
+    }
+}
+
+/// The keys of a mode, with those its parent passes down to it. A table with no parent has only
+/// its own.
+pub struct Table<C: 'static = ()> {
+    /// What the help calls it
+    pub name: &'static str,
+    pub rows: &'static [Binding<C>],
+    pub parent: Option<&'static Table<C>>,
+    /// Ends its mode, before a key it inherits runs as it would in the table it comes from
+    pub leave: Option<fn(&C)>,
+}
+
+/// A row a key finds, and the modes to leave before it runs, innermost first
+type Found<C> = (&'static Binding<C>, Vec<fn(&C)>);
+
+impl<C> Table<C> {
+    /// The row `key` finds and the modes to leave first: this table's own row, else the nearest
+    /// row above that is passed down. A row above that is not passed down keeps its key from
+    /// the tables below.
+    fn find(&'static self, key: &str) -> Option<Found<C>> {
+        let mut leaving = Vec::new();
+        let mut table = Some(self);
+        let mut own = true;
+        while let Some(t) = table {
+            let row = t
+                .rows
+                .iter()
+                .find(|b| b.keys.contains(&key) || b.also.contains(&key));
+            if let Some(row) = row {
+                return (own || row.inherit).then_some((row, leaving));
+            }
+            leaving.extend(t.leave);
+            own = false;
+            table = t.parent;
+        }
+        None
+    }
+
+    /// Acts on `key` as the table says; returns whether it was used, which a blocked key is
+    pub fn run(&'static self, on: &C, key: &str) -> bool {
+        let Some((row, leaving)) = self.find(key) else {
+            return false;
+        };
+        match row.action {
+            Action::Run(run) => {
+                for leave in leaving {
+                    leave(on);
+                }
+                run(on, key)
+            }
+            Action::Doc => false,
+            Action::Block => true,
+        }
+    }
+
+    /// What each table above passes down to this one, nearest first, leaving out the keys a
+    /// nearer table has its own row for
+    pub fn inherited(&'static self) -> Vec<(&'static str, Vec<&'static Binding<C>>)> {
+        let mut taken: Vec<&str> = self
+            .rows
+            .iter()
+            .flat_map(|b| b.keys.iter().copied())
+            .collect();
+        let mut out = Vec::new();
+        let mut table = self.parent;
+        while let Some(t) = table {
+            let passed: Vec<_> = t
+                .rows
+                .iter()
+                .filter(|b| b.inherit && !b.keys.iter().any(|k| taken.contains(k)))
+                .collect();
+            taken.extend(t.rows.iter().flat_map(|b| b.keys.iter().copied()));
+            if !passed.is_empty() {
+                out.push((t.name, passed));
+            }
+            table = t.parent;
+        }
+        out
     }
 }
 
@@ -235,12 +337,113 @@ pub fn page_key(ev: &web_sys::KeyboardEvent) -> Option<String> {
     }
 }
 
-/// Runs the row `key` is in, if it has something to run; returns whether it was used
-pub fn run<C>(table: &[Binding<C>], on: &C, key: &str) -> bool {
-    table
-        .iter()
-        .find(|b| b.keys.contains(&key) || b.also.contains(&key))
-        .and_then(|b| b.run)
-        .is_some_and(|run| run(on, key))
+// }}}
+
+// tests {{{
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// What ran, in order
+    type Log = RefCell<Vec<&'static str>>;
+
+    const fn row(
+        keys: &'static [&'static str],
+        inherit: bool,
+        run: fn(&Log, &str) -> bool,
+    ) -> Binding<Log> {
+        Binding {
+            keys,
+            also: &[],
+            about: "",
+            action: Action::Run(run),
+            inherit,
+        }
+    }
+
+    static TOP: Table<Log> = Table {
+        name: "top",
+        rows: &[
+            row(&["a"], true, |l, _| {
+                l.borrow_mut().push("top a");
+                true
+            }),
+            row(&["b"], false, |l, _| {
+                l.borrow_mut().push("top b");
+                true
+            }),
+            row(&["x"], true, |l, _| {
+                l.borrow_mut().push("top x");
+                true
+            }),
+        ],
+        parent: None,
+        leave: None,
+    };
+
+    static MIDDLE: Table<Log> = Table {
+        name: "middle",
+        rows: &[row(&["c"], true, |l, _| {
+            l.borrow_mut().push("middle c");
+            true
+        })],
+        parent: Some(&TOP),
+        leave: Some(|l| l.borrow_mut().push("leave middle")),
+    };
+
+    static CHILD: Table<Log> = Table {
+        name: "child",
+        rows: &[
+            row(&["c"], false, |l, _| {
+                l.borrow_mut().push("child c");
+                true
+            }),
+            block(&["x"], ""),
+        ],
+        parent: Some(&MIDDLE),
+        leave: Some(|l| l.borrow_mut().push("leave child")),
+    };
+
+    fn press(table: &'static Table<Log>, key: &str) -> (bool, Vec<&'static str>) {
+        let log = Log::default();
+        let used = table.run(&log, key);
+        (used, log.into_inner())
+    }
+
+    #[test]
+    fn a_key_passed_down_runs_where_it_comes_from_after_leaving_the_modes_below() {
+        // its own row wins over the one above
+        assert_eq!(press(&CHILD, "c"), (true, vec!["child c"]));
+        // passed down two tables: both modes end first, innermost first
+        assert_eq!(
+            press(&CHILD, "a"),
+            (true, vec!["leave child", "leave middle", "top a"])
+        );
+        // not passed down, nothing below has it
+        assert_eq!(press(&CHILD, "b"), (false, vec![]));
+        assert_eq!(press(&TOP, "b"), (true, vec!["top b"]));
+        // blocked: used, and nothing runs
+        assert_eq!(press(&CHILD, "x"), (true, vec![]));
+        assert_eq!(press(&MIDDLE, "x"), (true, vec!["leave middle", "top x"]));
+    }
+
+    #[test]
+    fn the_help_lists_what_each_table_above_passes_down_and_nothing_overridden() {
+        let names = |t: &'static Table<Log>| -> Vec<(&str, Vec<&str>)> {
+            t.inherited()
+                .into_iter()
+                .map(|(from, rows)| {
+                    (
+                        from,
+                        rows.iter().flat_map(|b| b.keys.iter().copied()).collect(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(names(&CHILD), vec![("top", vec!["a"])]);
+        assert_eq!(names(&MIDDLE), vec![("top", vec!["a", "x"])]);
+    }
 }
 // }}}
