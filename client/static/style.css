@@ -608,8 +608,8 @@ button.ctx.swap:hover .over { display: grid; }
 .infopanel.docked { clip-path: inset(-400px 0 -400px -400px); }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
 .marks { position: absolute; top: 6px; right: 6px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
-.mark { display: flex; color: #7f8a80; opacity: 0.8; pointer-events: auto; }
-.infopanel:has(.mark) .infoname { padding-right: 18px; }
+.mark { display: flex; color: #6f9a62; pointer-events: auto; }
+.infopanel:has(.mark) .infoname { padding-right: 20px; }
 .contextbar.docked::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 1px; background: #181818; }
 .stripstage { position: relative; flex: 1; display: grid; place-items: center; --card: #181818; user-select: none; }
 .infopanel { position: absolute; left: 8px; bottom: 8px; z-index: 19; width: 270px; display: grid; align-content: start; gap: 2px; padding: 4px 10px; background: #181818; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); transition: left 0.3s ease, bottom 0.3s ease; }
