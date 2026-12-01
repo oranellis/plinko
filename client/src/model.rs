@@ -358,27 +358,15 @@ pub fn reason(reason: UnscheduledReason) -> &'static str {
     }
 }
 
-/// The enclosing groups that end on the same day as `node`, innermost first
-pub fn ends_groups(
-    plan: &Plan,
-    state: Option<&PlanVolatileState>,
-    node: PlanNode,
-) -> Vec<PlanNode> {
-    let mut groups = Vec::new();
-    let mut current = node;
-    while let Some(group) = ends_group(plan, state, current) {
-        groups.push(group);
-        current = group;
-    }
-    groups
-}
-
-fn ends_group(plan: &Plan, state: Option<&PlanVolatileState>, node: PlanNode) -> Option<PlanNode> {
+/// The group whose end waits on `node`: its own, when nothing else in it waits on `node`
+pub fn ends_group(plan: &Plan, node: PlanNode) -> Option<PlanNode> {
     let Parent::Node(group) = parent_of(plan, node) else {
         return None;
     };
-    let group = PlanNode::TaskGroup(group);
-    (span_of(state, node)?.1 == span_of(state, group)?.1).then_some(group)
+    let waited_on = nodes(plan).into_iter().any(|other| {
+        parent_of(plan, other) == Parent::Node(group) && dependencies(plan, other).contains(&node)
+    });
+    (!waited_on).then_some(PlanNode::TaskGroup(group))
 }
 // }}}
 

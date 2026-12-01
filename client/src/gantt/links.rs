@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use plinko::{
     planner::items::{dependency::PlanNode, parent::Parent},
     planner::plan::Plan,
-    scheduler::state::PlanVolatileState,
 };
 
 use crate::{gantt::arrange::Mark, model};
@@ -38,7 +37,7 @@ pub struct Link {
 // links {{{
 /// Direct links only, one step either way. An item in a group with no dependencies waits for the
 /// group's start; at the top level it starts with the plan, which gets no line.
-pub fn links(plan: &Plan, state: Option<&PlanVolatileState>, node: Mark) -> Vec<Link> {
+pub fn links(plan: &Plan, node: Mark) -> Vec<Link> {
     let mut out = Vec::new();
     let nodes = model::nodes(plan);
     let deps = model::dependencies(plan, node);
@@ -63,8 +62,7 @@ pub fn links(plan: &Plan, state: Option<&PlanVolatileState>, node: Mark) -> Vec<
             });
         }
     }
-    // the last item in a group ends the group
-    if let Some(group) = model::ends_groups(plan, state, node).first().copied() {
+    if let Some(group) = model::ends_group(plan, node) {
         out.push(Link {
             from: Anchor::End(node),
             to: Anchor::End(group),
@@ -186,7 +184,7 @@ mod tests {
         let second = task(&mut plan, 2, Parent::Plan, &[first]);
         let third = task(&mut plan, 3, Parent::Plan, &[second]);
 
-        let around = links(&plan, None, second);
+        let around = links(&plan, second);
         assert_eq!(around.len(), 2);
         assert!(around.contains(&Link {
             from: Anchor::End(first),
@@ -200,11 +198,7 @@ mod tests {
         }));
 
         // the first begins when the plan does, which is no line
-        assert!(
-            links(&plan, None, first)
-                .iter()
-                .all(|l| l.role != Role::Before)
-        );
+        assert!(links(&plan, first).iter().all(|l| l.role != Role::Before));
     }
 
     #[test]
@@ -242,13 +236,24 @@ mod tests {
         let group = PlanNode::TaskGroup(id);
         let member = task(&mut plan, 1, Parent::Node(id), &[]);
         let after = task(&mut plan, 2, Parent::Plan, &[group]);
+        let other = task(&mut plan, 3, Parent::Node(id), &[]);
+        let next = task(&mut plan, 4, Parent::Node(id), &[other]);
 
-        assert!(links(&plan, None, member).contains(&Link {
+        assert!(links(&plan, member).contains(&Link {
             from: Anchor::Start(group),
             to: Anchor::Start(member),
             role: Role::Before
         }));
-        let around = links(&plan, None, group);
+        // the group ends after each member nothing else in it waits for, whenever they end
+        let ends = |node| Link {
+            from: Anchor::End(node),
+            to: Anchor::End(group),
+            role: Role::After,
+        };
+        assert!(links(&plan, member).contains(&ends(member)));
+        assert!(links(&plan, next).contains(&ends(next)));
+        assert!(!links(&plan, other).contains(&ends(other)));
+        let around = links(&plan, group);
         // what is inside a group is not linked to it
         assert!(!around.iter().any(|l| l.to == Anchor::Start(member)));
         assert!(around.contains(&Link {

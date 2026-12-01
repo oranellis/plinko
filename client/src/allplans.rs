@@ -106,14 +106,7 @@ pub fn AllPlans() -> impl IntoView {
         let Some(id) = owner(mark) else {
             return Vec::new();
         };
-        sync.schedule
-            .with(|schedule| {
-                sync.tenant.with(|t| {
-                    let plan = t.as_ref()?.plans().get(&id)?;
-                    let state = schedule.as_ref().and_then(|(_, s)| s.plans.get(&id));
-                    Some(gantt::links::links(plan, state, mark))
-                })
-            })
+        sync.with_plan(id, |plan| Some(gantt::links::links(plan, mark)))
             .unwrap_or_default()
     });
     let violation = Callback::new(move |mark: Mark| {

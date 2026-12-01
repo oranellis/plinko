@@ -353,13 +353,8 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let listing = RwSignal::new(false);
 
     let links = Callback::new(move |mark: Mark| {
-        let mut found = Vec::new();
-        with_state(&mut |state| {
-            found = sync
-                .with_plan(plan, |p| Some(gantt::links::links(p, state, mark)))
-                .unwrap_or_default();
-        });
-        found
+        sync.with_plan(plan, |p| Some(gantt::links::links(p, mark)))
+            .unwrap_or_default()
     });
     let violation = Callback::new(move |mark: Mark| {
         let mut messages = Vec::new();
