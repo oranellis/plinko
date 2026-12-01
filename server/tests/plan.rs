@@ -21,6 +21,7 @@ use uuid::Uuid;
 fn create_plan() {
     let id = ShortId::from_str_checked("ABCDEFGH").expect("should always be valid");
     let plan = Plan::from(NewPlan {
+        public: false,
         id,
         name: "My Plan".to_owned(),
     });
@@ -35,6 +36,7 @@ fn create_plan() {
 fn add_task_to_plan() {
     let id = ShortId::from_str_checked("ABCDEFGH").expect("should always be valid");
     let mut plan = Plan::from(NewPlan {
+        public: false,
         id,
         name: "My Plan".to_owned(),
     });
@@ -55,6 +57,7 @@ fn add_task_to_plan() {
 fn add_milestone_to_plan() {
     let id = ShortId::from_str_checked("ABCDEFGH").expect("should always be valid");
     let mut plan = Plan::from(NewPlan {
+        public: false,
         id,
         name: "My Plan".to_owned(),
     });
@@ -75,6 +78,7 @@ fn add_milestone_to_plan() {
 fn add_user_to_plan() {
     let id = ShortId::from_str_checked("ABCDEFGH").expect("should always be valid");
     let mut plan = Plan::from(NewPlan {
+        public: false,
         id,
         name: "My Plan".to_owned(),
     });
@@ -201,6 +205,7 @@ fn nodes_are_found_by_id_whatever_their_kind() {
 // helpers {{{
 fn new_plan() -> Plan {
     Plan::from(NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "My Plan".to_owned(),
     })

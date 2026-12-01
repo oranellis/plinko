@@ -538,6 +538,7 @@ mod tests {
     /// A plan of three tasks where the second waits for the first, and a group
     fn plan() -> (Plan, [PlanNode; 3], Uuid) {
         let mut plan = Plan::from(NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "P".to_string(),
         });

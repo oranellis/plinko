@@ -129,7 +129,10 @@ impl Tenant {
 
     /// The plan's own hours, or the tenant's it follows
     pub fn plan_hours<'a>(&'a self, plan: &'a Plan) -> &'a RuleSet<Workload> {
-        plan.own_hours().unwrap_or(&self.default_schedule)
+        match plan.follows_tenant() {
+            true => &self.default_schedule,
+            false => plan.own_hours(),
+        }
     }
 
     pub fn users(&self) -> &HashMap<Uuid, TenantLoginUser> {
@@ -253,7 +256,7 @@ impl Tenant {
                 allow(is_admin, u.actor)?;
                 self.default_schedule.apply_update(update)?;
                 // the plans that follow it have new hours
-                let following = self.plans.iter().filter(|(_, p)| p.own_hours().is_none());
+                let following = self.plans.iter().filter(|(_, p)| p.follows_tenant());
                 let following: Vec<ShortId> = following.map(|(id, _)| *id).collect();
                 for id in following {
                     self.plan_calendars.remove(&id);
@@ -311,6 +314,7 @@ impl Tenant {
         match update {
             PlanTenantUpdate::Add(new) => {
                 let mut plan = Plan::from(new);
+                plan.set_own_hours(self.default_schedule.clone());
                 plan.apply_update(PlanUpdate::User(Crud::Add(NewPlanUser { id: actor })))?;
                 self.insert_plan(plan)
             }
@@ -341,10 +345,10 @@ impl Tenant {
                 self.check_ranges(&update)?;
                 let changes_availability = matches!(
                     update,
-                    PlanUpdate::Availability(_) | PlanUpdate::OwnHours(_)
+                    PlanUpdate::Availability(_) | PlanUpdate::OwnHours(_) | PlanUpdate::ResetHours
                 );
-                if let PlanUpdate::OwnHours(own) = update {
-                    let hours = own.then(|| self.default_schedule.clone());
+                if let PlanUpdate::ResetHours = update {
+                    let hours = self.default_schedule.clone();
                     self.plans
                         .get_mut(&id)
                         .ok_or(PlinkoError::PlanDoesNotExist(id))?

@@ -55,6 +55,7 @@ fn send(
 fn a_tenant_loads_from_its_snapshot_and_the_updates_after_it() {
     let (store, mut tenant, root) = setup();
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     };
@@ -133,6 +134,7 @@ fn an_update_that_is_not_saved_leaves_the_tenant_as_it_was() {
     );
     // update 1 is taken, so saving another as 1 fails
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     };
@@ -156,6 +158,7 @@ fn an_update_that_is_not_saved_leaves_the_tenant_as_it_was() {
 fn a_refused_update_of_any_kind_changes_nothing() {
     let (store, mut tenant, root) = setup();
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     };
@@ -288,6 +291,7 @@ fn add_task(
 fn the_tenant_and_its_schedule_are_read_back_as_of_any_update() {
     let (store, mut tenant, root) = setup();
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     };

@@ -124,6 +124,7 @@ fn main() {
         let plan = ShortId::from_str_checked(&format!("plan{:04}", ids.0)).unwrap();
         ids.0 += 1;
         let new = NewPlan {
+            public: false,
             id: plan,
             name: "Plan".to_string(),
         };

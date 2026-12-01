@@ -45,6 +45,7 @@ fn setup() -> Setup {
         task: Uuid::new_v4(),
     };
     let new = NewPlan {
+        public: false,
         id: setup.plan,
         name: "Plan".to_string(),
     };

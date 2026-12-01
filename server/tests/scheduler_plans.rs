@@ -73,6 +73,7 @@ impl Plans {
     fn empty(&mut self) -> ShortId {
         let plan = ShortId::new();
         let new = NewPlan {
+            public: false,
             id: plan,
             name: "Plan".to_string(),
         };

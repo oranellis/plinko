@@ -122,6 +122,7 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
     for p in 0..plans {
         let plan = ShortId::from_str_checked(&format!("s{seed:02}p{p:04}")).unwrap();
         let new = NewPlan {
+            public: false,
             id: plan,
             name: format!("Plan {p}"),
         };

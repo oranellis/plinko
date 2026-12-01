@@ -115,6 +115,7 @@ fn a_successful_update_clears_the_stored_schedule() {
     );
 
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     };
@@ -128,6 +129,7 @@ fn a_successful_update_clears_the_stored_schedule() {
 #[test]
 fn milestones_have_a_time_constraint() {
     let mut plan = Plan::from(NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Plan".to_string(),
     });

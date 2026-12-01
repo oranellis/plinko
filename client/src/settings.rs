@@ -89,7 +89,11 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
 fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
     let sync = use_sync();
     let own = Memo::new(move |_| {
-        sync.with_plan(plan, |p| Some(p.own_hours().is_some()))
+        sync.with_plan(plan, |p| Some(!p.follows_tenant()))
+            .unwrap_or(false)
+    });
+    let differ = Memo::new(move |_| {
+        sync.with_tenant_plan(plan, |t, p| Some(p.own_hours() != t.default_schedule()))
             .unwrap_or(false)
     });
     let set = move |on: bool| sync.plan(plan, PlanUpdate::OwnHours(on));
@@ -98,14 +102,22 @@ fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
             <label class="check">
                 <crate::ui::Toggle on=own on_change=Callback::new(set) label="Own hours" />
                 {move || match own.get() {
-                    true => "Its own hours, which the tenant's holidays and changes no longer reach",
-                    false => "The tenant's hours, changed in Tenant Settings for every plan that follows them",
+                    true => "Its own hours, which the tenant's holidays and changes do not reach",
+                    false => "The tenant's hours, changed in Tenant Settings for every plan that follows them. Its own are kept for when it uses them again.",
                 }}
             </label>
         </Field>
-        <Show when=move || own.get()>
-            <button type="button" on:click=move |_| editing.set(true)>"Edit Its Hours"</button>
-        </Show>
+        <div class="row">
+            <Show when=move || own.get()>
+                <button type="button" on:click=move |_| editing.set(true)>"Edit Its Hours"</button>
+            </Show>
+            <button
+                type="button"
+                disabled=move || !differ.get()
+                title="Its own hours become a copy of the tenant's"
+                on:click=move |_| sync.plan(plan, PlanUpdate::ResetHours)
+            >"Reset to Tenant Hours"</button>
+        </div>
     }
 }
 // }}}

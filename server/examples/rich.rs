@@ -237,6 +237,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
     for p in 0..opts.plans {
         let plan = ShortId::from_str_checked(&format!("r{seed:02}p{p:04}")).unwrap();
         let new = NewPlan {
+            public: false,
             id: plan,
             name: format!("Plan {p}"),
         };

@@ -391,6 +391,7 @@ mod tests {
 
     fn plan() -> Plan {
         let new = NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "Plan".to_string(),
         };

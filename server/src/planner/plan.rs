@@ -46,8 +46,9 @@ pub struct Plan {
     pub(super) users: HashMap<Uuid, PlanUserData>,
     pub(super) affinities: HashMap<Uuid, Affinity>,
     pub(super) targets: HashMap<Uuid, Target>,
-    /// Its own hours, `None` while it follows the tenant's
-    own_hours: Option<RuleSet<Workload>>,
+    /// Its own hours, kept while it follows the tenant's to be used again
+    own_hours: RuleSet<Workload>,
+    follows_tenant: bool,
     scheduler_data: PlanSchedulerData,
     /// Shown to everyone in the tenant, who can look at it and join it, not only its people
     public: bool,
@@ -67,9 +68,10 @@ impl From<NewPlan> for Plan {
             users: HashMap::new(),
             affinities: HashMap::new(),
             targets: HashMap::new(),
-            own_hours: None,
+            own_hours: RuleSet::default(),
+            follows_tenant: true,
             scheduler_data: PlanSchedulerData::default(),
-            public: false,
+            public: new.public,
         }
     }
 }
@@ -143,12 +145,16 @@ impl Plan {
     }
 
     /// Availability of placeholder users
-    /// `None` while it follows the tenant's, see `Tenant::plan_hours`
-    pub fn own_hours(&self) -> Option<&RuleSet<Workload>> {
-        self.own_hours.as_ref()
+    /// Kept while it follows the tenant's, see `Tenant::plan_hours`
+    pub fn own_hours(&self) -> &RuleSet<Workload> {
+        &self.own_hours
     }
 
-    pub(crate) fn set_own_hours(&mut self, hours: Option<RuleSet<Workload>>) {
+    pub fn follows_tenant(&self) -> bool {
+        self.follows_tenant
+    }
+
+    pub(crate) fn set_own_hours(&mut self, hours: RuleSet<Workload>) {
         self.own_hours = hours;
     }
 
@@ -388,14 +394,18 @@ impl Plan {
                 }
                 Ok(())
             }
-            PlanUpdate::Availability(update) => match &mut self.own_hours {
-                Some(hours) => hours.apply_update(update),
-                None => Err(
-                    "the plan follows the tenant's hours; give it its own to change them".into(),
-                ),
-            },
+            PlanUpdate::Availability(update) if !self.follows_tenant => {
+                self.own_hours.apply_update(update)
+            }
+            PlanUpdate::Availability(_) => {
+                Err("the plan follows the tenant's hours; use its own to change them".into())
+            }
+            PlanUpdate::OwnHours(own) => {
+                self.follows_tenant = !own;
+                Ok(())
+            }
             // the tenant's hours are copied in, which only the tenant has
-            PlanUpdate::OwnHours(_) => Err("a plan takes its own hours through the tenant".into()),
+            PlanUpdate::ResetHours => Err("a plan resets its hours through the tenant".into()),
             PlanUpdate::SchedulerData(patch) => {
                 let mut next = self.scheduler_data.clone();
                 next.apply_patch(patch)?;
@@ -490,6 +500,7 @@ pub struct PlanSchedulerData {
 pub struct NewPlan {
     pub id: ShortId,
     pub name: String,
+    pub public: bool,
 }
 
 // impl PlanSchedulerData{{{

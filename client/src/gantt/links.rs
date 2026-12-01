@@ -172,6 +172,7 @@ mod tests {
 
     fn new_plan() -> Plan {
         Plan::from(NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "P".to_string(),
         })

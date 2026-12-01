@@ -79,6 +79,7 @@ fn add_group(
 fn add_plan(tenant: &mut Tenant, actor: Uuid) -> PlinkoResult<ShortId> {
     let id = ShortId::new();
     let new = NewPlan {
+        public: false,
         id,
         name: "My Plan".to_string(),
     };
@@ -452,7 +453,7 @@ fn new_users_and_plans_start_from_the_default_schedule() {
     );
     // a new plan follows the default
     let plan = add_plan(&mut tenant, member).unwrap();
-    assert!(tenant.plans()[&plan].own_hours().is_none());
+    assert!(tenant.plans()[&plan].follows_tenant());
 
     // and changing the default later does not reach back to people, but does to plans
     let later = NaiveDate::from_ymd_opt(2024, 1, 4).unwrap();
@@ -469,9 +470,9 @@ fn new_users_and_plans_start_from_the_default_schedule() {
 }
 // }}}
 
-// a_plan_takes_its_own_hours_and_follows_the_tenants_again {{{
+// a_plan_keeps_its_own_hours_while_it_follows_the_tenants {{{
 #[test]
-fn a_plan_takes_its_own_hours_and_follows_the_tenants_again() {
+fn a_plan_keeps_its_own_hours_while_it_follows_the_tenants() {
     let (mut tenant, root) = new_tenant();
     let plan = add_plan(&mut tenant, root).unwrap();
     let (day, other) = (
@@ -480,7 +481,7 @@ fn a_plan_takes_its_own_hours_and_follows_the_tenants_again() {
     );
     let hours = |t: &Tenant, on: NaiveDate| t.plan_hours(&t.plans()[&plan]).value_on(on).get();
     let own = |own: bool| PlanUpdate::OwnHours(own);
-    // following the tenant's, it has none of its own to change
+    // following the tenant's, its own are not changed
     assert!(
         plan_update(
             &mut tenant,
@@ -490,7 +491,7 @@ fn a_plan_takes_its_own_hours_and_follows_the_tenants_again() {
         )
         .is_err()
     );
-    // its own start as a copy of the tenant's, which a company holiday then no longer reaches
+    // its own start as a copy of the tenant's, which a company holiday then does not reach
     let company = TenantUpdateType::DefaultSchedule(holiday(other));
     plan_update(&mut tenant, root, plan, own(true)).unwrap();
     plan_update(
@@ -502,10 +503,15 @@ fn a_plan_takes_its_own_hours_and_follows_the_tenants_again() {
     .unwrap();
     apply(&mut tenant, root, company).unwrap();
     assert_eq!((hours(&tenant, day), hours(&tenant, other)), (0, 8));
-    // following again drops its own
+    // following again keeps its own, for when it uses them again
     plan_update(&mut tenant, root, plan, own(false)).unwrap();
-    assert!(tenant.plans()[&plan].own_hours().is_none());
     assert_eq!((hours(&tenant, day), hours(&tenant, other)), (8, 0));
+    plan_update(&mut tenant, root, plan, own(true)).unwrap();
+    assert_eq!((hours(&tenant, day), hours(&tenant, other)), (0, 8));
+    // until they are reset to the tenant's
+    plan_update(&mut tenant, root, plan, PlanUpdate::ResetHours).unwrap();
+    assert_eq!((hours(&tenant, day), hours(&tenant, other)), (8, 0));
+    assert!(!tenant.plans()[&plan].follows_tenant());
 }
 // }}}
 

@@ -38,6 +38,7 @@ fn d(y: i32, m: u32, day: u32) -> NaiveDate {
 
 fn new_plan() -> Plan {
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "My Plan".to_owned(),
     };

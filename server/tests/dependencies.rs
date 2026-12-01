@@ -15,6 +15,7 @@ use uuid::Uuid;
 // helpers {{{
 fn new_plan() -> Plan {
     Plan::from(NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "My Plan".to_owned(),
     })
@@ -459,6 +460,7 @@ mod moving {
 
     fn plan() -> Plan {
         Plan::from(NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "P".to_string(),
         })

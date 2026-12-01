@@ -172,6 +172,7 @@ fn tenant_adds_get_fresh_ids() {
 fn new_plans_get_fresh_ids_and_nested_plan_updates_are_assigned() {
     let client_plan = ShortId::from_str_checked("AAAAAAAA").unwrap();
     let new = NewPlan {
+        public: false,
         id: client_plan,
         name: "Plan".to_string(),
     };

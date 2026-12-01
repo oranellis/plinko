@@ -615,6 +615,7 @@ mod tests {
     #[test]
     fn items_get_lanes_leaves_are_marked_and_the_unscheduled_are_listed() {
         let mut plan = Plan::from(NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "P".to_string(),
         });
@@ -671,6 +672,7 @@ mod tests {
             },
         };
         let mut plan = Plan::from(NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "P".to_string(),
         });

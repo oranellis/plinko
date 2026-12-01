@@ -202,6 +202,7 @@ pub fn Plans() -> impl IntoView {
 fn NewPlanForm(on_close: Callback<()>) -> impl IntoView {
     let sync = use_sync();
     let name = RwSignal::new(String::new());
+    let public = RwSignal::new(false);
     let make = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         if name.with_untracked(|n| n.trim().is_empty()) {
@@ -210,6 +211,7 @@ fn NewPlanForm(on_close: Callback<()>) -> impl IntoView {
         let new = NewPlan {
             id: ShortId::new(),
             name: name.get_untracked(),
+            public: public.get_untracked(),
         };
         sync.send_then(
             TenantUpdateType::Plan(PlanTenantUpdate::Add(new)),
@@ -227,6 +229,13 @@ fn NewPlanForm(on_close: Callback<()>) -> impl IntoView {
                 <Field label="Plan Name">
                     <Text value=name on_input=Callback::new(move |v| name.set(v)) placeholder="My Plan" />
                 </Field>
+                <label class="check">
+                    <crate::ui::Toggle on=public on_change=Callback::new(move |on| public.set(on)) label="Public" />
+                    {move || match public.get() {
+                        true => "Public: everyone can see this plan and join it",
+                        false => "Private: only its people, and admins, can see it",
+                    }}
+                </label>
                 <Actions on_cancel=on_close />
             </form>
         </Modal>

@@ -404,6 +404,7 @@ async fn updates_are_applied_in_order_and_shared_with_those_who_may_see_them() {
 
     // the admin makes a plan: the member is told nothing about it
     let plan = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Secret".to_string(),
     };
@@ -460,6 +461,7 @@ async fn starring_a_plan_is_only_shared_with_those_who_may_see_it() {
     let token = server.handle.store.start_session(server.admin).unwrap();
     let mut admin = connect(address, &token).await.unwrap();
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Secret".to_string(),
     };
@@ -635,6 +637,7 @@ async fn a_burst_of_updates_ends_with_a_schedule_for_the_last() {
     let mut socket = connect(address, &token).await.unwrap();
     for request in 1..=10 {
         let new = NewPlan {
+            public: false,
             id: ShortId::new(),
             name: "Plan".to_string(),
         };
@@ -777,6 +780,7 @@ async fn shared(server: &Server) -> Shared {
     let token = server.handle.store.start_session(server.admin).unwrap();
     let mut admin = connect(address, &token).await.unwrap();
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Secret".to_string(),
     };
@@ -1044,6 +1048,7 @@ async fn a_schedule_sent_as_changes_ends_as_the_whole_one_would() {
     } = shared(&server).await;
     // the member works in this plan, the admin in one the member does not see
     let new = NewPlan {
+        public: false,
         id: ShortId::new(),
         name: "Hidden".to_string(),
     };

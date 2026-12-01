@@ -57,6 +57,7 @@ fn updates_are_staged_applied_and_scheduled() {
 
     // clients send whatever ids, the server gives new ones
     let new = NewPlan {
+        public: false,
         id: ShortId::from_str_checked("AAAAAAAA").unwrap(),
         name: "Plan".to_string(),
     };

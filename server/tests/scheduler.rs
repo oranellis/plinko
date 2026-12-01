@@ -91,6 +91,7 @@ impl World {
             saved: false,
         };
         let new = NewPlan {
+            public: false,
             id: world.plan,
             name: "Plan".to_string(),
         };
