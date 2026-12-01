@@ -152,7 +152,7 @@ fn DefaultHours() -> impl IntoView {
     view! {
         <section>
             <h2>"Default Hours"</h2>
-            <p class="small">"The hours new people and new plans start with. Each can change their own after."</p>
+            <p class="small">"Every plan follows these unless it has its own, so a company holiday is set here once. New people start with a copy of them."</p>
             <button type="button" class="quiet" on:click=move |_| open_popup.run(Popup::Hours(Availability::Default))>
                 "Edit default hours"
             </button>

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
 use plinko::{
-    availability::day_value::DayValue,
+    availability::{day_value::DayValue, rule_set::RuleSet, workload::Workload},
     common::short_id::ShortId,
     planner::items::{dependency::PlanNode, parent::Parent, task::Assignee},
     planner::plan::Plan,
@@ -97,6 +97,8 @@ pub struct Shown<'a> {
     pub id: ShortId,
     pub plan: &'a Plan,
     pub state: Option<&'a PlanVolatileState>,
+    /// Its own or the tenant's, see `Tenant::plan_hours`
+    pub hours: &'a RuleSet<Workload>,
 }
 
 pub struct Options<'a> {
@@ -114,6 +116,7 @@ const LOAD_BEHIND: u64 = 90;
 
 struct Context<'a> {
     plan: &'a Plan,
+    hours: &'a RuleSet<Workload>,
     state: Option<&'a PlanVolatileState>,
     collapsed: &'a HashSet<Uuid>,
     targets: &'a HashSet<PlanNode>,
@@ -186,10 +189,12 @@ pub fn build(
     collapsed: &HashSet<Uuid>,
     today: NaiveDate,
 ) -> Scene {
+    let hours = RuleSet::default();
     let shown = Shown {
         id: ShortId::default(),
         plan,
         state,
+        hours: &hours,
     };
     let options = Options {
         boxed: false,
@@ -481,6 +486,7 @@ fn plan_entries(
     }
     let context = Context {
         plan,
+        hours: shown.hours,
         state,
         collapsed,
         targets: &targets,
@@ -554,7 +560,7 @@ impl Context<'_> {
     /// Its label is the working days left, and the days given when they differ. A buffer with no
     /// days left still spans a day, to be clickable
     fn buffer(&self, id: Uuid, span: (NaiveDate, NaiveDate)) -> (String, (NaiveDate, NaiveDate)) {
-        let availability = self.plan.default_availability();
+        let availability = self.hours;
         let now = span
             .0
             .iter_days()
@@ -741,10 +747,12 @@ mod tests {
 
         // split, with a day of work on a plan not shown: the band, the lane of that work, then
         // the group with the task in it; the other person has only their band
+        let hours = RuleSet::default();
         let shown = [Shown {
             id: ShortId::new(),
             plan: &plan,
             state: Some(&state),
+            hours: &hours,
         }];
         let load = |person: Uuid, from: NaiveDate, to: NaiveDate| -> Vec<(u32, u8)> {
             from.iter_days()

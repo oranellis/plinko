@@ -1506,6 +1506,7 @@ fn a_buffer_longer_than_the_days_looked_at_gets_more_days() {
         start_day: NaiveDate::from_ymd_opt(2000, 1, 3).unwrap(),
         kind,
     };
+    world.plan_update(PlanUpdate::OwnHours(true));
     world.plan_update(PlanUpdate::Availability(RuleSetUpdate::Rule(Crud::Add(
         new,
     ))));

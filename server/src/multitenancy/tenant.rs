@@ -122,8 +122,14 @@ impl Tenant {
     }
 
     /// The availability a new user and a new plan start with
+    /// What new people start with, and the hours of every plan without its own
     pub fn default_schedule(&self) -> &RuleSet<Workload> {
         &self.default_schedule
+    }
+
+    /// The plan's own hours, or the tenant's it follows
+    pub fn plan_hours<'a>(&'a self, plan: &'a Plan) -> &'a RuleSet<Workload> {
+        plan.own_hours().unwrap_or(&self.default_schedule)
     }
 
     pub fn users(&self) -> &HashMap<Uuid, TenantLoginUser> {
@@ -245,7 +251,14 @@ impl Tenant {
             }
             TenantUpdateType::DefaultSchedule(update) => {
                 allow(is_admin, u.actor)?;
-                self.default_schedule.apply_update(update)
+                self.default_schedule.apply_update(update)?;
+                // the plans that follow it have new hours
+                let following = self.plans.iter().filter(|(_, p)| p.own_hours().is_none());
+                let following: Vec<ShortId> = following.map(|(id, _)| *id).collect();
+                for id in following {
+                    self.plan_calendars.remove(&id);
+                }
+                Ok(())
             }
             TenantUpdateType::Favourite(plan, starred) => {
                 let public = self.plans.get(&plan).is_some_and(Plan::public);
@@ -298,7 +311,6 @@ impl Tenant {
         match update {
             PlanTenantUpdate::Add(new) => {
                 let mut plan = Plan::from(new);
-                plan.set_default_availability(self.default_schedule.clone());
                 plan.apply_update(PlanUpdate::User(Crud::Add(NewPlanUser { id: actor })))?;
                 self.insert_plan(plan)
             }
@@ -327,7 +339,19 @@ impl Tenant {
                 let mut update = *update;
                 self.set_status_dates(&id, &mut update);
                 self.check_ranges(&update)?;
-                let changes_availability = matches!(update, PlanUpdate::Availability(_));
+                let changes_availability = matches!(
+                    update,
+                    PlanUpdate::Availability(_) | PlanUpdate::OwnHours(_)
+                );
+                if let PlanUpdate::OwnHours(own) = update {
+                    let hours = own.then(|| self.default_schedule.clone());
+                    self.plans
+                        .get_mut(&id)
+                        .ok_or(PlinkoError::PlanDoesNotExist(id))?
+                        .set_own_hours(hours);
+                    self.plan_calendars.remove(&id);
+                    return Ok(());
+                }
                 self.plans
                     .get_mut(&id)
                     .ok_or(PlinkoError::PlanDoesNotExist(id))?
@@ -690,7 +714,7 @@ impl Tenant {
         for (id, plan) in &self.plans {
             let calendar = self.plan_calendars.get(id);
             if !calendar.is_some_and(|c| c.covers(from, until)) {
-                let calendar = plan.default_availability().calendar(from, until);
+                let calendar = self.plan_hours(plan).calendar(from, until);
                 self.plan_calendars.insert(*id, calendar);
             }
         }

@@ -44,6 +44,9 @@ pub enum PlanUpdate {
     SchedulerData(PlanSchedulerDataPatch),
     /// Shows the plan to everyone in the tenant, or only to its people
     Public(bool),
+    /// Gives the plan its own hours, a copy of the tenant's to change, or has it follow the
+    /// tenant's again, dropping its own
+    OwnHours(bool),
 }
 
 // impl PlanUpdate {{{
@@ -146,7 +149,10 @@ impl PlanUpdate {
             PlanUpdate::Data(_, update) => update.assign_id(),
             PlanUpdate::Describe(..) => {}
             PlanUpdate::Availability(update) => update.assign_ids(),
-            PlanUpdate::User(_) | PlanUpdate::SchedulerData(_) | PlanUpdate::Public(_) => {}
+            PlanUpdate::User(_)
+            | PlanUpdate::SchedulerData(_)
+            | PlanUpdate::Public(_)
+            | PlanUpdate::OwnHours(_) => {}
         }
     }
 }

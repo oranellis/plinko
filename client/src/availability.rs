@@ -31,7 +31,7 @@ fn hours_of(
             let t = t.as_ref()?;
             match of {
                 Of::User(id) => t.users().get(&id).map(|u| u.availability().clone()),
-                Of::Plan(id) => t.plans().get(&id).map(|p| p.default_availability().clone()),
+                Of::Plan(id) => t.plans().get(&id).map(|p| t.plan_hours(p).clone()),
                 Of::Default => Some(t.default_schedule().clone()),
             }
         })
@@ -59,9 +59,9 @@ fn title_of(of: Of) -> Signal<String> {
                     }
                     Of::User(id) => format!("Hours of {}", t.users().get(&id)?.name()),
                     Of::Plan(id) => {
-                        format!("Default Availability of {}", t.plans().get(&id)?.name())
+                        format!("Hours of {}", t.plans().get(&id)?.name())
                     }
-                    Of::Default => "Default Hours of New Users and Plans".to_string(),
+                    Of::Default => "The Tenant's Hours".to_string(),
                 })
             })
             .unwrap_or_default()

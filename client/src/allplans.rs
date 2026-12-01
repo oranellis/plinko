@@ -69,6 +69,7 @@ pub fn AllPlans() -> impl IntoView {
                             id: *id,
                             plan,
                             state: schedule.and_then(|s| s.plans.get(id)),
+                            hours: t.plan_hours(plan),
                         })
                         .collect();
                     shown.sort_by(|a, b| (a.plan.name(), a.id).cmp(&(b.plan.name(), b.id)));
@@ -406,7 +407,9 @@ pub fn AllPlans() -> impl IntoView {
                 staged.preview = pristine.with_value(|was| {
                     let (plan, _) = target.get()?;
                     let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                    sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
+                    sync.with_tenant_plan(plan, |t, p| {
+                        preview_of(t.plan_hours(p), span, was.as_ref()?, d)
+                    })
                 });
                 staged
             })

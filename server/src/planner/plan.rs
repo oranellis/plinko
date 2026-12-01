@@ -46,7 +46,8 @@ pub struct Plan {
     pub(super) users: HashMap<Uuid, PlanUserData>,
     pub(super) affinities: HashMap<Uuid, Affinity>,
     pub(super) targets: HashMap<Uuid, Target>,
-    default_availability: RuleSet<Workload>,
+    /// Its own hours, `None` while it follows the tenant's
+    own_hours: Option<RuleSet<Workload>>,
     scheduler_data: PlanSchedulerData,
     /// Shown to everyone in the tenant, who can look at it and join it, not only its people
     public: bool,
@@ -66,7 +67,7 @@ impl From<NewPlan> for Plan {
             users: HashMap::new(),
             affinities: HashMap::new(),
             targets: HashMap::new(),
-            default_availability: RuleSet::default(),
+            own_hours: None,
             scheduler_data: PlanSchedulerData::default(),
             public: false,
         }
@@ -142,12 +143,13 @@ impl Plan {
     }
 
     /// Availability of placeholder users
-    pub fn default_availability(&self) -> &RuleSet<Workload> {
-        &self.default_availability
+    /// `None` while it follows the tenant's, see `Tenant::plan_hours`
+    pub fn own_hours(&self) -> Option<&RuleSet<Workload>> {
+        self.own_hours.as_ref()
     }
 
-    pub(crate) fn set_default_availability(&mut self, rules: RuleSet<Workload>) {
-        self.default_availability = rules;
+    pub(crate) fn set_own_hours(&mut self, hours: Option<RuleSet<Workload>>) {
+        self.own_hours = hours;
     }
 
     pub fn scheduler_data(&self) -> &PlanSchedulerData {
@@ -386,7 +388,14 @@ impl Plan {
                 }
                 Ok(())
             }
-            PlanUpdate::Availability(update) => self.default_availability.apply_update(update),
+            PlanUpdate::Availability(update) => match &mut self.own_hours {
+                Some(hours) => hours.apply_update(update),
+                None => Err(
+                    "the plan follows the tenant's hours; give it its own to change them".into(),
+                ),
+            },
+            // the tenant's hours are copied in, which only the tenant has
+            PlanUpdate::OwnHours(_) => Err("a plan takes its own hours through the tenant".into()),
             PlanUpdate::SchedulerData(patch) => {
                 let mut next = self.scheduler_data.clone();
                 next.apply_patch(patch)?;

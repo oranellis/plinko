@@ -282,10 +282,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 collapsed.with(|collapsed| {
                     sync.tenant.with_untracked(|t| {
                         let t = t.as_ref()?;
+                        let this = t.plans().get(&plan)?;
                         let shown = [scene::Shown {
                             id: plan,
-                            plan: t.plans().get(&plan)?,
+                            plan: this,
                             state: schedule.and_then(|s| s.plans.get(&plan)),
+                            hours: t.plan_hours(this),
                         }];
                         let split = crate::views::bands(t, &shown, me.get(), options, false);
                         let load = crate::views::load_of(t, schedule);
@@ -448,7 +450,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 let mut staged = staged_of(d);
                 staged.preview = pristine.with_value(|was| {
                     let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                    sync.with_plan(plan, |p| preview_of(p, span, was.as_ref()?, d))
+                    sync.with_tenant_plan(plan, |t, p| {
+                        preview_of(t.plan_hours(p), span, was.as_ref()?, d)
+                    })
                 });
                 staged
             })
@@ -1267,7 +1271,7 @@ pub fn staged_of(d: &Draft) -> Staged {
 /// what changed; `None` while they are the same. A new length is counted in the plan's working
 /// days, as the scheduler would before it looks at who works when.
 pub fn preview_of(
-    plan: &plinko::planner::plan::Plan,
+    hours: &plinko::availability::rule_set::RuleSet<plinko::availability::workload::Workload>,
     span: (chrono::NaiveDate, chrono::NaiveDate),
     was: &Draft,
     now: &Draft,
@@ -1280,7 +1284,7 @@ pub fn preview_of(
         Some(days) => {
             // far enough for any working week, and an end to a plan with no working days
             let until = start.checked_add_days(chrono::Days::new(u64::from(days) * 7 + 366))?;
-            let working = plan.default_availability().calendar(start, until);
+            let working = hours.calendar(start, until);
             let (at, _) = working
                 .values()
                 .iter()

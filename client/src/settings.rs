@@ -56,9 +56,7 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
                     <Number value=priority on_input=Callback::new(move |n| priority.set(n)) />
                 </Field>
                 <button type="button" class="primary" on:click=save>"Save Priority"</button>
-                <button type="button" on:click=move |_| hours.set(true)>
-                    "Default Availability"
-                </button>
+                <PlanHours plan=plan editing=hours />
                 <Show when=move || hours.get()>
                     <AvailabilityWindow of=Availability::Plan(plan) on_close=Callback::new(move |()| hours.set(false)) />
                 </Show>
@@ -82,6 +80,33 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
         </div>
     }
     .into_any()
+}
+// }}}
+
+// PlanHours {{{
+/// The tenant's hours, which the plan follows, or its own
+#[component]
+fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
+    let sync = use_sync();
+    let own = Memo::new(move |_| {
+        sync.with_plan(plan, |p| Some(p.own_hours().is_some()))
+            .unwrap_or(false)
+    });
+    let set = move |on: bool| sync.plan(plan, PlanUpdate::OwnHours(on));
+    view! {
+        <Field label="Hours">
+            <label class="check">
+                <crate::ui::Toggle on=own on_change=Callback::new(set) label="Own hours" />
+                {move || match own.get() {
+                    true => "Its own hours, which the tenant's holidays and changes no longer reach",
+                    false => "The tenant's hours, changed in Tenant Settings for every plan that follows them",
+                }}
+            </label>
+        </Field>
+        <Show when=move || own.get()>
+            <button type="button" on:click=move |_| editing.set(true)>"Edit Its Hours"</button>
+        </Show>
+    }
 }
 // }}}
 

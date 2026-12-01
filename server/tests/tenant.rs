@@ -450,13 +450,11 @@ fn new_users_and_plans_start_from_the_default_schedule() {
         tenant.users()[&newcomer].availability(),
         tenant.default_schedule()
     );
+    // a new plan follows the default
     let plan = add_plan(&mut tenant, member).unwrap();
-    assert_eq!(
-        tenant.plans()[&plan].default_availability(),
-        tenant.default_schedule()
-    );
+    assert!(tenant.plans()[&plan].own_hours().is_none());
 
-    // and changing the default later does not reach back
+    // and changing the default later does not reach back to people, but does to plans
     let later = NaiveDate::from_ymd_opt(2024, 1, 4).unwrap();
     apply(&mut tenant, root, default(holiday(later))).unwrap();
     assert_eq!(
@@ -466,22 +464,35 @@ fn new_users_and_plans_start_from_the_default_schedule() {
             .get(),
         8
     );
-    assert_eq!(
-        tenant.plans()[&plan]
-            .default_availability()
-            .value_on(later)
-            .get(),
-        8
-    );
+    let hours = |t: &Tenant| t.plan_hours(&t.plans()[&plan]).value_on(later).get();
+    assert_eq!(hours(&tenant), 0);
 }
 // }}}
 
-// plan_default_availability_is_set_through_plan_updates {{{
+// a_plan_takes_its_own_hours_and_follows_the_tenants_again {{{
 #[test]
-fn plan_default_availability_is_set_through_plan_updates() {
+fn a_plan_takes_its_own_hours_and_follows_the_tenants_again() {
     let (mut tenant, root) = new_tenant();
     let plan = add_plan(&mut tenant, root).unwrap();
-    let day = NaiveDate::from_ymd_opt(2024, 1, 3).unwrap();
+    let (day, other) = (
+        NaiveDate::from_ymd_opt(2024, 1, 3).unwrap(),
+        NaiveDate::from_ymd_opt(2024, 1, 4).unwrap(),
+    );
+    let hours = |t: &Tenant, on: NaiveDate| t.plan_hours(&t.plans()[&plan]).value_on(on).get();
+    let own = |own: bool| PlanUpdate::OwnHours(own);
+    // following the tenant's, it has none of its own to change
+    assert!(
+        plan_update(
+            &mut tenant,
+            root,
+            plan,
+            PlanUpdate::Availability(holiday(day))
+        )
+        .is_err()
+    );
+    // its own start as a copy of the tenant's, which a company holiday then no longer reaches
+    let company = TenantUpdateType::DefaultSchedule(holiday(other));
+    plan_update(&mut tenant, root, plan, own(true)).unwrap();
     plan_update(
         &mut tenant,
         root,
@@ -489,8 +500,12 @@ fn plan_default_availability_is_set_through_plan_updates() {
         PlanUpdate::Availability(holiday(day)),
     )
     .unwrap();
-    let default = tenant.plans()[&plan].default_availability();
-    assert_eq!(default.value_on(day).get(), 0);
+    apply(&mut tenant, root, company).unwrap();
+    assert_eq!((hours(&tenant, day), hours(&tenant, other)), (0, 8));
+    // following again drops its own
+    plan_update(&mut tenant, root, plan, own(false)).unwrap();
+    assert!(tenant.plans()[&plan].own_hours().is_none());
+    assert_eq!((hours(&tenant, day), hours(&tenant, other)), (8, 0));
 }
 // }}}
 
@@ -546,6 +561,7 @@ fn plan_default_calendars_are_cached_until_their_rules_change() {
         8
     );
 
+    plan_update(&mut tenant, root, plan, PlanUpdate::OwnHours(true)).unwrap();
     plan_update(
         &mut tenant,
         root,
