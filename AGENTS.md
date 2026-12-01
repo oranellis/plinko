@@ -1,0 +1,33 @@
+# Notes for agents
+
+## Client: track a memo before any memo made from it
+
+`reactive_graph` 0.2 (Leptos 0.8) can lose a change when an effect, or a reactive closure in a
+`view!`, depends on a memo `M` directly and also on a memo `N` that reads `M`, and checks `N`
+first. Checking `N` brings `M` up to date while the effect is the current observer, and a memo
+that changes does not mark the current observer dirty. If `N` comes out the same, the effect then
+finds `M` already up to date and skips its run. The change shows only once something else wakes
+the effect.
+
+An effect's sources are checked in the order it first read them, so the fix is the order of the
+reads:
+
+```rust
+// wrong: `linked` reads `staged`, so a change to `staged` alone is lost
+let _ = (linked.track(), staged.track());
+// right
+let _ = (staged.track(), linked.track());
+```
+
+- Only memos are affected. A signal that is set marks everything that reads it, so a signal can be
+  read in any order.
+- A `Signal::derive` is not a node of its own. Reading one reads whatever it reads, so look
+  through it: the Gantt's `selected` is `chosen`, a memo made from `scene`.
+- A memo reading other memos is fine on its own: a memo checks again whether it was marked dirty
+  while it checked its sources, but an effect does not.
+- The order can also break silently: a refactor that reads `N` first in a closure that reads `M`
+  later brings the bug back.
+
+Where it has bitten: the Gantt's draw effect (`client/src/gantt/mod.rs`) tracked `linked` before
+`staged`, so moving a date constraint with the keys did not redraw the chart until the pointer
+moved. Each place that depends on this order has a comment pointing here.
