@@ -5,7 +5,6 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Parent {
     #[default]
-    #[serde(alias = "PlanStart")]
     Plan,
     Node(Uuid),
 }
