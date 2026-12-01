@@ -30,3 +30,9 @@ builds it, installs it under `/opt/plinko`, and runs a systemd service for the t
 ## Legacy
 
 This is the second version of the plinko project, the original repository is still available under [plinko-legacy](https://github.com/oranellis/plinko-legacy)
+
+## Development ToDo's
+
+- [ ] Add groups to plans for automatic user plan enrollment
+- [ ] Keybinds on all pages (entirely keyboard interaction)
+- [ ] Organisation default calendar, plan default override, per task affinity chain
