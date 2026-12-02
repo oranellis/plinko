@@ -208,6 +208,7 @@ pub fn Home() -> impl IntoView {
                 <h2>"Quick Access Plans"</h2>
                 <PlanCards cards=quick keys=&HOME_KEYS />
             </section>
+            <span class="build">{plinko::protocol::BUILD}</span>
         </div>
     }
 }
