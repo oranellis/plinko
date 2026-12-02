@@ -167,7 +167,8 @@ pub fn Modal(
     let pressed_on_backdrop = StoredValue::new(false);
     let on_backdrop =
         |ev: &web_sys::Event| ev.target().is_some() && ev.target() == ev.current_target();
-    // focus moves into the window unless something in it has it, and is restored on close
+    // focus moves into the window, to the first box of its form if it has one, unless something
+    // in it has it, and is restored on close
     let modal = NodeRef::<html::Div>::new();
     let focused = || web_sys::window()?.document()?.active_element();
     let focused_before = StoredValue::new_local(focused());
@@ -180,9 +181,19 @@ pub fn Modal(
                 let Some(Some(modal)) = modal.try_get_untracked() else {
                     return;
                 };
-                let inside = focused().is_some_and(|f| modal.contains(Some(&f)));
+                use wasm_bindgen::JsCast;
+                // the window itself may have it already, from a key pressed as it opened
+                let inside = focused()
+                    .is_some_and(|f| modal.contains(Some(&f)) && !modal.is_same_node(Some(&f)));
                 if !inside {
-                    let _ = modal.focus();
+                    let first = modal
+                        .query_selector(
+                            "form input[type=text], form input[type=email], form textarea",
+                        )
+                        .ok()
+                        .flatten()
+                        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
+                    let _ = first.map_or_else(|| modal.focus(), |first| first.focus());
                 }
             },
             std::time::Duration::ZERO,
@@ -321,6 +332,19 @@ where
     if let Some(element) = node.get_untracked() {
         focus_element(&element);
     }
+}
+
+/// Focuses what `selector` finds once the change under way is drawn, for a key whose change
+/// draws again what had focus, such as a card that moves to another list
+pub fn focus_once_drawn(selector: String) {
+    set_timeout(
+        move || {
+            if let Some(element) = document().query_selector(&selector).ok().flatten() {
+                focus_element(&element);
+            }
+        },
+        std::time::Duration::from_millis(150),
+    );
 }
 
 fn focus_element(element: &impl wasm_bindgen::JsCast) {

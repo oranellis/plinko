@@ -8,10 +8,12 @@ use crate::{
         AFFINITY_KEYS, CHART_KEYS, DAY_KEYS, EDIT_KEYS, PICK_KEYS, SELECTED_KEYS, STATUS_EDITING,
         STATUS_KEYS, WORKER_KEYS,
     },
+    home::HOME_KEYS,
     icons::{Icon, IconKind},
     keyscope::{Binding, Keyed, Table, doc},
     nav::Route,
     plan::{ADD_KEYS, MOVING_KEYS, PLAN_KEYS},
+    plans::PLANS_KEYS,
     ui::{Modal, window_listener},
 };
 // }}}
@@ -96,6 +98,17 @@ const PAGES: &[Page] = &[
         &[(
             "Every page",
             &[(None, "Anywhere", &[Keys::Table(&ANYWHERE)])],
+        )],
+    ),
+    (
+        "Home",
+        &[("Home", &[(None, "On the page", &[Keys::Table(&HOME_KEYS)])])],
+    ),
+    (
+        "Plans",
+        &[(
+            "Plans",
+            &[(None, "On the page", &[Keys::Table(&PLANS_KEYS)])],
         )],
     ),
     (
@@ -228,6 +241,8 @@ pub fn HelpButton() -> impl IntoView {
 /// The tab of the page `route` is on, or the keys of every page
 fn page_of(route: Route) -> usize {
     let title = match route {
+        Route::Home => "Home",
+        Route::Plans => "Plans",
         Route::Plan(..) | Route::AllPlans => "Plan view",
         _ => "Anywhere",
     };

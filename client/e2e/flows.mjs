@@ -152,6 +152,18 @@ expect((await badges()).length === 0, "letting go of ctrl hides them");
 await k.keyboard.down("Control"); await k.keyboard.press("k"); await sleep(400);
 expect((await badges()).length === 0, "ctrl+k shows no badges");
 await k.keyboard.up("Control"); await k.keyboard.press("Escape"); await sleep(200);
+// plans: n makes one, ctrl+enter sends it from its name box, and f stars the card with focus
+await k.goto(`${base}/#/plans`); await sleep(600);
+await k.keyboard.press("n"); await sleep(300);
+await k.keyboard.type("Keyed plan");
+await k.keyboard.down("Control"); await k.keyboard.press("Enter"); await k.keyboard.up("Control");
+await k.waitForSelector(".plan", { timeout: 3000 }).catch(() => {});
+expect(await k.evaluate(() => location.hash.startsWith("#/plan/")), "n and ctrl+enter make a plan and open it");
+await k.goto(`${base}/#/plans`); await sleep(600);
+const stars = () => k.evaluate(() => document.querySelectorAll(".star.on").length);
+const starred = await stars();
+await k.keyboard.press("j"); await k.keyboard.press("l"); await k.keyboard.press("f"); await sleep(600);
+expect(await stars() === starred + 1 && await k.evaluate(() => document.activeElement.matches("a.card")), "j and l move between the cards, and f stars one, keeping focus");
 
 console.log("errors:", errors);
 await browser.close();

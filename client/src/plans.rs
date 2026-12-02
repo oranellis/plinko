@@ -10,9 +10,101 @@ use plinko::{
 
 use crate::{
     format,
+    keyscope::{Action, Binding, Keyed, Table, doc},
     nav::Route,
     shell::open_plan,
-    ui::{Actions, Field, Modal, Text, use_sync},
+    ui::{Actions, Field, KeyBadge, KeyLabel, Modal, Text, use_sync},
+};
+// }}}
+
+// keys {{{
+/// Clicks the button `selector` finds on the plan card focus is in
+/// Clicks the button `selector` finds on the plan card focus is in, and keeps focus on the card
+/// as it is drawn again
+fn press_on_card(selector: &str) -> bool {
+    use wasm_bindgen::JsCast;
+    let Some(card) = document()
+        .active_element()
+        .and_then(|e| e.closest(".cards li").ok().flatten())
+    else {
+        return false;
+    };
+    let link = card
+        .query_selector("a.card")
+        .ok()
+        .flatten()
+        .and_then(|a| a.get_attribute("href"));
+    let button = card
+        .query_selector(selector)
+        .ok()
+        .flatten()
+        .and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok());
+    let Some(button) = button else {
+        return false;
+    };
+    button.click();
+    if let Some(link) = link {
+        crate::ui::focus_once_drawn(format!("a.card[href=\"{link}\"]"));
+    }
+    true
+}
+
+/// A plan card's star, for any page with the cards
+pub const fn card_star<C>() -> Binding<C> {
+    Binding {
+        keys: &["f"],
+        also: &[],
+        about: "Star the plan whose card has focus as a favourite, or take its star away",
+        action: Action::Run(|_, _| press_on_card(".star")),
+        inherit: false,
+    }
+}
+
+/// Joining the plan of a card, for any page with the cards
+pub const fn card_join<C>() -> Binding<C> {
+    Binding {
+        keys: &["o"],
+        also: &[],
+        about: "Join the plan whose card has focus",
+        action: Action::Run(|_, _| press_on_card(".join")),
+        inherit: false,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PlansKeys {
+    creating: RwSignal<bool>,
+}
+
+pub static PLANS_KEYS: Table<PlansKeys> = Table {
+    name: "Plans",
+    rows: &[
+        doc(&["enter"], "Open the plan whose card has focus"),
+        Binding {
+            keys: &["n"],
+            also: &[],
+            about: "Make a new plan",
+            action: Action::Run(|k, _| {
+                k.creating.set(true);
+                true
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["a"],
+            also: &[],
+            about: "All plans on one chart",
+            action: Action::Run(|_, _| {
+                crate::nav::navigate(Route::AllPlans);
+                true
+            }),
+            inherit: false,
+        },
+        card_star(),
+        card_join(),
+    ],
+    parent: None,
+    leave: None,
 };
 // }}}
 
@@ -90,6 +182,8 @@ fn target_line(last: Option<NaiveDate>) -> String {
 pub fn PlanCards(
     #[prop(into)] cards: Signal<Vec<Card>>,
     #[prop(optional, into)] all: Option<Signal<Vec<Card>>>,
+    /// The page's keys, which have a card's star and joining
+    keys: &'static dyn Keyed,
 ) -> impl IntoView {
     let sync = use_sync();
     view! {
@@ -99,7 +193,7 @@ pub fn PlanCards(
                 view! {
                     <li>
                         <a class="card allcard" href=Route::AllPlans.path()>
-                            <strong>"All plans"</strong>
+                            <strong><KeyLabel text="All plans" key='A' /></strong>
                             <span>{format!("{items} items in {} plans", all.len())}</span>
 
                         </a>
@@ -109,8 +203,10 @@ pub fn PlanCards(
             <For each=move || cards.get() key=|c| crate::ui::hashed(c) children=move |card| {
                 let id = card.id;
                 let starred = card.favourite;
+                // a card's own keys work while focus is in it
+                let here = RwSignal::new(false);
                 view! {
-                    <li>
+                    <li on:focusin=move |_| here.set(true) on:focusout=move |_| here.set(false)>
                         <a class="card" href=Route::Plan(id, crate::nav::PlanTab::Gantt, None).path()>
                             <strong>{card.name.clone()}</strong>
                             <span>{match card.items {
@@ -124,7 +220,9 @@ pub fn PlanCards(
                             {(!card.member && !card.public).then(|| view! { <span class="private">"Private"</span> })}
                         </a>
                         {(!card.member).then(|| view! {
-                            <button type="button" class="join primary" on:click=move |_| join(sync, id)>"Join Plan"</button>
+                            <button type="button" class="join primary" on:click=move |_| join(sync, id)>
+                                <KeyLabel text="Join Plan" key='o' lit=here />
+                            </button>
                         })}
                         <button
                             type="button"
@@ -135,6 +233,7 @@ pub fn PlanCards(
                             on:click=move |_| sync.send(TenantUpdateType::Favourite(id, !starred))
                         >
                             "★"
+                            <KeyBadge key="f" of=keys lit=here />
                         </button>
                     </li>
                 }
@@ -168,10 +267,13 @@ pub fn Plans() -> impl IntoView {
     let joinable = pick(|c| !c.member);
     let creating = RwSignal::new(false);
     crate::ui::arrows_between(".page a.card");
+    crate::keyscope::listen_page(PlansKeys { creating }, |_| Some(&PLANS_KEYS));
     view! {
         <div class="bar">
             <h1>"Plans"</h1>
-            <button type="button" class="primary" on:click=move |_| creating.set(true)>"New Plan"</button>
+            <button type="button" class="primary" on:click=move |_| creating.set(true)>
+                <KeyLabel text="New Plan" key='N' />
+            </button>
         </div>
         <Show when=move || mine.with(Vec::is_empty)>
             <div class="empty">
@@ -182,13 +284,13 @@ pub fn Plans() -> impl IntoView {
         </Show>
         <Show when=move || favourites.with(|f| !f.is_empty())>
             <h2 class="section">"Favourites"</h2>
-            <PlanCards cards=favourites />
+            <PlanCards cards=favourites keys=&PLANS_KEYS />
             <h2 class="section">"Other Plans"</h2>
         </Show>
-        <PlanCards cards=others all=mine />
+        <PlanCards cards=others all=mine keys=&PLANS_KEYS />
         <Show when=move || joinable.with(|j| !j.is_empty())>
             <h2 class="section">"Plans You Can Join"</h2>
-            <PlanCards cards=joinable />
+            <PlanCards cards=joinable keys=&PLANS_KEYS />
         </Show>
         <Show when=move || creating.get()>
             <NewPlanForm on_close=Callback::new(move |_| creating.set(false)) />

@@ -7,10 +7,71 @@ use plinko::planner::items::task::Status;
 
 use crate::{
     icons::{Icon, IconKind},
+    keyscope::{Action, Binding, Table, doc},
     mine::{MyTask, set_status, use_my_tasks},
     nav::{PlanTab, Reveal, Route},
-    plans::{PlanCards, use_cards},
-    ui::use_sync,
+    plans::{PlanCards, card_join, card_star, use_cards},
+    ui::{KeyBadge, KeyLabel, use_sync},
+};
+// }}}
+
+// keys {{{
+/// Your work across every plan, on one chart
+fn all_my_work() {
+    crate::views::open_view(crate::views::ViewOptions {
+        mine: true,
+        split: false,
+    });
+    crate::nav::navigate(Route::AllPlans);
+}
+
+pub static HOME_KEYS: Table = Table {
+    name: "Home",
+    rows: &[
+        doc(
+            &["enter"],
+            "Open the task that has focus on its chart, or the plan whose card has focus",
+        ),
+        Binding {
+            keys: &["s"],
+            also: &[],
+            about: "Start the task that has focus, or mark it complete once it is under way",
+            action: Action::Run(|_, _| {
+                use wasm_bindgen::JsCast;
+                let row = document()
+                    .active_element()
+                    .and_then(|e| e.closest(".row-task").ok().flatten());
+                let task = row.as_ref().and_then(|r| r.get_attribute("data-task"));
+                let quick = row
+                    .and_then(|row| row.query_selector(".quick").ok().flatten())
+                    .and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok());
+                let Some(quick) = quick else {
+                    return false;
+                };
+                quick.click();
+                // it moves to the work of today, or goes once complete
+                if let Some(task) = task {
+                    crate::ui::focus_once_drawn(format!(".row-task[data-task=\"{task}\"] a.item"));
+                }
+                true
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["m"],
+            also: &[],
+            about: "All my work, on one chart",
+            action: Action::Run(|_, _| {
+                all_my_work();
+                true
+            }),
+            inherit: false,
+        },
+        card_star(),
+        card_join(),
+    ],
+    parent: None,
+    leave: None,
 };
 // }}}
 
@@ -67,19 +128,18 @@ pub fn Home() -> impl IntoView {
             starred
         }
     });
+    crate::ui::arrows_between(".home a.item, .home a.card");
+    crate::keyscope::listen_page((), |_| Some(&HOME_KEYS));
     view! {
         <div class="home">
             <div class="bar">
                 <h1>"Home"</h1>
                 <button
                     type="button"
-                    on:click=move |_| {
-                        crate::views::open_view(crate::views::ViewOptions { mine: true, split: false });
-                        crate::nav::navigate(Route::AllPlans);
-                    }
+                    on:click=move |_| all_my_work()
                 >
                     <Icon kind=IconKind::Gantt size=14 />
-                    "All My Work"
+                    <KeyLabel text="All My Work" key='M' />
                 </button>
             </div>
             <section>
@@ -142,7 +202,7 @@ pub fn Home() -> impl IntoView {
             </section>
             <section>
                 <h2>"Quick Access Plans"</h2>
-                <PlanCards cards=quick />
+                <PlanCards cards=quick keys=&HOME_KEYS />
             </section>
         </div>
     }
@@ -177,8 +237,17 @@ fn Row(
     } else {
         ("Start", Status::InProgress, IconKind::Play, "quick start")
     };
+    // its key works while focus is in it
+    let here = RwSignal::new(false);
     view! {
-        <li class="row-task" class:upcoming=column.is_some() style=column.map(|c| format!("--col:{c}"))>
+        <li
+            class="row-task"
+            data-task=id.to_string()
+            class:upcoming=column.is_some()
+            style=column.map(|c| format!("--col:{c}"))
+            on:focusin=move |_| here.set(true)
+            on:focusout=move |_| here.set(false)
+        >
             <button
                 type="button"
                 class=class
@@ -187,6 +256,7 @@ fn Row(
                 on:click=move |_| set_status(plan, id, next)
             >
                 <Icon kind=icon size=16 />
+                <KeyBadge key="s" of=&HOME_KEYS lit=here />
             </button>
             <a
                 class="item"

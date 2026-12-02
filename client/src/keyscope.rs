@@ -313,7 +313,7 @@ pub struct Table<C: 'static = ()> {
 }
 
 /// A table of any kind, as the help and the key badges see it
-pub trait Keyed {
+pub trait Keyed: Sync {
     fn name(&self) -> &'static str;
     /// Whether one of its rows, its own or one passed down to it, has `key`
     fn knows(&'static self, key: &str) -> bool;
