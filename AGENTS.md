@@ -54,7 +54,9 @@ moved. Each place that depends on this order has a comment pointing here.
 
 ## Versions
 
-The version is set once, under `[workspace.package]` in the root `Cargo.toml`. Before 1.0:
+The version is set once, under `[workspace.package]` in the root `Cargo.toml`. Every commit that
+changes the client or the server bumps it, even when the version has not been released yet; docs,
+chores and other commits leave it. The commit message does not mention the bump. Before 1.0:
 
 - A change that breaks the API bumps the minor version (0.3.2 to 0.4.0).
 - Any other change bumps the patch version (0.3.2 to 0.3.3).
