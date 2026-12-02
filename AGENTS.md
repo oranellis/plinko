@@ -31,3 +31,17 @@ let _ = (staged.track(), linked.track());
 Where it has bitten: the Gantt's draw effect (`client/src/gantt/mod.rs`) tracked `linked` before
 `staged`, so moving a date constraint with the keys did not redraw the chart until the pointer
 moved. Each place that depends on this order has a comment pointing here.
+
+## Client: giving a page its keys
+
+- A page's keys are a `keyscope::Table`, given to `keyscope::listen_page`, which acts for the
+  scope it is made in: the page, or the window it is inside.
+- A row made with `keyscope::marked` presses whatever visible control has `data-key` set to its
+  key, so a form-like page needs no context of its own.
+- Every key shows where it works: a letter of a button's label through `KeyLabel`, or else a
+  `KeyBadge` that shows while ctrl is held. A badge names a key of a table, and a debug build
+  asserts the table has it, so the end-to-end run catches a badge that lies.
+- Add the table to `PAGES` in `client/src/help.rs`. Its test fails if a table gives one key two
+  rows.
+- h j k l go with the arrows wherever the page has no other use for them; `ui::arrows_between`
+  only sees them once the page's table has passed them over.
