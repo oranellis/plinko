@@ -51,3 +51,12 @@ moved. Each place that depends on this order has a comment pointing here.
   owner of its own, such as a window or an overlay inside a `<Show>`, provides it.
 - Test key changes in Firefox as well as Chromium: Firefox sends no `focusout` when a text box
   with focus is removed, which once left every letter unlit after the plan switcher closed.
+
+## Versions
+
+The version is set once, under `[workspace.package]` in the root `Cargo.toml`. Before 1.0:
+
+- A change that breaks the API bumps the minor version (0.3.2 to 0.4.0).
+- Any other change bumps the patch version (0.3.2 to 0.3.3).
+
+Never add a git tag without the user's permission.
