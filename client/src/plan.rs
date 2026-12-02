@@ -1026,7 +1026,6 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             plan=plan
                             draft=draft
                             looked=Signal::derive(move || hovered.get().or_else(|| chosen.get()))
-                            on_save=on_save
                         />
                     </Show>
                     {move || {

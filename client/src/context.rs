@@ -191,7 +191,6 @@ pub fn InfoPanel(
     plan: ShortId,
     draft: RwSignal<Option<Draft>>,
     #[prop(into)] looked: Signal<Option<PlanNode>>,
-    on_save: Callback<()>,
 ) -> impl IntoView {
     let sync = use_sync();
     let edited = Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node)));
@@ -221,7 +220,7 @@ pub fn InfoPanel(
             </Show>
             // rebuilt for each item edited, so a new one's name is selected to type over
             {move || match edited.get() {
-                Some(_) => view! { <NameBox draft=draft on_save=on_save /> }.into_any(),
+                Some(_) => view! { <NameBox draft=draft /> }.into_any(),
                 None => view! { <p class="infoname">{name}</p> }.into_any(),
             }}
             <Facts plan=plan of=shown />
@@ -247,7 +246,7 @@ fn Marks(#[prop(into)] leaf: Signal<bool>) -> impl IntoView {
 // NameBox {{{
 /// Edited in place, growing upwards to as many lines as it needs. A buffer has no name.
 #[component]
-pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl IntoView {
+pub fn NameBox(draft: RwSignal<Option<Draft>>) -> impl IntoView {
     let (node, new) = draft.with_untracked(|d| {
         (
             d.as_ref().map(|d| d.node),
@@ -255,6 +254,8 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl In
         )
     });
     let input = NodeRef::<html::Textarea>::new();
+    // the name as the box was entered, which escape puts back
+    let typed_over = StoredValue::new(None::<String>);
     let fit = move || {
         if let Some(input) = input.try_get_untracked().flatten() {
             // scroll height leaves out the border, which the box's height includes
@@ -297,15 +298,17 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>, on_save: Callback<()>) -> impl In
                     draft.update(|d| if let Some(d) = d { d.name = typed });
                     fit();
                 }
+                on:focus=move |_| typed_over.set_value(draft.with_untracked(|d| d.as_ref().map(|d| d.name.clone())))
                 on:keydown=move |ev| match ev.key().as_str() {
-                    // not while an input method is composing, whose enter takes what it made
-                    "Enter" if !ev.is_composing() => {
+                    // enter keeps the name in the edit, tab too, and escape puts back the name it
+                    // had when the box was entered; each hands the keys back to the edit. Not
+                    // while an input method is composing, whose enter takes what it made.
+                    "Enter" | "Tab" | "Escape" if !ev.is_composing() => {
                         ev.prevent_default();
-                        on_save.run(());
-                    }
-                    // tab hands the keys back to the page
-                    "Tab" => {
-                        ev.prevent_default();
+                        if ev.key() == "Escape" && let Some(name) = typed_over.get_value() {
+                            draft.update(|d| if let Some(d) = d { d.name = name });
+                            request_animation_frame(fit);
+                        }
                         if let Some(input) = input.get_untracked() {
                             let _ = input.blur();
                         }

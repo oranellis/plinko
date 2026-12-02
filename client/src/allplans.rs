@@ -495,7 +495,6 @@ pub fn AllPlans() -> impl IntoView {
                                 plan=plan
                                 draft=panel_draft
                                 looked=Signal::derive(move || looked_plan.get().map(|(_, n)| n))
-                                on_save=on_save
                             />
                         }
                     })}

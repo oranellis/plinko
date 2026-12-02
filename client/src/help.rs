@@ -166,6 +166,20 @@ const PAGES: &[Page] = &[
                     (None, "On the affinities", &[Keys::Table(&AFFINITY_KEYS)]),
                     (
                         None,
+                        "Typing its name",
+                        &[Keys::Doc(&[
+                            doc(
+                                &["enter", "tab"],
+                                "Keep the name, and go back to the keys of the edit",
+                            ),
+                            doc(
+                                &["escape"],
+                                "Put back the name it had, and go back to the keys of the edit",
+                            ),
+                        ])],
+                    ),
+                    (
+                        None,
                         "In the search",
                         &[Keys::Doc(&[
                             doc(&["↑", "↓"], "Move down the list"),
