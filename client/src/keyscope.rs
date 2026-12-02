@@ -3,7 +3,13 @@
 //! above them all, so no letter is lit while typing. Escape closes the topmost scope.
 
 // modules {{{
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -81,16 +87,11 @@ pub fn listen() {
     if LISTENING.with(|l| l.replace(true)) {
         return;
     }
-    let follow = Closure::<dyn FnMut(web_sys::FocusEvent)>::new(|_: web_sys::FocusEvent| {
-        // focus has not always moved yet when focus leaves, so it is read once it has
-        let typing = typing_signal();
-        let _ = web_sys::window().map(|w| {
-            let check = Closure::once_into_js(move || typing.set(focus_types()));
-            w.set_timeout_with_callback(check.unchecked_ref())
-        });
-    });
+    let follow = Closure::<dyn FnMut(web_sys::Event)>::new(|_: web_sys::Event| recheck_typing());
     if let Some(window) = web_sys::window() {
-        for event in ["focusin", "focusout"] {
+        // a text box removed while it has focus sends no focusout in Firefox, so a key or a
+        // press checks again too
+        for event in ["focusin", "focusout", "keydown", "pointerdown"] {
             let _ = window.add_event_listener_with_callback_and_bool(
                 event,
                 follow.as_ref().unchecked_ref(),
@@ -100,6 +101,21 @@ pub fn listen() {
     }
     follow.forget();
     listen_ctrl();
+}
+
+/// Reads whether focus is in a text box once focus has moved, as it has not always yet when an
+/// event that moves it comes
+fn recheck_typing() {
+    let typing = typing_signal();
+    let _ = web_sys::window().map(|w| {
+        let check = Closure::once_into_js(move || {
+            let now = focus_types();
+            if typing.get_untracked() != now {
+                typing.set(now);
+            }
+        });
+        w.set_timeout_with_callback(check.unchecked_ref())
+    });
 }
 
 /// Holding ctrl alone shows the key badges, and ctrl+enter sends the form that has focus
@@ -198,12 +214,26 @@ impl Scope {
             n.set(n.get() + 1);
             n.get()
         }));
+        let leave = move || {
+            stack().update(|s| s.retain(|e| e.scope != scope));
+            // closing often takes away the text box that had focus
+            recheck_typing();
+        };
+        // an effect's first run comes even when its owner went first, and a push then would
+        // stay on the stack for good
+        let gone = Arc::new(AtomicBool::new(false));
+        on_cleanup({
+            let gone = gone.clone();
+            move || {
+                gone.store(true, Ordering::Relaxed);
+                leave();
+            }
+        });
         let active = Memo::new(move |_| active());
         Effect::new(move |_| {
-            if active.get() {
-                let stack = stack();
-                stack.update(|s| s.push(Entry { scope, kind, close }));
-                on_cleanup(move || stack.update(|s| s.retain(|e| e.scope != scope)));
+            if !gone.load(Ordering::Relaxed) && active.try_get().unwrap_or(false) {
+                stack().update(|s| s.push(Entry { scope, kind, close }));
+                on_cleanup(leave);
             }
         });
         scope

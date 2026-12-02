@@ -49,3 +49,5 @@ moved. Each place that depends on this order has a comment pointing here.
   component that calls it, as a component makes no owner of its own. A menu or a part of a page
   passes its scope to its own `KeyLabel`s and `KeyBadge`s instead; only something drawn in an
   owner of its own, such as a window or an overlay inside a `<Show>`, provides it.
+- Test key changes in Firefox as well as Chromium: Firefox sends no `focusout` when a text box
+  with focus is removed, which once left every letter unlit after the plan switcher closed.

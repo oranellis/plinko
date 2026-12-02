@@ -43,7 +43,8 @@ expect(await a.evaluate(() => location.hash === "#/plans/all" && !!document.quer
 await click(a, "New Plan"); await sleep(200);
 await a.type(".modal input[type=text]", "Collab plan");
 await a.click(".modal button[type=submit]");
-await a.waitForSelector(".plan");
+// all plans has a chart too, so the new plan's address is what shows it opened
+await a.waitForFunction(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash));
 await add(a, "Add task"); await a.waitForSelector("textarea.namebox");
 await fill(a, "textarea.namebox", "Design");
 await click(a, "Save"); await a.waitForFunction(() => !document.querySelector(".namebox"));
