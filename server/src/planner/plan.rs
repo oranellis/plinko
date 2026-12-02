@@ -52,6 +52,9 @@ pub struct Plan {
     scheduler_data: PlanSchedulerData,
     /// Shown to everyone in the tenant, who can look at it and join it, not only its people
     public: bool,
+    /// Tenant groups whose people, and the people of the groups below them, are in the plan
+    #[serde(default)]
+    groups: HashSet<Uuid>,
 }
 
 // impl Plan{{{
@@ -72,6 +75,7 @@ impl From<NewPlan> for Plan {
             follows_tenant: true,
             scheduler_data: PlanSchedulerData::default(),
             public: new.public,
+            groups: HashSet::new(),
         }
     }
 }
@@ -136,6 +140,34 @@ impl Plan {
 
     pub fn users(&self) -> &HashMap<Uuid, PlanUserData> {
         &self.users
+    }
+
+    /// The tenant groups it takes in, see `Plan::enrol`
+    pub fn groups(&self) -> &HashSet<Uuid> {
+        &self.groups
+    }
+
+    /// Takes in `people`, the members of its groups as they are now. Anyone no longer in one
+    /// leaves unless added by name, their work going to placeholders as when they leave.
+    pub(crate) fn enrol(&mut self, people: &HashSet<Uuid>) {
+        let mut ids: Vec<Uuid> = self.users.keys().chain(people).copied().collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let now = people.contains(&id);
+            match self.users.get_mut(&id) {
+                None => {
+                    self.users.insert(id, PlanUserData::by_group());
+                }
+                Some(user) if now || user.explicit() => user.set_enrolled(now),
+                Some(_) => self.leave(id),
+            }
+        }
+    }
+
+    fn leave(&mut self, user: Uuid) {
+        self.unassign(user);
+        self.users.remove(&user);
     }
 
     pub fn affinities(&self) -> &HashMap<Uuid, Affinity> {
@@ -330,14 +362,41 @@ impl Plan {
                 self.forget_removed_defaults();
                 Ok(())
             }
-            PlanUpdate::User(Crud::Remove(id)) => {
-                if !self.users.contains_key(&id) {
-                    return Err(PlinkoError::ItemDoesNotExist(id));
+            // someone in through a group only is added by name too, and so stays without it
+            PlanUpdate::User(Crud::Add(new)) => match self.users.get_mut(&new.id) {
+                Some(user) if !user.explicit() => {
+                    user.set_explicit(true);
+                    Ok(())
                 }
-                self.unassign(id);
-                PlanUserData::apply_crud(self, Crud::Remove(id))
-            }
+                Some(_) => Err(PlinkoError::ItemExists(new.id)),
+                None => PlanUserData::apply_crud(self, Crud::Add(new)),
+            },
+            // someone in through a group as well stays, and keeps their work
+            PlanUpdate::User(Crud::Remove(id)) => match self.users.get_mut(&id) {
+                None => Err(PlinkoError::ItemDoesNotExist(id)),
+                Some(user) if !user.explicit() => Err(PlinkoError::Generic(
+                    "they are in the plan through a group, which only taking the group off ends"
+                        .into(),
+                )),
+                Some(user) if user.enrolled() => {
+                    user.set_explicit(false);
+                    Ok(())
+                }
+                Some(_) => {
+                    self.leave(id);
+                    Ok(())
+                }
+            },
             PlanUpdate::User(update) => PlanUserData::apply_crud(self, update),
+            // who it takes in changes once the tenant, which has the groups, enrols them
+            PlanUpdate::Group(id, true) => match self.groups.insert(id) {
+                true => Ok(()),
+                false => Err(PlinkoError::ItemExists(id)),
+            },
+            PlanUpdate::Group(id, false) => match self.groups.remove(&id) {
+                true => Ok(()),
+                false => Err(PlinkoError::ItemDoesNotExist(id)),
+            },
             PlanUpdate::Public(public) => {
                 self.public = public;
                 Ok(())

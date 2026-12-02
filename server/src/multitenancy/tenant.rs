@@ -226,7 +226,14 @@ impl Tenant {
             }
             TenantUpdateType::UserGroup(update) => {
                 allow(is_admin, u.actor)?;
-                TenantUserGroup::apply_crud(self, update)
+                TenantUserGroup::apply_crud(self, update)?;
+                // someone moved in or out of a group joins or leaves the plans that take it in
+                let mut plans: Vec<ShortId> = self.plans.keys().copied().collect();
+                plans.sort();
+                for plan in plans {
+                    self.enrol(&plan);
+                }
+                Ok(())
             }
             TenantUpdateType::Tag(update) => {
                 allow(is_admin, u.actor)?;
@@ -368,6 +375,9 @@ impl Tenant {
                     .get_mut(&id)
                     .ok_or(PlinkoError::PlanDoesNotExist(id))?
                     .apply_update(update)?;
+                if let PlanUpdate::Group(..) = applied {
+                    self.enrol(&id);
+                }
                 if let Some(before) = before
                     && self.loops_across()
                 {
@@ -595,6 +605,9 @@ impl Tenant {
                     .find_map(|w| self.missing_for(w));
                 missing_person.or(missing_collection)
             }
+            PlanUpdate::Group(group, true) if !self.logged => {
+                Some(*group).filter(|g| !self.user_groups.contains_key(g))
+            }
             PlanUpdate::SchedulerData(patch) => match &patch.default_worker {
                 Some(DefaultWorker::Chosen(w)) if !self.logged => self.missing_for(w),
                 _ => None,
@@ -782,6 +795,31 @@ impl Tenant {
             .collect();
         members.sort();
         members
+    }
+
+    /// Brings who is in `plan` through its groups up to date
+    fn enrol(&mut self, plan: &ShortId) {
+        let Some(groups) = self.plans.get(plan).map(|p| p.groups().clone()) else {
+            return;
+        };
+        let people: HashSet<Uuid> = groups
+            .into_iter()
+            .flat_map(|g| self.group_members(g))
+            .collect();
+        if let Some(plan) = self.plans.get_mut(plan) {
+            plan.enrol(&people);
+        }
+    }
+
+    /// The groups of `plan` that `user` is in, or is in a group below, sorted
+    pub fn groups_bringing_in(&self, plan: &ShortId, user: &Uuid) -> Vec<Uuid> {
+        let groups = self.plans.get(plan).into_iter().flat_map(Plan::groups);
+        let mut found: Vec<Uuid> = groups
+            .filter(|g| self.group_members(**g).contains(user))
+            .copied()
+            .collect();
+        found.sort();
+        found
     }
 
     /// Includes the members of groups below it

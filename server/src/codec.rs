@@ -82,5 +82,14 @@ mod tests {
         assert_eq!(decode::<NaiveDate>(&encode(&day).unwrap()).unwrap(), day);
         assert!(decode::<Workload>(&[0xc1]).is_err());
     }
+
+    #[test]
+    fn people_saved_before_groups_were_added_by_name() {
+        use crate::planner::resources::user::PlanUserData;
+        #[derive(serde::Serialize)]
+        struct Before {}
+        let got: PlanUserData = decode(&encode(&Before {}).unwrap()).unwrap();
+        assert!(got.explicit() && !got.enrolled());
+    }
 }
 // }}}

@@ -42,16 +42,19 @@ pub fn parse_worker(text: &str) -> Option<Worker> {
     (kind == "user").then_some(Worker::User(id))
 }
 
+/// What a tenant group is called, or a stand-in for one that has gone
+pub fn group_name(tenant: &Tenant, id: &Uuid) -> String {
+    tenant
+        .user_groups()
+        .get(id)
+        .map_or("A group", |g| g.name())
+        .to_string()
+}
+
 /// What a worker is called: a person's name, or a collection's group, Everyone without one, and
 /// its tags
 pub fn worker_label(tenant: &Tenant, worker: &Worker) -> String {
-    let group = |id: &Uuid| {
-        tenant
-            .user_groups()
-            .get(id)
-            .map_or("A group", |g| g.name())
-            .to_string()
-    };
+    let group = |id: &Uuid| group_name(tenant, id);
     let tag = |id: &Uuid| {
         tenant
             .tags()

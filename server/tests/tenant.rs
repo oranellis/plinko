@@ -362,8 +362,7 @@ fn workers_that_need_one_person_twice_are_not_saved() {
     let tag = add_tag(&mut tenant, root).unwrap();
     tag_user(&mut tenant, root, alice, &[tag]).unwrap();
     let plan = add_plan(&mut tenant, root).unwrap();
-    let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: alice }));
-    plan_update(&mut tenant, root, plan, join).unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::join(alice)).unwrap();
     let task = add_task_for_placeholder(&mut tenant, root, plan);
     let staff = |tenant: &mut Tenant, workers: Vec<Worker>| {
         let patch = task_patch(task, |p| {
@@ -956,6 +955,124 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
     .unwrap();
     let defaults = tenant.plans()[&plan].scheduler_data();
     assert_eq!(defaults.default_worker(), &DefaultWorker::Placeholder);
+}
+// }}}
+
+// a_plans_groups_bring_in_their_people_and_those_below {{{
+#[test]
+fn a_plans_groups_bring_in_their_people_and_those_below() {
+    let (mut tenant, root) = new_tenant();
+    let alice = add_user(&mut tenant, root, Role::Member);
+    let bob = add_user(&mut tenant, root, Role::Member);
+    let carol = add_user(&mut tenant, root, Role::Member);
+    let team = add_group(&mut tenant, root, None, &[alice]).unwrap();
+    let below = add_group(&mut tenant, root, Some(team), &[bob]).unwrap();
+    let plan = add_plan(&mut tenant, root).unwrap();
+    let member = |tenant: &Tenant, who: Uuid| {
+        let users = tenant.plans()[&plan].users();
+        users.get(&who).map(|u| (u.explicit(), u.enrolled()))
+    };
+    // a group the tenant does not have is refused
+    let missing = PlanUpdate::Group(Uuid::new_v4(), true);
+    assert!(plan_update(&mut tenant, root, plan, missing).is_err());
+    plan_update(&mut tenant, root, plan, PlanUpdate::Group(team, true)).unwrap();
+    assert_eq!(member(&tenant, alice), Some((false, true)));
+    assert_eq!(member(&tenant, bob), Some((false, true)));
+    assert_eq!(member(&tenant, carol), None);
+    // the plan's maker was added by name, and is in no group
+    assert_eq!(member(&tenant, root), Some((true, false)));
+    assert!(tenant.member_of(&plan, &bob));
+    // someone put in a group below later is brought in too
+    let patch = TenantUserGroupPatch {
+        id: below,
+        users: Some(HashSet::from([bob, carol])),
+        ..Default::default()
+    };
+    apply(
+        &mut tenant,
+        root,
+        TenantUpdateType::UserGroup(Crud::Update(patch)),
+    )
+    .unwrap();
+    assert_eq!(member(&tenant, carol), Some((false, true)));
+    // a group is not deleted while a plan takes it in itself
+    plan_update(&mut tenant, root, plan, PlanUpdate::Group(below, true)).unwrap();
+    let remove = TenantUpdateType::UserGroup(Crud::Remove(below));
+    assert!(apply(&mut tenant, root, remove.clone()).is_err());
+    plan_update(&mut tenant, root, plan, PlanUpdate::Group(below, false)).unwrap();
+    // its people are still in through the group above
+    assert_eq!(member(&tenant, carol), Some((false, true)));
+    // nobody in through a group leaves by name; joining by name keeps them without it
+    assert!(plan_update(&mut tenant, alice, plan, PlanUpdate::leave(alice)).is_err());
+    plan_update(&mut tenant, alice, plan, PlanUpdate::join(alice)).unwrap();
+    assert_eq!(member(&tenant, alice), Some((true, true)));
+    assert!(plan_update(&mut tenant, alice, plan, PlanUpdate::join(alice)).is_err());
+    // bob has work, which goes to placeholders when the group goes
+    let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let his = Allocation::new(Worker::User(bob), 4);
+    let patch = task_patch(task, |p| p.allocations = Some(vec![his.clone()]));
+    plan_update(
+        &mut tenant,
+        root,
+        plan,
+        PlanUpdate::Task(Crud::Update(patch)),
+    )
+    .unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::Group(team, false)).unwrap();
+    assert_eq!(member(&tenant, bob), None);
+    assert_eq!(member(&tenant, carol), None);
+    assert_eq!(member(&tenant, alice), Some((true, false)));
+    let handed = Allocation {
+        worker: Worker::Placeholder,
+        ..his
+    };
+    let tasks = tenant.plans()[&plan].tasks();
+    assert_eq!(tasks[&task].allocations(), [handed]);
+    // and with no plan taking it in, it can be deleted
+    apply(&mut tenant, root, remove).unwrap();
+}
+// }}}
+
+// leaving_by_name_keeps_someone_in_through_a_group_and_their_work {{{
+#[test]
+fn leaving_by_name_keeps_someone_in_through_a_group_and_their_work() {
+    let (mut tenant, root) = new_tenant();
+    let alice = add_user(&mut tenant, root, Role::Member);
+    let plan = add_plan(&mut tenant, root).unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::join(alice)).unwrap();
+    let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let hers = vec![Allocation::new(Worker::User(alice), 4)];
+    let patch = task_patch(task, |p| p.allocations = Some(hers.clone()));
+    plan_update(
+        &mut tenant,
+        root,
+        plan,
+        PlanUpdate::Task(Crud::Update(patch)),
+    )
+    .unwrap();
+    let group = add_group(&mut tenant, root, None, &[alice]).unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::Group(group, true)).unwrap();
+    let users = tenant.plans()[&plan].users();
+    assert!(users[&alice].explicit() && users[&alice].enrolled());
+    plan_update(&mut tenant, alice, plan, PlanUpdate::leave(alice)).unwrap();
+    let users = tenant.plans()[&plan].users();
+    assert!(!users[&alice].explicit() && users[&alice].enrolled());
+    assert_eq!(tenant.plans()[&plan].tasks()[&task].allocations(), hers);
+    // taken out of the group, she is in the plan no more
+    let patch = TenantUserGroupPatch {
+        id: group,
+        users: Some(HashSet::new()),
+        ..Default::default()
+    };
+    apply(
+        &mut tenant,
+        root,
+        TenantUpdateType::UserGroup(Crud::Update(patch)),
+    )
+    .unwrap();
+    assert!(!tenant.member_of(&plan, &alice));
+    let allocations = tenant.plans()[&plan].tasks()[&task].allocations();
+    assert_eq!(allocations[0].worker, Worker::Placeholder);
 }
 // }}}
 

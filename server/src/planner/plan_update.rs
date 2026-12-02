@@ -33,6 +33,8 @@ pub enum PlanUpdate {
     PlanBuffer(Crud<NewPlanBuffer, PlanBufferPatch>),
     PlanDelay(Crud<NewPlanDelay, PlanDelayPatch>),
     User(Crud<NewPlanUser, PlanUserDataPatch>),
+    /// Takes in a tenant group, its people and those of the groups below it, or stops
+    Group(Uuid, bool),
     Target(Crud<NewTarget, TargetPatch>),
     Affinity(Crud<NewAffinity, AffinityPatch>),
     AffinityRules(Uuid, RuleSetUpdate<bool>),
@@ -52,6 +54,16 @@ pub enum PlanUpdate {
 
 // impl PlanUpdate {{{
 impl PlanUpdate {
+    /// Adds someone by name, or keeps someone in through a group without it
+    pub fn join(user: Uuid) -> Self {
+        Self::User(Crud::Add(NewPlanUser { id: user }))
+    }
+
+    /// Takes someone off by name, which ends their place unless a group gives them one
+    pub fn leave(user: Uuid) -> Self {
+        Self::User(Crud::Remove(user))
+    }
+
     pub fn set_dependencies(node: PlanNode, dependencies: Vec<PlanNode>) -> Self {
         Self::rewire(node, None, Some(dependencies))
     }
@@ -163,6 +175,7 @@ impl PlanUpdate {
             PlanUpdate::Describe(..) => {}
             PlanUpdate::Availability(update) => update.assign_ids(),
             PlanUpdate::User(_)
+            | PlanUpdate::Group(..)
             | PlanUpdate::SchedulerData(_)
             | PlanUpdate::Public(_)
             | PlanUpdate::OwnHours(_)

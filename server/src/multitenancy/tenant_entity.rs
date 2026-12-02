@@ -116,7 +116,7 @@ impl Entity<Tenant> for TenantUserGroup {
         tenant
             .plans
             .values()
-            .any(|p| p.collection_in_use(|c| c.group == Some(id)))
+            .any(|p| p.collection_in_use(|c| c.group == Some(id)) || p.groups().contains(&id))
             || tenant.user_groups.values().any(|g| g.parent() == Some(id))
     }
 }

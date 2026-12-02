@@ -781,6 +781,8 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .facetile .untie { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; min-height: 0; padding: 0; display: grid; opacity: 0; place-items: center; font-size: 10px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line); color: var(--text); }
 .facetile:hover .untie, .facetile:focus-within .untie { opacity: 1; }
 .facetile .untie:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+/* in a plan through one of its groups: a ring that says so, with the groups in its title */
+.facetile.bygroup > :first-child { outline: 2px dashed var(--line); outline-offset: 2px; border-radius: 50%; }
 .addpeople { display: grid; gap: 8px; max-width: 900px; }
 .addpeople input.search { margin: 0; max-width: 360px; }
 

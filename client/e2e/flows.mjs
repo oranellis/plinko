@@ -229,5 +229,31 @@ await k.keyboard.press("Escape"); await sleep(300);
 expect(collecting && picking && (await workers()).at(-1) === "Placeholder", "l and o open the collection window and the person list, and giving up leaves the placeholder");
 await k.keyboard.press("Escape"); await sleep(200); await k.keyboard.press("Enter"); await sleep(800);
 
+// groups: a plan takes in a group's people, who leave and join by name while it does, and taking
+// it off takes out whoever it alone put in
+const g = await session();
+await login(g, "admin@example.com", "password123");
+await g.goto(`${base}/#/people`); await sleep(800);
+await click(g, "New Group"); await g.waitForSelector(".modal form");
+await g.type(".modal .field input", "Crew");
+await g.type(".modal input.search", "Mia"); await g.keyboard.press("Enter");
+await g.click(".modal button[type=submit]"); await sleep(1000);
+await g.goto(`${base}/#/plans`); await sleep(600); await g.keyboard.press("p"); await sleep(300);
+await g.evaluate(() => [...document.querySelectorAll("a.card")].find((a) => a.textContent.includes("Collab plan")).click());
+await g.waitForSelector(".plan"); await click(g, "Plan settings"); await sleep(500);
+const tiles = () => g.evaluate(() => [document.querySelectorAll(".planpeople .facetile").length, document.querySelectorAll(".planpeople .facetile.bygroup").length]);
+const [people] = await tiles();
+await g.evaluate(() => [...document.querySelectorAll("button.picker")].find((b) => b.textContent.includes("Add a group")).click());
+await g.waitForSelector(".popover");
+await g.evaluate(() => [...document.querySelectorAll(".popover li button")].find((b) => b.textContent === "Crew").click());
+await sleep(1000);
+expect((await tiles()).join() === `${people},1`, "a group taken in marks the people it puts in");
+await m.evaluate((at) => { location.hash = at; }, await g.evaluate(() => location.hash)); await sleep(1000);
+expect((await text(m)).includes("Leave (explicit)"), "someone in by name and through a group leaves by name");
+await click(m, "Leave (explicit)"); await sleep(1000);
+expect((await text(m)).includes("Join (explicit)"), "leaving by name keeps them in through the group, to join by name again");
+await click(g, "Take the group off"); await sleep(1000);
+expect((await tiles()).join() === `${people - 1},0`, "taking the group off takes out whoever it alone put in");
+
 console.log("errors:", errors);
 await browser.close();

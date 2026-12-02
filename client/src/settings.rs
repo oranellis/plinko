@@ -5,11 +5,11 @@
 use leptos::prelude::*;
 use plinko::{
     common::{crud::Crud, short_id::ShortId},
+    multitenancy::tenant::Tenant,
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
     planner::resources::{
         affinity::NewAffinity,
         target::{NewTarget, TargetPatch},
-        user::NewPlanUser,
     },
     planner::{
         items::{dependency::PlanNode, task::Worker},
@@ -34,7 +34,10 @@ pub static SETTINGS_KEYS: Table = Table {
     name: "A plan's settings",
     rows: &[
         marked(&["u"], "Make the plan public, or private"),
-        marked(&["j"], "Join the plan"),
+        marked(
+            &["j"],
+            "Join the plan, or join it by name when a group put you in",
+        ),
         marked(
             &["o"],
             "Give the plan hours of its own, or have it follow the tenant's",
@@ -121,6 +124,7 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
             <Membership plan=plan />
             <Targets plan=plan />
             <People plan=plan />
+            <PlanGroups plan=plan />
             <Affinities plan=plan />
             <Show when=move || sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin))>
                 <section>
@@ -181,30 +185,70 @@ fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
 // }}}
 
 // Membership {{{
-/// Whether everyone may see the plan, and leaving it or joining it
+/// How someone is in a plan: by name, through its groups, both, or not at all
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Place {
+    Out,
+    Named,
+    Grouped,
+    Both,
+}
+
+impl Place {
+    fn of(tenant: &Tenant, plan: &ShortId, user: &Uuid) -> Self {
+        let users = tenant.plans().get(plan).map(|p| p.users());
+        match users
+            .and_then(|u| u.get(user))
+            .map(|u| (u.explicit(), u.enrolled()))
+        {
+            None => Place::Out,
+            Some((true, true)) => Place::Both,
+            Some((true, false)) => Place::Named,
+            Some((false, _)) => Place::Grouped,
+        }
+    }
+}
+
+/// The names of the plan's groups that put `user` in it, joined for a sentence
+fn groups_of(tenant: &Tenant, plan: &ShortId, user: &Uuid) -> String {
+    let groups = tenant.groups_bringing_in(plan, user);
+    let names: Vec<String> = groups
+        .iter()
+        .map(|g| crate::forms::group_name(tenant, g))
+        .collect();
+    names.join(", ")
+}
+
+/// Whether everyone may see the plan, and leaving it or joining it, by name when a group already
+/// put you in
 #[component]
 fn Membership(plan: ShortId) -> impl IntoView {
     let sync = use_sync();
     let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin))));
     let public = Memo::new(move |_| sync.with_plan(plan, |p| Some(p.public())).unwrap_or(false));
-    let member = Memo::new(move |_| {
+    let place = Memo::new(move |_| {
         let Some((me, _)) = me.get() else {
-            return false;
+            return (Place::Out, String::new());
         };
-        sync.tenant
-            .with(|t| t.as_ref().is_some_and(|t| t.member_of(&plan, &me)))
+        sync.tenant.with(|t| {
+            t.as_ref().map_or((Place::Out, String::new()), |t| {
+                (Place::of(t, &plan, &me), groups_of(t, &plan, &me))
+            })
+        })
     });
     let admin = move || me.get().is_some_and(|(_, admin)| admin);
     let leave = move |_| {
         let Some((me, admin)) = me.get_untracked() else {
             return;
         };
-        sync.plan(plan, PlanUpdate::User(Crud::Remove(me)));
-        // a private plan goes out of sight with it
-        if !admin && !public.get_untracked() {
+        let named_only = place.get_untracked().0 == Place::Named;
+        sync.plan(plan, PlanUpdate::leave(me));
+        // a private plan goes out of sight with it, unless a group keeps you in
+        if named_only && !admin && !public.get_untracked() {
             navigate(Route::Plans);
         }
     };
+    let join = move |_| crate::plans::join(sync, plan);
     view! {
         <section>
             <h2>"Visibility"</h2>
@@ -220,15 +264,23 @@ fn Membership(plan: ShortId) -> impl IntoView {
                     false => "Private: only its people, and admins, can see it",
                 }}
             </label>
-            // `me`, through `admin`, before `member`, which is made from it (see AGENTS.md)
-            {move || match (admin(), member.get()) {
-                (_, true) => view! {
+            // `me`, through `admin`, before `place`, which is made from it (see AGENTS.md)
+            {move || match (admin(), place.get()) {
+                (_, (Place::Named, _)) => view! {
                     <p class="small">"Leaving hands your work on its tasks to placeholders."</p>
                     <button type="button" on:click=leave>"Leave Plan"</button>
                 }.into_any(),
-                (admin, false) => view! {
+                (_, (Place::Both, groups)) => view! {
+                    <p class="small">{format!("You are in this plan by name and through {groups}. Leaving by name keeps you in through the group, and your work with you.")}</p>
+                    <button type="button" on:click=leave>"Leave (explicit)"</button>
+                }.into_any(),
+                (_, (Place::Grouped, groups)) => view! {
+                    <p class="small">{format!("You are in this plan through {groups}. Joining by name keeps you in if the group is taken off.")}</p>
+                    <button type="button" class="primary" data-key="j" on:click=join><KeyLabel text="Join (explicit)" key='J' /></button>
+                }.into_any(),
+                (admin, (Place::Out, _)) => view! {
                     <p class="small">{if admin { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
-                    <button type="button" class="primary" data-key="j" on:click=move |_| crate::plans::join(sync, plan)><KeyLabel text="Join Plan" key='J' /></button>
+                    <button type="button" class="primary" data-key="j" on:click=join><KeyLabel text="Join Plan" key='J' /></button>
                 }.into_any(),
             }}
         </section>
@@ -573,7 +625,20 @@ fn People(plan: ShortId) -> impl IntoView {
         })
         .unwrap_or_default()
     };
-    let members = Memo::new(move |_| named(true));
+    // with how each is in, and the groups that put them in
+    let members = Memo::new(move |_| {
+        let named = named(true);
+        sync.tenant.with(|t| {
+            let Some(t) = t else {
+                return Vec::new();
+            };
+            let place = |id: &Uuid| (Place::of(t, &plan, id), groups_of(t, &plan, id));
+            named
+                .into_iter()
+                .map(|(id, name)| (id, name, place(&id)))
+                .collect::<Vec<_>>()
+        })
+    });
     let outside = Memo::new(move |_| named(false));
     let typed = RwSignal::new(String::new());
     let open = RwSignal::new(false);
@@ -586,7 +651,7 @@ fn People(plan: ShortId) -> impl IntoView {
         typed.with(|typed| outside.with(|all| crate::fuzzy::ranked(typed, all, |p| &p.1)))
     });
     let add = move |id: Uuid| {
-        sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
+        sync.plan(plan, PlanUpdate::join(id));
         typed.set(String::new());
     };
     let adder = NodeRef::<leptos::html::Div>::new();
@@ -606,20 +671,27 @@ fn People(plan: ShortId) -> impl IntoView {
             <h2>"People"</h2>
             <p class="small">"Who works on this plan. A task can ask for one of them, or for a collection of them by group and tags."</p>
             <div class="faces planpeople">
-                <For each=move || members.get() key=|m| m.clone() children=move |(id, name)| {
-                    let label = format!("Take {name} off the plan");
+                <For each=move || members.get() key=|m| m.clone() children=move |(id, name, (place, groups))| {
+                    // someone in only through a group stays until the group is taken off
+                    let removable = matches!(place, Place::Named | Place::Both);
+                    let (label, through) = match place {
+                        Place::Both => (format!("Take {name} off by name, leaving them in through {groups}"), Some(groups)),
+                        Place::Grouped => (String::new(), Some(groups)),
+                        _ => (format!("Take {name} off the plan"), None),
+                    };
+                    let remove = move || sync.plan(plan, PlanUpdate::leave(id));
                     // delete takes off whoever has focus here, as the cross does
                     view! {
-                        <span class="facetile" on:keydown=move |ev| {
-                            if matches!(ev.key().as_str(), "Delete" | "Backspace") {
+                        <span class="facetile" class:bygroup=through.is_some() title=through.map(|g| format!("In through {g}")) on:keydown=move |ev| {
+                            if removable && matches!(ev.key().as_str(), "Delete" | "Backspace") {
                                 ev.prevent_default();
-                                sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));
+                                remove();
                             }
                         }>
                             <crate::person::FaceButton id=id name=name size=36 />
-                            <button type="button" class="untie" title=label.clone() aria-label=label on:click=move |_| {
-                                sync.plan(plan, PlanUpdate::User(Crud::Remove(id)));
-                            }>"✕"</button>
+                            {removable.then(|| view! {
+                                <button type="button" class="untie" title=label.clone() aria-label=label on:click=move |_| remove()>"✕"</button>
+                            })}
                         </span>
                     }
                 } />
@@ -677,6 +749,62 @@ fn People(plan: ShortId) -> impl IntoView {
                         <p class="small warn">{move || if outside.with(Vec::is_empty) { "No other users available" } else { "Nobody else matches" }}</p>
                     </Show>
                 </Show>
+            </div>
+        </section>
+    }
+}
+// }}}
+
+// PlanGroups {{{
+/// The tenant groups the plan takes in, whose people and the people of the groups below them are
+/// in it for as long as it does
+#[component]
+fn PlanGroups(plan: ShortId) -> impl IntoView {
+    let sync = use_sync();
+    let named = move |inside: bool| {
+        sync.with_tenant_plan(plan, |t, p| {
+            let mut groups: Vec<Choice> = t
+                .user_groups()
+                .keys()
+                .filter(|id| p.groups().contains(id) == inside)
+                .map(|id| Choice::new(id.to_string(), crate::forms::group_name(t, id), ""))
+                .collect();
+            groups.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
+            Some(groups)
+        })
+        .unwrap_or_default()
+    };
+    let taken = Memo::new(move |_| named(true));
+    let offered = Memo::new(move |_| named(false));
+    let set = move |value: &str, on: bool| {
+        if let Ok(id) = value.parse::<Uuid>() {
+            sync.plan(plan, PlanUpdate::Group(id, on));
+        }
+    };
+    view! {
+        <section>
+            <h2>"Groups"</h2>
+            <p class="small">
+                "Everyone in these groups, and in the groups below them, is in the plan, as is "
+                "anyone put in them later. Taking a group off hands the work of those it brought "
+                "in to placeholders, except for anyone also added by name."
+            </p>
+            <div class="defaultlinks">
+                <For each=move || taken.get() key=|g| g.value.clone() children=move |group| {
+                    let value = group.value.clone();
+                    view! {
+                        <span class="chip">
+                            {group.label}
+                            <button type="button" class="plain" aria-label="Take the group off" on:click=move |_| set(&value, false)>"✕"</button>
+                        </span>
+                    }
+                } />
+                <Picker
+                    value=Signal::stored(String::new())
+                    choices=offered
+                    on_change=Callback::new(move |v: String| set(&v, true))
+                    placeholder="+ Add a group"
+                />
             </div>
         </section>
     }

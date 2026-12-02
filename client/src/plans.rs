@@ -2,9 +2,9 @@
 use chrono::NaiveDate;
 use leptos::prelude::*;
 use plinko::{
-    common::{crud::Crud, short_id::ShortId},
+    common::short_id::ShortId,
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
-    planner::{plan::NewPlan, plan_update::PlanUpdate, resources::user::NewPlanUser},
+    planner::{plan::NewPlan, plan_update::PlanUpdate},
     protocol::Created,
 };
 
@@ -273,12 +273,12 @@ pub fn PlanCards(
 }
 // }}}
 
-/// Puts the signed-in person in the plan
+/// Puts the signed-in person in the plan, or by name when a group already has
 pub fn join(sync: crate::sync::Sync, plan: ShortId) {
     let Some(me) = sync.me.with_untracked(|m| m.as_ref().map(|m| m.id)) else {
         return;
     };
-    sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id: me })));
+    sync.plan(plan, PlanUpdate::join(me));
 }
 
 // PlanSwitcher {{{
