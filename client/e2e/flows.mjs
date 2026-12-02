@@ -184,6 +184,21 @@ await k.keyboard.press("j"); await k.keyboard.press("Enter"); await sleep(400);
 await k.keyboard.press("h"); await sleep(400);
 expect((await windows()).length === 2 && (await windows())[1].startsWith("Hours of"), "j and enter open someone, and h their hours");
 await k.keyboard.press("Escape"); await k.keyboard.press("Escape"); await sleep(300);
+// settings: a field's key puts focus in it and escape gives it back, a switch's key flips it
+await k.goto(`${base}/#/preferences`); await sleep(600);
+await k.keyboard.press("n"); await sleep(200);
+const inName = await k.evaluate(() => document.activeElement.matches(".field input"));
+await k.keyboard.press("Escape"); await sleep(200);
+expect(inName && await k.evaluate(() => document.activeElement === document.body), "n goes into the display name, and escape back out");
+await k.goto(`${base}/#/plans`); await sleep(500);
+await k.evaluate(() => [...document.querySelectorAll("a.card")].find((a) => a.textContent.includes("Collab plan")).click());
+await k.waitForSelector(".plan"); await sleep(600);
+await k.keyboard.press("3"); await sleep(600);
+const isPublic = () => k.evaluate(() => document.querySelector(".toggle[data-key=p]")?.getAttribute("aria-checked"));
+const was = await isPublic();
+await k.keyboard.press("p"); await sleep(600);
+expect(was !== null && await isPublic() !== was, "p makes the plan public, or private");
+await k.keyboard.press("p"); await sleep(400);
 
 console.log("errors:", errors);
 await browser.close();

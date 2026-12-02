@@ -16,6 +16,10 @@ use crate::{
     person::PERSON_KEYS,
     plan::{ADD_KEYS, LIST_KEYS, MOVING_KEYS, PLAN_KEYS, TAB_KEYS},
     plans::PLANS_KEYS,
+    preferences::PREFERENCES_KEYS,
+    rulecalendar::{HOURS_KEYS, WEEK_KEYS},
+    settings::SETTINGS_KEYS,
+    tenant::TENANT_KEYS,
     ui::{Modal, window_listener},
 };
 // }}}
@@ -238,6 +242,34 @@ const PAGES: &[Page] = &[
                 ],
             ),
             ("List", &[(None, "On the list", &[Keys::Table(&LIST_KEYS)])]),
+            (
+                "Settings",
+                &[(
+                    None,
+                    "On the plan's settings",
+                    &[Keys::Table(&SETTINGS_KEYS)],
+                )],
+            ),
+        ],
+    ),
+    (
+        "Settings",
+        &[
+            (
+                "Your settings",
+                &[(None, "Preferences", &[Keys::Table(&PREFERENCES_KEYS)])],
+            ),
+            (
+                "The tenant's",
+                &[(None, "Tenant Settings", &[Keys::Table(&TENANT_KEYS)])],
+            ),
+            (
+                "Hours",
+                &[
+                    (None, "In a window of hours", &[Keys::Table(&HOURS_KEYS)]),
+                    (None, "Setting a week", &[Keys::Table(&WEEK_KEYS)]),
+                ],
+            ),
         ],
     ),
 ];
@@ -272,14 +304,14 @@ pub fn HelpButton() -> impl IntoView {
 }
 // }}}
 
-/// The tab of the page `route` is on, or the keys of every page
+/// The tab of the page `route` is on
 fn page_of(route: Route) -> usize {
     let title = match route {
         Route::Home => "Home",
         Route::Plans => "Plans",
         Route::People => "People",
+        Route::Preferences | Route::Tenant => "Settings",
         Route::Plan(..) | Route::AllPlans => "Plan view",
-        _ => "Anywhere",
     };
     PAGES.iter().position(|(t, _)| *t == title).unwrap_or(0)
 }

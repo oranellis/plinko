@@ -18,9 +18,32 @@ use uuid::Uuid;
 use crate::{
     availability::{AffinityWindow, AvailabilityWindow},
     icons::IconKind,
+    keyscope::{Table, marked},
     model::{self, node_name},
     nav::{Availability, Route, navigate},
-    ui::{Choice, Field, IconButton, Number, Picker, Select, Text, use_sync},
+    ui::{Choice, Field, IconButton, KeyBadge, KeyLabel, Number, Picker, Select, Text, use_sync},
+};
+// }}}
+
+// keys {{{
+pub static SETTINGS_KEYS: Table = Table {
+    name: "A plan's settings",
+    rows: &[
+        marked(&["p"], "Make the plan public, or private"),
+        marked(&["j"], "Join the plan"),
+        marked(
+            &["o"],
+            "Give the plan hours of its own, or have it follow the tenant's",
+        ),
+        marked(&["h"], "Edit its own hours"),
+        marked(&["r"], "Reset its own hours to a copy of the tenant's"),
+        marked(&["i"], "Type its priority"),
+        marked(&["s"], "Save its priority"),
+        marked(&["a"], "Add the target picked"),
+        marked(&["/"], "Find someone to add to the plan"),
+    ],
+    parent: None,
+    leave: None,
 };
 // }}}
 
@@ -47,15 +70,16 @@ pub fn PlanSettings(plan: ShortId) -> impl IntoView {
         sync.send(TenantUpdateType::Plan(PlanTenantUpdate::Remove(plan)));
         navigate(Route::Plans);
     });
+    crate::keyscope::listen_page((), |_| Some(&SETTINGS_KEYS));
     view! {
         <div class="people">
             <section>
                 <h2>"Plan Settings"</h2>
                 <Defaults plan=plan />
-                <Field label="Priority (higher goes first when several plans want the same people)">
+                <Field label="Priority (higher goes first when several plans want the same people)" key='i'>
                     <Number value=priority on_input=Callback::new(move |n| priority.set(n)) />
                 </Field>
-                <button type="button" class="primary" on:click=save>"Save Priority"</button>
+                <button type="button" class="primary" data-key="s" on:click=save><KeyLabel text="Save Priority" key='S' /></button>
                 <PlanHours plan=plan editing=hours />
                 <Show when=move || hours.get()>
                     <AvailabilityWindow of=Availability::Plan(plan) on_close=Callback::new(move |()| hours.set(false)) />
@@ -100,7 +124,7 @@ fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
     view! {
         <Field label="Hours">
             <label class="check">
-                <crate::ui::Toggle on=own on_change=Callback::new(set) label="Own hours" />
+                <crate::ui::Toggle on=own on_change=Callback::new(set) label="Own hours" key=("o", &SETTINGS_KEYS) />
                 {move || match own.get() {
                     true => "Its own hours, which the tenant's holidays and changes do not reach",
                     false => "The tenant's hours, changed in Tenant Settings for every plan that follows them. Its own are kept for when it uses them again.",
@@ -109,14 +133,15 @@ fn PlanHours(plan: ShortId, editing: RwSignal<bool>) -> impl IntoView {
         </Field>
         <div class="row">
             <Show when=move || own.get()>
-                <button type="button" on:click=move |_| editing.set(true)>"Edit Its Hours"</button>
+                <button type="button" data-key="h" on:click=move |_| editing.set(true)><KeyLabel text="Edit Its Hours" key='H' /></button>
             </Show>
             <button
                 type="button"
                 disabled=move || !differ.get()
                 title="Its own hours become a copy of the tenant's"
                 on:click=move |_| sync.plan(plan, PlanUpdate::ResetHours)
-            >"Reset to Tenant Hours"</button>
+                data-key="r"
+            ><KeyLabel text="Reset to Tenant Hours" key='R' /></button>
         </div>
     }
 }
@@ -155,6 +180,7 @@ fn Membership(plan: ShortId) -> impl IntoView {
                     on=public
                     on_change=Callback::new(move |on: bool| sync.plan(plan, PlanUpdate::Public(on)))
                     label="Public"
+                    key=("p", &SETTINGS_KEYS)
                 />
                 {move || match public.get() {
                     true => "Public: everyone can see this plan and join it",
@@ -169,7 +195,7 @@ fn Membership(plan: ShortId) -> impl IntoView {
                 }.into_any(),
                 (admin, false) => view! {
                     <p class="small">{if admin { "You are not in this plan, though as an admin you can change it." } else { "You are not in this plan." }}</p>
-                    <button type="button" class="primary" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
+                    <button type="button" class="primary" data-key="j" on:click=move |_| crate::plans::join(sync, plan)><KeyLabel text="Join Plan" key='J' /></button>
                 }.into_any(),
             }}
         </section>
@@ -399,7 +425,7 @@ fn Targets(plan: ShortId) -> impl IntoView {
                     })
                     on_change=Callback::new(move |v| adding.set(v))
                 />
-                <button type="button" on:click=add>"Add Target"</button>
+                <button type="button" data-key="a" on:click=add><KeyLabel text="Add Target" key='A' /></button>
             </div>
         </section>
     }
@@ -491,9 +517,11 @@ fn People(plan: ShortId) -> impl IntoView {
                     }
                 }
             >
+                <KeyBadge key="/" of=&SETTINGS_KEYS />
                 <input
                     type="text"
                     class="search"
+                    data-key="/"
                     placeholder="Add someone to the plan…"
                     prop:value=move || typed.get()
                     on:focus=move |_| open.set(true)

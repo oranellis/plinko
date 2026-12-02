@@ -174,6 +174,11 @@ fn send_form() -> bool {
     form.request_submit().is_ok()
 }
 
+/// Whether focus is in a text box. Untracked.
+pub fn typing() -> bool {
+    focus_types()
+}
+
 /// Whether the key badges show: ctrl held on its own. Tracked.
 pub fn badges_shown() -> bool {
     BADGES.with(Clone::clone).get()
@@ -350,6 +355,58 @@ impl<C> Keyed for Table<C> {
             })
             .collect()
     }
+}
+
+/// A row whose key presses the control marked with it, `data-key=key`, where it shows: in the
+/// topmost window, or with none open on the page
+pub const fn marked<C>(keys: &'static [&'static str], about: &'static str) -> Binding<C> {
+    Binding {
+        keys,
+        also: &[],
+        about,
+        action: Action::Run(|_, key| press_marked(key)),
+        inherit: false,
+    }
+}
+
+/// Clicks the button marked with `key`, or puts focus in the box marked with it or labelled by
+/// a label marked with it; returns whether one showed
+fn press_marked(key: &str) -> bool {
+    let windows = document().query_selector_all(".modal").ok();
+    let top = windows.and_then(|w| w.item(w.length().checked_sub(1)?));
+    let root: web_sys::Element = match top.and_then(|t| t.dyn_into().ok()) {
+        Some(window) => window,
+        None => match document().body() {
+            Some(body) => body.into(),
+            None => return false,
+        },
+    };
+    let Ok(found) = root.query_selector_all(&format!("[data-key=\"{key}\"]")) else {
+        return false;
+    };
+    let shown = (0..found.length())
+        .filter_map(|i| found.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .find(|e| e.offset_parent().is_some() && !e.has_attribute("disabled"));
+    let Some(control) = shown else {
+        return false;
+    };
+    match control.tag_name().as_str() {
+        "LABEL" => {
+            let inside = control
+                .query_selector("input, select, textarea, button")
+                .ok()
+                .flatten()
+                .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(inside) = inside {
+                let _ = inside.focus();
+            }
+        }
+        "INPUT" | "SELECT" | "TEXTAREA" => {
+            let _ = control.focus();
+        }
+        _ => control.click(),
+    }
+    true
 }
 
 /// Gives the keys to `table`, the one in use now, while the scope this is made in is on top: for

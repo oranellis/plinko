@@ -14,6 +14,10 @@ pub fn listen() {
         }
         if crate::keyscope::escape() {
             ev.prevent_default();
+        } else if crate::keyscope::typing() {
+            // with nothing to close, a text box on the page hands the keys back to it
+            crate::ui::let_go_of_focus();
+            ev.prevent_default();
         }
     });
     if let Some(window) = web_sys::window() {

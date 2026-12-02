@@ -23,7 +23,8 @@ use uuid::Uuid;
 use crate::{
     datepicker::DateInput,
     format::{self, use_preferences},
-    ui::{Field, Hours, Segmented, Select, use_today},
+    keyscope::{Table, doc, marked},
+    ui::{Field, Hours, KeyBadge, KeyLabel, Segmented, Select, use_today},
 };
 // }}}
 
@@ -525,11 +526,12 @@ pub fn RuleCalendar<V: Value>(
         };
         Some((start, last.unwrap_or(start)))
     });
+    crate::keyscope::listen_page((), |_| Some(&HOURS_KEYS));
     view! {
         <div class="rulecal">
             <div class="calcol">
                 <div class="calbar">
-                    <button type="button" on:click=move |_| to_today()>"Today"</button>
+                    <button type="button" data-key="t" on:click=move |_| to_today()><KeyLabel text="Today" key='T' /></button>
                 </div>
                 <div class="months" node_ref=scroller on:scroll=move |_| measure() on:keydown=on_arrow>
                     <div class="monthspace" style=move || {
@@ -566,9 +568,9 @@ pub fn RuleCalendar<V: Value>(
                         {move || match editing.get() {
                             None => view! {
                                 <div class="rulekinds">
-                                    <button type="button" on:click=move |_| create("holiday")>{V::MAKES[0]}</button>
-                                    <button type="button" on:click=move |_| create("override")>{V::MAKES[1]}</button>
-                                    <button type="button" on:click=move |_| create("weekly")>{V::MAKES[2]}</button>
+                                    <button type="button" data-key="o" on:click=move |_| create("holiday")><KeyLabel text=V::MAKES[0] key='o' /></button>
+                                    <button type="button" data-key="a" on:click=move |_| create("override")><KeyLabel text=V::MAKES[1] key='a' /></button>
+                                    <button type="button" data-key="s" on:click=move |_| create("weekly")><KeyLabel text=V::MAKES[2] key='S' /></button>
                                 </div>
                                 <p class="small">
                                     {move || if selected.get().is_some() {
@@ -618,13 +620,47 @@ pub fn RuleCalendar<V: Value>(
                     <div class="rule-default">
                         <div class="rule" class:picked=move || editing.with(|e| e.as_ref().is_some_and(|d| d.rule == Some(DEFAULT_RULE)))>
                             <span><strong>"Default week"</strong><br /><span class="small">"Every week no rule changes"</span></span>
-                            <button type="button" class="plain" on:click=move |_| edit(DEFAULT_RULE)>"Edit"</button>
+                            <button type="button" class="plain" data-key="d" on:click=move |_| edit(DEFAULT_RULE)>"Edit"<KeyBadge key="d" of=&HOURS_KEYS /></button>
                         </div>
                     </div>
             </aside>
         </div>
     }
 }
+// }}}
+
+// keys {{{
+pub static HOURS_KEYS: Table = Table {
+    name: "Hours",
+    rows: &[
+        doc(
+            &["↑", "↓", "←", "→"],
+            "On the calendar, move between the days",
+        ),
+        doc(&["enter"], "Pick the day with focus"),
+        marked(&["t"], "Show today"),
+        marked(
+            &["o", "a", "s"],
+            "Start a rule: time off (or not allowed), a change of hours (or days), or a change of schedule",
+        ),
+        marked(&["d"], "Edit the default week"),
+        doc(&["ctrl", "enter"], "Save the rule being made or changed"),
+    ],
+    parent: None,
+    leave: None,
+};
+
+/// The keys of a week being set, while a rule is
+pub static WEEK_KEYS: Table = Table {
+    name: "Setting a week",
+    rows: &[
+        doc(&["a"], "Every day"),
+        doc(&["n"], "No day"),
+        doc(&["w"], "Weekdays only"),
+    ],
+    parent: None,
+    leave: None,
+};
 // }}}
 
 // day_cell {{{

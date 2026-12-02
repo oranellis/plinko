@@ -8,9 +8,24 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use crate::{
     format,
+    keyscope::{Table, marked},
     nav::{Availability, Route},
     popup::{Popup, use_open_popup},
-    ui::{Back, Choice, Field, Picker, Text, use_sync},
+    ui::{Back, Choice, Field, KeyLabel, Picker, Text, use_sync},
+};
+// }}}
+
+// keys {{{
+pub static TENANT_KEYS: Table = Table {
+    name: "Tenant Settings",
+    rows: &[
+        marked(&["n"], "Type the tenant's name"),
+        marked(&["z"], "Find its time zone"),
+        marked(&["u"], "Use UTC"),
+        marked(&["d"], "Edit the default hours"),
+    ],
+    parent: None,
+    leave: None,
 };
 // }}}
 
@@ -19,6 +34,7 @@ use crate::{
 pub fn TenantSettings() -> impl IntoView {
     let sync = use_sync();
     let admin = Memo::new(move |_| sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin)));
+    crate::keyscope::listen_page((), |_| Some(&TENANT_KEYS));
     view! {
         <div class="people">
             <Back to=Route::Home />
@@ -57,7 +73,7 @@ fn Name() -> impl IntoView {
         <section>
             <h2>"Name"</h2>
             <form class="form" on:submit=save>
-                <Field label="Shown at the top of every page">
+                <Field label="Name, shown at the top of every page" key='N'>
                     <Text value=name on_input=Callback::new(move |v| name.set(v)) />
                 </Field>
                 <button type="submit" class="primary">"Save Name"</button>
@@ -91,7 +107,7 @@ fn TimeZone() -> impl IntoView {
                 "The day changes at midnight here, which decides what is today for everyone. "
                 {move || today.get().map(|d| format!("Today is {} there.", format::day(d)))}
             </p>
-            <Field label="Zone">
+            <Field label="Zone" key='Z'>
                 <Picker
                     value=Signal::derive(move || zone.get().unwrap_or_default())
                     choices=choices
@@ -112,7 +128,7 @@ fn TimeZone() -> impl IntoView {
                         >{label}</button>
                     }
                 })}
-                <button type="button" class="quiet" disabled=move || zone.with(Option::is_none) on:click=move |_| set(None)>"Use UTC"</button>
+                <button type="button" class="quiet" data-key="u" disabled=move || zone.with(Option::is_none) on:click=move |_| set(None)><KeyLabel text="Use UTC" key='U' /></button>
             </div>
         </section>
     }
@@ -153,8 +169,8 @@ fn DefaultHours() -> impl IntoView {
         <section>
             <h2>"Default Hours"</h2>
             <p class="small">"Every plan follows these unless it has its own, so a company holiday is set here once. New people start with a copy of them."</p>
-            <button type="button" class="quiet" on:click=move |_| open_popup.run(Popup::Hours(Availability::Default))>
-                "Edit default hours"
+            <button type="button" class="quiet" data-key="d" on:click=move |_| open_popup.run(Popup::Hours(Availability::Default))>
+                <KeyLabel text="Edit default hours" key='d' />
             </button>
         </section>
     }

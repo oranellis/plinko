@@ -399,10 +399,19 @@ fn keep_focus_in(window: &web_sys::HtmlElement, ev: &web_sys::KeyboardEvent) {
 
 // Field {{{
 #[component]
-pub fn Field(#[prop(into)] label: Signal<String>, children: Children) -> impl IntoView {
+pub fn Field(
+    #[prop(into)] label: Signal<String>,
+    /// The key that puts focus in it, a letter of its label, which `keyscope::marked` acts on
+    #[prop(optional)]
+    key: Option<char>,
+    children: Children,
+) -> impl IntoView {
     view! {
-        <label class="field">
-            <span>{move || label.get()}</span>
+        <label class="field" data-key=key.map(|k| k.to_ascii_lowercase().to_string())>
+            <span>{move || match key {
+                Some(key) => view! { <KeyLabel text=label.get() key=key /> }.into_any(),
+                None => label.get().into_any(),
+            }}</span>
             {children()}
         </label>
     }
@@ -648,10 +657,14 @@ pub fn Toggle(
     /// Left out of the tab order, for a list the arrows move through
     #[prop(optional)]
     untabbed: bool,
+    /// The key that flips it, shown on it while ctrl is held, from the table that has it
+    #[prop(optional)]
+    key: Option<(&'static str, &'static dyn crate::keyscope::Keyed)>,
 ) -> impl IntoView {
     view! {
         <button
             type="button"
+            data-key=key.map(|(k, _)| k)
             class="toggle"
             class:on=move || on.get()
             role="switch"
@@ -674,6 +687,7 @@ pub fn Toggle(
             }
         >
             <span class="knob"></span>
+            {key.map(|(key, of)| view! { <KeyBadge key=key of=of /> })}
         </button>
     }
 }

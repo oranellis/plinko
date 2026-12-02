@@ -10,15 +10,33 @@ use plinko::{
 use crate::{
     api,
     format::{DateFormat, WeekStart, use_preferences},
+    keyscope::{Table, marked},
     nav::{Availability, Route},
     popup::{Popup, use_open_popup},
-    ui::{Back, Field, Select, Text, use_sync},
+    ui::{Back, Field, KeyLabel, Select, Text, use_sync},
+};
+// }}}
+
+// keys {{{
+pub static PREFERENCES_KEYS: Table = Table {
+    name: "Preferences",
+    rows: &[
+        marked(&["n"], "Type your display name"),
+        marked(&["e"], "Type your email"),
+        marked(&["c"], "Change your password, from your current one"),
+        marked(&["f"], "Choose how dates show"),
+        marked(&["w"], "Choose the day weeks start on"),
+        marked(&["a"], "Edit your availability"),
+    ],
+    parent: None,
+    leave: None,
 };
 // }}}
 
 // Preferences {{{
 #[component]
 pub fn Preferences() -> impl IntoView {
+    crate::keyscope::listen_page((), |_| Some(&PREFERENCES_KEYS));
     view! {
         <div class="people">
             <Back to=Route::Home />
@@ -66,10 +84,10 @@ fn Profile() -> impl IntoView {
         <section>
             <h2>"Profile"</h2>
             <form class="form" on:submit=save>
-                <Field label="Display Name">
+                <Field label="Display Name" key='N'>
                     <Text value=name on_input=Callback::new(move |v| name.set(v)) />
                 </Field>
-                <Field label="Email">
+                <Field label="Email" key='E'>
                     <Text value=email on_input=Callback::new(move |v| email.set(v)) kind="email" />
                 </Field>
                 <button type="submit" class="primary">"Save Profile"</button>
@@ -108,7 +126,7 @@ fn Password() -> impl IntoView {
         <section>
             <h2>"Change Password"</h2>
             <form class="form" on:submit=change>
-                <Field label="Current Password">
+                <Field label="Current Password" key='C'>
                     <Text value=current on_input=Callback::new(move |v| current.set(v)) kind="password" />
                 </Field>
                 <Field label="New Password">
@@ -139,7 +157,7 @@ fn Display() -> impl IntoView {
     view! {
         <section>
             <h2>"Display"</h2>
-            <Field label="Date Format">
+            <Field label="Date Format" key='F'>
                 <Select
                     value=Signal::derive(move || prefs.date_format.get().label().to_string())
                     options=Signal::stored(
@@ -152,7 +170,7 @@ fn Display() -> impl IntoView {
                     })
                 />
             </Field>
-            <Field label="Week Starts On">
+            <Field label="Week Starts On" key='W'>
                 <Select
                     value=Signal::derive(move || prefs.week_start.get().label().to_string())
                     options=Signal::stored(
@@ -165,7 +183,7 @@ fn Display() -> impl IntoView {
                     })
                 />
             </Field>
-            <button type="button" class="quiet" on:click=move |_| open_popup.run(Popup::Hours(Availability::User(me)))>"Edit my availability"</button>
+            <button type="button" class="quiet" data-key="a" on:click=move |_| open_popup.run(Popup::Hours(Availability::User(me)))><KeyLabel text="Edit my availability" key='a' /></button>
         </section>
     }
 }
