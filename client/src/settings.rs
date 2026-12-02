@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     availability::{AffinityWindow, AvailabilityWindow},
     icons::IconKind,
-    keyscope::{Table, marked},
+    keyscope::{Table, doc, marked},
     model::{self, node_name},
     nav::{Availability, Route, navigate},
     ui::{Choice, Field, IconButton, KeyBadge, KeyLabel, Number, Picker, Select, Text, use_sync},
@@ -41,10 +41,39 @@ pub static SETTINGS_KEYS: Table = Table {
         marked(&["s"], "Save its priority"),
         marked(&["a"], "Add the target picked"),
         marked(&["/"], "Find someone to add to the plan"),
+        doc(&["escape"], "Close the settings, back to the chart"),
     ],
     parent: None,
     leave: None,
 };
+// }}}
+
+// SettingsPane {{{
+/// A plan's settings over the right of its chart, the rest of the chart greyed and closing them
+/// when clicked
+#[component]
+pub fn SettingsPane(plan: ShortId, on_close: Callback<()>) -> impl IntoView {
+    // a mode of the page, so the keys of every tab still work from it
+    let scope = crate::keyscope::Scope::new(crate::keyscope::Kind::Mode, || true, on_close);
+    crate::keyscope::provide(scope);
+    let sync = use_sync();
+    let name = move || {
+        sync.with_plan(plan, |p| Some(p.name().to_string()))
+            .unwrap_or_default()
+    };
+    view! {
+        <div class="settingsover">
+            <div class="settingsrest" on:click=move |_| on_close.run(())></div>
+            <div class="settingspanel">
+                <div class="bar">
+                    <h1>{name}</h1>
+                    <IconButton kind=IconKind::Close label="Close" on_click=on_close />
+                </div>
+                <PlanSettings plan=plan />
+            </div>
+        </div>
+    }
+}
 // }}}
 
 // PlanSettings {{{

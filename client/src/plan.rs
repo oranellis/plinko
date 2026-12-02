@@ -31,7 +31,6 @@ use crate::{
     model::{self, Look, Row},
     nav::{PlanTab, Route, Viewed, navigate},
     session::EditSession,
-    settings::PlanSettings,
     ui::{Modal, use_sync},
 };
 // }}}
@@ -302,6 +301,11 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         Route::Plan(_, PlanTab::Settings, _) if all => PlanTab::Gantt,
         Route::Plan(_, tab, _) => tab,
         _ => PlanTab::Gantt,
+    });
+    // what shows under the settings, which open over the chart as it was
+    let shown_tab = Memo::new(move |_| match tab.get() {
+        PlanTab::Settings => PlanTab::Gantt,
+        other => other,
     });
     let open = Memo::new(move |_| match route.get() {
         Route::Plan(_, _, open) => open,
@@ -1087,34 +1091,19 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
             }
         });
     });
-    let icon_button = move |label: &'static str,
-                            kind: IconKind,
-                            key: Option<&'static str>,
-                            on: Callback<()>| {
-        view! {
-            <button type="button" class="toolbar-btn" title=label aria-label=label on:click=move |_| on.run(())>
-                <Icon kind=kind />
-                {key.map(|key| view! { <crate::ui::KeyBadge key=key of=&TAB_KEYS /> })}
-            </button>
-        }
-    };
     view! {
         <Show when=move || exists.get() fallback=move || view! {
             <p class="empty">"This plan is not here, it may have been deleted. "<a href=Route::Plan(Viewed::All, PlanTab::Gantt, None).path()>"Show all plans"</a></p>
         }>
-            <div class="plan" class:charted=move || tab.get() == PlanTab::Gantt>
+            <div class="plan" class:charted=move || shown_tab.get() == PlanTab::Gantt>
                 <div class="toolbar">
                     <div class="toolbar-buttons">
                     <div class="toolbar-left" node_ref=toolbar_left>
-                        <Show
-                            when=move || tab.get() != PlanTab::Settings
-                            fallback=move || icon_button("Back", IconKind::Back, Some("1"), Callback::new(move |_| go(PlanTab::Gantt, None)))
-                        >
                             <button type="button" class="toolbar-btn" class:active=move || switcher.get() title="Plans" aria-label="Plans" on:click=move |_| switcher.update(|s| *s = !*s)>
                                 <Icon kind=IconKind::Menu />
                                 <crate::ui::KeyBadge key="p" of=&TAB_KEYS />
                             </button>
-                            <Show when=move || tab.get() == PlanTab::Gantt>
+                            <Show when=move || shown_tab.get() == PlanTab::Gantt>
                                 {keeping_button("Jump to today", IconKind::Today, "t", Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
                             <Show when=move || can_edit.get() && !all>
@@ -1127,7 +1116,6 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                                 </button>
                             </Show>
                             {keeping_button("Search", IconKind::Search, "/", Callback::new(move |_| searching.set(true)))}
-                        </Show>
                     </div>
                     <div class="toolbar-right">
                         <Show when=move || { unplaced.get() > 0 }>
@@ -1142,7 +1130,6 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                                 <span class="badge">{move || unplaced.get()}</span>
                             </button>
                         </Show>
-                        <Show when=move || tab.get() != PlanTab::Settings>
                             <crate::views::ViewButton
                                 options=view
                                 on_change=set_view
@@ -1151,7 +1138,6 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                                     Callback::new(move |list: bool| guard.then(move || go(if list { PlanTab::List } else { PlanTab::Gantt }, None))),
                                 )
                             />
-                        </Show>
                         {current.map(|plan| view! {
                             <Show when=move || !member.get()>
                                 <button type="button" class="primary joinplan" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
@@ -1175,8 +1161,8 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                 </div>
                 <div class="workspace">
                 <div class="main" node_ref=main_box on:click=move |ev| if blank_click(&ev) { on_blank.run(()) }>
-                    {move || match tab.get() {
-                        PlanTab::Gantt => view! {
+                    {move || match shown_tab.get() {
+                        PlanTab::Gantt | PlanTab::Settings => view! {
                             <Gantt
                                 scene=scene.into()
                                 header_left=header_left
@@ -1217,13 +1203,12 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             />
                         }.into_any(),
                         PlanTab::List => view! { <List rows=rows on_open=on_open on_toggle=on_toggle /> }.into_any(),
-                        PlanTab::Settings => current.map(|plan| view! { <PlanSettings plan=plan /> }).into_any(),
                     }}
                     // the editor's parts, which become one sheet at the bottom when there is no
                     // room for them apart
                     <div class="editsheet">
                     // made again only for another plan; the edit shows in its own plan's panel
-                    {move || panel_plan.get().filter(|_| tab.get() == PlanTab::Gantt).map(|(plan, edited)| {
+                    {move || panel_plan.get().filter(|_| shown_tab.get() == PlanTab::Gantt).map(|(plan, edited)| {
                         let panel_draft = if edited { draft } else { RwSignal::new(None::<Draft>) };
                         view! { <InfoPanel plan=plan draft=panel_draft looked=looked /> }
                     })}
@@ -1232,7 +1217,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                         let plan_node = bar_of.get().filter(|_| !making.get());
                         let shown = making.get() || plan_node.is_some() && bar_shown.get();
                         let plan = plan_node.and_then(owner).or(current);
-                        let plan = plan.filter(|_| tab.get() == PlanTab::Gantt && shown && can_edit.get());
+                        let plan = plan.filter(|_| shown_tab.get() == PlanTab::Gantt && shown && can_edit.get());
                         plan.map(|plan| view! {
                             <ContextBar
                                 plan=plan
@@ -1257,11 +1242,11 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                     }}
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
-                        let task = workers_card.get().filter(|_| tab.get() == PlanTab::Gantt);
+                        let task = workers_card.get().filter(|_| shown_tab.get() == PlanTab::Gantt);
                         task.and_then(|_| session.plan()).map(|plan| view! { <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine /> })
                     }}
                     </div>
-                    <Show when=move || tab.get() == PlanTab::Gantt>
+                    <Show when=move || shown_tab.get() == PlanTab::Gantt>
                         <ModeStack modes=Signal::derive(move || {
                             let mut modes = Vec::new();
                             let (pick, editing) = draft.with(|d| match d {
@@ -1302,6 +1287,10 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                 <Show when=move || switcher.get()>
                     <crate::plans::PlanSwitcher on_close=Callback::new(move |()| switcher.set(false)) />
                 </Show>
+                // the plan's settings, over the right of the chart
+                {move || (tab.get() == PlanTab::Settings).then_some(current).flatten().map(|plan| view! {
+                    <crate::settings::SettingsPane plan=plan on_close=Callback::new(move |()| go(PlanTab::Gantt, None)) />
+                })}
                 {move || deleting.get().map(|nodes| {
                     let name = match nodes.as_slice() {
                         [node] => owner(*node)
@@ -1373,15 +1362,16 @@ fn AddMenu(
     charted: Signal<bool>,
 ) -> impl IntoView {
     let over = RwSignal::new(false);
-    // open by hover too, but its letters choose only once it is opened by key or click
-    crate::keyscope::provide(crate::keyscope::Scope::new(
+    // open by hover too, but its letters choose only once it is opened by key or click. Given to
+    // its labels rather than provided, which would reach the rest of the page too.
+    let scope = crate::keyscope::Scope::new(
         crate::keyscope::Kind::Mode,
         move || pinned.get() || over.get(),
         Callback::new(move |()| {
             pinned.set(false);
             over.set(false);
         }),
-    ));
+    );
     let shown = move || over.get() || pinned.get();
     let keyed = Signal::derive(move || pinned.get());
     let item =
@@ -1399,7 +1389,7 @@ fn AddMenu(
                     }
                 >
                     <Icon kind=icon size=20 />
-                    <crate::ui::KeyLabel text=label key=key lit=keyed />
+                    <crate::ui::KeyLabel text=label key=key lit=keyed scope=scope />
                 </button>
             }
         };

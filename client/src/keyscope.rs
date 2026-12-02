@@ -249,7 +249,8 @@ pub fn escape() -> bool {
     close.is_some()
 }
 
-/// The scope the labels and keys below belong to
+/// The scope the labels and keys below belong to. It reaches everything else made in the same
+/// owner too, so a part of a page gives its scope to its labels instead.
 pub fn provide(scope: Scope) {
     provide_context(scope);
 }

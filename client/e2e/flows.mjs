@@ -113,7 +113,7 @@ await a.evaluate(() => [...document.querySelectorAll("button.picker")].find((b) 
 await a.waitForSelector(".popover");
 await a.evaluate(() => [...document.querySelectorAll(".popover li button")].find((b) => b.textContent === "Design v2").click());
 await sleep(800);
-await click(a, "Back"); await sleep(400);
+await a.keyboard.press("Escape"); await sleep(400);
 await add(a, "Add task"); await a.waitForSelector("textarea.namebox");
 expect(await a.evaluate(() => document.querySelector(".draftcard-knob.before").getAttribute("aria-label").includes("(1 linked)")), "a new item depends on the default start node");
 

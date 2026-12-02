@@ -246,8 +246,8 @@ const PAGES: &[Page] = &[
             (
                 "Settings",
                 &[(
-                    None,
-                    "On the plan's settings",
+                    Some((IconKind::Settings, "")),
+                    "With the plan's settings open",
                     &[Keys::Table(&SETTINGS_KEYS)],
                 )],
             ),

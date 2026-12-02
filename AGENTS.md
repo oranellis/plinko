@@ -45,3 +45,7 @@ moved. Each place that depends on this order has a comment pointing here.
   rows.
 - h j k l go with the arrows wherever the page has no other use for them; `ui::arrows_between`
   only sees them once the page's table has passed them over.
+- `keyscope::provide` sets the scope for everything later made in the same owner, not only the
+  component that calls it, as a component makes no owner of its own. A menu or a part of a page
+  passes its scope to its own `KeyLabel`s and `KeyBadge`s instead; only something drawn in an
+  owner of its own, such as a window or an overlay inside a `<Show>`, provides it.

@@ -150,7 +150,6 @@ pub fn ViewButton(
         move || open.get(),
         Callback::new(move |()| open.set(false)),
     );
-    crate::keyscope::provide(scope);
     let flip = move |get: fn(ViewOptions) -> bool, set: fn(&mut ViewOptions, bool)| {
         let mut o = options.get_untracked();
         let on = !get(o);
@@ -222,7 +221,7 @@ pub fn ViewButton(
                 aria-pressed=move || get(options.get()).to_string()
                 on:click=move |_| flip(get, set)
             >
-                <crate::ui::KeyLabel text=label key=key />
+                <crate::ui::KeyLabel text=label key=key scope=scope />
             </button>
         }
     };
@@ -258,7 +257,7 @@ pub fn ViewButton(
                                 open.set(false);
                             }
                         >
-                            <crate::ui::KeyLabel text="List view" key='l' />
+                            <crate::ui::KeyLabel text="List view" key='l' scope=scope />
                         </button>
                         <hr class="viewsep" />
                     })}
