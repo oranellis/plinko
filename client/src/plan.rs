@@ -121,6 +121,35 @@ impl PlanKeys {
     }
 }
 
+/// Going between a plan's tabs
+#[derive(Clone, Copy)]
+pub struct TabKeys {
+    to: Callback<PlanTab>,
+    can_edit: Memo<bool>,
+}
+
+pub static TAB_KEYS: Table<TabKeys> = Table {
+    name: "On any tab",
+    rows: &[Binding {
+        keys: &["1", "2", "3"],
+        also: &[],
+        inherit: false,
+        about: "The chart, the list, or the plan's settings",
+        action: Action::Run(|k, key| {
+            let tab = match key {
+                "1" => PlanTab::Gantt,
+                "2" => PlanTab::List,
+                _ if k.can_edit.get_untracked() => PlanTab::Settings,
+                _ => return false,
+            };
+            k.to.run(tab);
+            true
+        }),
+    }],
+    parent: None,
+    leave: None,
+};
+
 /// After the bar's keys, so the workers card keeps its own a
 pub static PLAN_KEYS: Table<PlanKeys> = Table {
     name: "Anywhere on the chart",
@@ -827,10 +856,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         item: bar_of,
         making,
     };
+    let to = Callback::new(move |tab: PlanTab| guard.then(move || go(tab, None)));
+    crate::keyscope::listen_page(TabKeys { to, can_edit }, |_| Some(&TAB_KEYS));
     crate::keyscope::listen_page(page_keys, move |k| {
         let charted = tab.try_get_untracked() == Some(PlanTab::Gantt);
         (charted && can_edit.try_get_untracked() == Some(true)).then(|| k.table())
     });
+    // the chart's keys work only on its tab
+    let charted = Signal::derive(move || tab.get() == PlanTab::Gantt);
     // the `keeps` class exempts it from asking about unsaved edits
     let keeping_button = move |label: &'static str,
                                kind: IconKind,
@@ -839,7 +872,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         view! {
             <button type="button" class="toolbar-btn keeps" title=label aria-label=label on:click=move |_| on.run(())>
                 <Icon kind=kind />
-                <crate::ui::KeyBadge key=key of=&crate::edit_keys::CHART_KEYS />
+                <crate::ui::KeyBadge key=key of=&crate::edit_keys::CHART_KEYS lit=charted />
             </button>
         }
     };
@@ -855,10 +888,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             }
         });
     });
-    let icon_button = move |label: &'static str, kind: IconKind, on: Callback<()>| {
+    let icon_button = move |label: &'static str,
+                            kind: IconKind,
+                            key: Option<&'static str>,
+                            on: Callback<()>| {
         view! {
             <button type="button" class="toolbar-btn" title=label aria-label=label on:click=move |_| on.run(())>
                 <Icon kind=kind />
+                {key.map(|key| view! { <crate::ui::KeyBadge key=key of=&TAB_KEYS /> })}
             </button>
         }
     };
@@ -872,14 +909,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     <div class="toolbar-left" node_ref=toolbar_left>
                         <Show
                             when=move || tab.get() != PlanTab::Settings
-                            fallback=move || icon_button("Back", IconKind::Back, Callback::new(move |_| go(PlanTab::Gantt, None)))
+                            fallback=move || icon_button("Back", IconKind::Back, Some("1"), Callback::new(move |_| go(PlanTab::Gantt, None)))
                         >
-                            {icon_button("Back to plans", IconKind::Back, Callback::new(move |_| navigate(Route::Plans)))}
+                            {icon_button("Back to plans", IconKind::Back, None, Callback::new(move |_| navigate(Route::Plans)))}
                             <Show when=move || tab.get() == PlanTab::Gantt>
                                 {keeping_button("Jump to today", IconKind::Today, "t", Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
                             <Show when=move || can_edit.get()>
-                                <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu />
+                                <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu charted=charted />
                             </Show>
                             {keeping_button("Search", IconKind::Search, "/", Callback::new(move |_| searching.set(true)))}
                         </Show>
@@ -920,6 +957,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 on:click=move |_| go(if tab.get_untracked() == PlanTab::Settings { PlanTab::Gantt } else { PlanTab::Settings }, None)
                             >
                                 <Icon kind=IconKind::Settings />
+                                <crate::ui::KeyBadge key="3" of=&TAB_KEYS />
                             </button>
                         </Show>
                     </div>
@@ -1108,6 +1146,9 @@ fn AddMenu(
     on_add: Callback<Kind>,
     /// Kept open by a click or a key
     pinned: RwSignal<bool>,
+    /// Whether a opens it, as it does on the chart
+    #[prop(into)]
+    charted: Signal<bool>,
 ) -> impl IntoView {
     let over = RwSignal::new(false);
     // open by hover too, but its letters choose only once it is opened by key or click
@@ -1157,7 +1198,7 @@ fn AddMenu(
                 on:click=move |_| pinned.update(|p| *p = !*p)
             >
                 <Icon kind=IconKind::Plus />
-                <crate::ui::KeyBadge key="a" of=&PLAN_KEYS scope=crate::keyscope::PAGE />
+                <crate::ui::KeyBadge key="a" of=&PLAN_KEYS scope=crate::keyscope::PAGE lit=charted />
             </button>
             <Show when=shown>
                 <div class="addpop">
@@ -1535,6 +1576,71 @@ fn UnplacedWindow(
 }
 // }}}
 
+// list_keys {{{
+/// The list's rows, as the help shows them; `list_keys` acts on them, as a focused row is a
+/// button, which the page's keys leave its arrows to
+pub static LIST_KEYS: Table = Table {
+    name: "The list",
+    rows: &[
+        doc(&["↑", "↓"], "Move between the rows, as k and j do"),
+        doc(&["←"], "Fold the group with focus, as h does"),
+        doc(&["→"], "Unfold the group with focus, as l does"),
+        doc(&["enter"], "Edit the item with focus"),
+    ],
+    parent: None,
+    leave: None,
+};
+
+/// Moves focus between the list's rows, and folds and unfolds the group with focus
+fn list_keys() {
+    use wasm_bindgen::JsCast;
+    crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
+        let held = ev.ctrl_key() || ev.meta_key() || ev.alt_key() || ev.shift_key();
+        if held || ev.default_prevented() || !crate::keyscope::page_keys() || window_open() {
+            return;
+        }
+        let html = |e: web_sys::Element| e.dyn_into::<web_sys::HtmlElement>().ok();
+        let Ok(found) = document().query_selector_all("ul.items button.item") else {
+            return;
+        };
+        let rows: Vec<web_sys::HtmlElement> = (0..found.length())
+            .filter_map(|i| html(found.item(i)?.dyn_into().ok()?))
+            .collect();
+        let active = document().active_element();
+        let at = rows
+            .iter()
+            .position(|r| active.as_ref().is_some_and(|a| r.is_same_node(Some(a))));
+        let to = match (ev.key().as_str(), at) {
+            ("ArrowDown" | "j", Some(i)) => (i + 1).min(rows.len().saturating_sub(1)),
+            ("ArrowUp" | "k", Some(i)) => i.saturating_sub(1),
+            ("ArrowDown" | "j" | "ArrowUp" | "k", None) => 0,
+            (key @ ("ArrowLeft" | "h" | "ArrowRight" | "l"), Some(i)) => {
+                // its fold button shows ▾ while open and ▸ while folded
+                let unfold = matches!(key, "ArrowRight" | "l");
+                let toggle = rows[i]
+                    .parent_element()
+                    .and_then(|li| li.query_selector("button.plain").ok().flatten())
+                    .and_then(html)
+                    .filter(|t| (t.text_content().as_deref() == Some("▸")) == unfold);
+                if let Some(toggle) = toggle {
+                    ev.prevent_default();
+                    toggle.click();
+                    if let Some(node) = rows[i].get_attribute("data-node") {
+                        crate::ui::focus_once_drawn(format!("button.item[data-node=\"{node}\"]"));
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(row) = rows.get(to) {
+            ev.prevent_default();
+            let _ = row.focus();
+        }
+    });
+}
+// }}}
+
 // List {{{
 #[component]
 fn List(
@@ -1542,6 +1648,7 @@ fn List(
     on_open: Callback<PlanNode>,
     on_toggle: Callback<PlanNode>,
 ) -> impl IntoView {
+    list_keys();
     view! {
         <ul class="items">
             <For each=move || rows.get() key=|r| crate::ui::hashed(r) children=move |row| {
@@ -1569,6 +1676,7 @@ fn List(
                         })}
                         <button
                             class=format!("item {look}")
+                            data-node=node.id().to_string()
                             on:click=move |_| on_open.run(node)
                         >
                             <strong>{row.name.clone()}</strong>

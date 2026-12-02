@@ -164,6 +164,16 @@ const stars = () => k.evaluate(() => document.querySelectorAll(".star.on").lengt
 const starred = await stars();
 await k.keyboard.press("j"); await k.keyboard.press("l"); await k.keyboard.press("f"); await sleep(600);
 expect(await stars() === starred + 1 && await k.evaluate(() => document.activeElement.matches("a.card")), "j and l move between the cards, and f stars one, keeping focus");
+// a plan's tabs are 1 2 3, and j moves down the list
+await k.evaluate(() => [...document.querySelectorAll("a.card")].find((a) => a.textContent.includes("Collab plan")).click());
+await k.waitForSelector(".plan"); await sleep(600);
+await k.keyboard.press("2"); await sleep(500);
+await k.keyboard.press("j"); await sleep(200);
+expect(await k.evaluate(() => location.hash.endsWith("/list") && document.activeElement.matches("ul.items button.item")), "2 shows the list, and j moves onto its first row");
+await k.keyboard.press("3"); await sleep(500);
+expect(await k.evaluate(() => location.hash.endsWith("/settings")), "3 shows the plan's settings");
+await k.keyboard.press("1"); await sleep(500);
+expect(await k.evaluate(() => location.hash.endsWith("/gantt")), "1 goes back to the chart");
 
 console.log("errors:", errors);
 await browser.close();

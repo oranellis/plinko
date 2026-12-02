@@ -12,7 +12,7 @@ use crate::{
     icons::{Icon, IconKind},
     keyscope::{Binding, Keyed, Table, doc},
     nav::Route,
-    plan::{ADD_KEYS, MOVING_KEYS, PLAN_KEYS},
+    plan::{ADD_KEYS, LIST_KEYS, MOVING_KEYS, PLAN_KEYS, TAB_KEYS},
     plans::PLANS_KEYS,
     ui::{Modal, window_listener},
 };
@@ -113,98 +113,102 @@ const PAGES: &[Page] = &[
     ),
     (
         "Plan view",
-        &[(
-            "Gantt",
-            &[
-                (
-                    None,
-                    "Anywhere on the chart",
-                    &[Keys::Table(&PLAN_KEYS), Keys::Table(&CHART_KEYS)],
-                ),
-                (
-                    None,
-                    "With an item selected",
-                    &[Keys::Table(&SELECTED_KEYS)],
-                ),
-                (
-                    Some((IconKind::Pencil, "")),
-                    "Creating or editing",
-                    &[Keys::Table(&EDIT_KEYS)],
-                ),
-                (
-                    Some((IconKind::Plus, "")),
-                    "Choosing what to add",
-                    &[Keys::Table(&ADD_KEYS)],
-                ),
-                (
-                    Some((IconKind::Circle, "before")),
-                    "Picking what it waits for, what waits for it, or its group",
-                    &[Keys::Table(&PICK_KEYS)],
-                ),
-                (
-                    Some((IconKind::Timer, "day")),
-                    "With its day taken hold of",
-                    &[Keys::Table(&DAY_KEYS)],
-                ),
-                (
-                    Some((IconKind::Move, "")),
-                    "Moving its days",
-                    &[Keys::Table(&MOVING_KEYS)],
-                ),
-                (
-                    Some((IconKind::Play, "")),
-                    "With the statuses listed",
-                    &[Keys::Table(&STATUS_KEYS), Keys::Inherited(&STATUS_EDITING)],
-                ),
-                (
-                    Some((IconKind::Person, "")),
-                    "On the workers",
-                    &[Keys::Table(&WORKER_KEYS)],
-                ),
-                (None, "On the affinities", &[Keys::Table(&AFFINITY_KEYS)]),
-                (
-                    None,
-                    "In the search",
-                    &[Keys::Doc(&[
-                        doc(&["↑", "↓"], "Move down the list"),
-                        doc(
-                            &["enter"],
-                            "Select it and show it, or while picking, pick it",
-                        ),
-                        doc(&["escape"], "Close it"),
-                    ])],
-                ),
-                (
-                    None,
-                    "Adding a collection",
-                    &[Keys::Doc(&[
-                        doc(&["↑", "↓"], "Move down the groups or the tags"),
-                        doc(
-                            &["enter"],
-                            "Pick the group or the best tag; with no tag typed, use the collection",
-                        ),
-                        doc(&["tab"], "Go between the two searches"),
-                        doc(
-                            &["backspace"],
-                            "At the start of the tag search, drop the tag before it",
-                        ),
-                        doc(&["ctrl", "enter"], "Use the collection"),
-                        doc(&["escape"], "Close it"),
-                    ])],
-                ),
-                (
-                    None,
-                    "In a question",
-                    &[Keys::Doc(&[
-                        doc(&["enter"], "Yes: save, or delete"),
-                        doc(
-                            &["escape"],
-                            "Unsaved changes: discard them. Deleting: keep it",
-                        ),
-                    ])],
-                ),
-            ],
-        )],
+        &[
+            ("Tabs", &[(None, "On any tab", &[Keys::Table(&TAB_KEYS)])]),
+            (
+                "Gantt",
+                &[
+                    (
+                        None,
+                        "Anywhere on the chart",
+                        &[Keys::Table(&PLAN_KEYS), Keys::Table(&CHART_KEYS)],
+                    ),
+                    (
+                        None,
+                        "With an item selected",
+                        &[Keys::Table(&SELECTED_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Pencil, "")),
+                        "Creating or editing",
+                        &[Keys::Table(&EDIT_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Plus, "")),
+                        "Choosing what to add",
+                        &[Keys::Table(&ADD_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Circle, "before")),
+                        "Picking what it waits for, what waits for it, or its group",
+                        &[Keys::Table(&PICK_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Timer, "day")),
+                        "With its day taken hold of",
+                        &[Keys::Table(&DAY_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Move, "")),
+                        "Moving its days",
+                        &[Keys::Table(&MOVING_KEYS)],
+                    ),
+                    (
+                        Some((IconKind::Play, "")),
+                        "With the statuses listed",
+                        &[Keys::Table(&STATUS_KEYS), Keys::Inherited(&STATUS_EDITING)],
+                    ),
+                    (
+                        Some((IconKind::Person, "")),
+                        "On the workers",
+                        &[Keys::Table(&WORKER_KEYS)],
+                    ),
+                    (None, "On the affinities", &[Keys::Table(&AFFINITY_KEYS)]),
+                    (
+                        None,
+                        "In the search",
+                        &[Keys::Doc(&[
+                            doc(&["↑", "↓"], "Move down the list"),
+                            doc(
+                                &["enter"],
+                                "Select it and show it, or while picking, pick it",
+                            ),
+                            doc(&["escape"], "Close it"),
+                        ])],
+                    ),
+                    (
+                        None,
+                        "Adding a collection",
+                        &[Keys::Doc(&[
+                            doc(&["↑", "↓"], "Move down the groups or the tags"),
+                            doc(
+                                &["enter"],
+                                "Pick the group or the best tag; with no tag typed, use the collection",
+                            ),
+                            doc(&["tab"], "Go between the two searches"),
+                            doc(
+                                &["backspace"],
+                                "At the start of the tag search, drop the tag before it",
+                            ),
+                            doc(&["ctrl", "enter"], "Use the collection"),
+                            doc(&["escape"], "Close it"),
+                        ])],
+                    ),
+                    (
+                        None,
+                        "In a question",
+                        &[Keys::Doc(&[
+                            doc(&["enter"], "Yes: save, or delete"),
+                            doc(
+                                &["escape"],
+                                "Unsaved changes: discard them. Deleting: keep it",
+                            ),
+                        ])],
+                    ),
+                ],
+            ),
+            ("List", &[(None, "On the list", &[Keys::Table(&LIST_KEYS)])]),
+        ],
     ),
 ];
 // }}}
