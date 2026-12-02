@@ -776,10 +776,19 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     // a new item is a draft beside the open item, added to the plan only when saved
     let add = move |kind: Kind| {
         guard.then(move || {
-            // with nothing open, a single selected group takes it
+            // with nothing open, a single selected group takes it, as does the group of a single
+            // selected item in one
+            let in_group = |n: &PlanNode| {
+                matches!(n, PlanNode::TaskGroup(_))
+                    || sync
+                        .with_plan_untracked(plan, |p| {
+                            Some(matches!(model::parent_of(p, *n), Parent::Node(_)))
+                        })
+                        .unwrap_or(false)
+            };
             let group = chosen
                 .get_untracked()
-                .filter(|n| matches!(n, PlanNode::TaskGroup(_)))
+                .filter(in_group)
                 .filter(|_| also.with_untracked(Vec::is_empty));
             let open = node
                 .get_untracked()
