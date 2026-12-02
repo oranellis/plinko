@@ -20,6 +20,8 @@ use uuid::Uuid;
 use crate::{
     icons::{Icon, IconKind},
     nav::{PlanTab, Route, Viewed, navigate},
+    plans::Card,
+    ui::Modal,
     ui::use_sync,
 };
 // }}}
@@ -76,28 +78,52 @@ pub fn note(t: &Tenant, plan: ShortId, node: PlanNode) -> Option<String> {
 
 /// The plans someone may put a copy of the milestone in: those they can change, other than its
 /// own, that have none yet
-fn takers(t: &Tenant, me: Uuid, admin: bool, from: SharedFrom) -> Vec<(ShortId, String)> {
+fn takers(t: &Tenant, me: Uuid, admin: bool, from: SharedFrom) -> Vec<ShortId> {
     let copied = copied_into(t, from);
-    let mut plans: Vec<(ShortId, String)> = t
-        .plans()
-        .iter()
-        .filter(|(id, _)| **id != from.plan && !copied.contains(id))
-        .filter(|(id, _)| admin || t.member_of(id, &me))
-        .map(|(id, p)| (*id, p.name().to_string()))
-        .collect();
-    plans.sort_by_key(|(_, name)| name.to_lowercase());
-    plans
+    t.plans()
+        .keys()
+        .filter(|id| **id != from.plan && !copied.contains(id))
+        .filter(|id| admin || t.member_of(id, &me))
+        .copied()
+        .collect()
 }
 // }}}
 
 // ShareButton {{{
-/// Puts a copy of the milestone in a plan picked from a list
+/// Opens a window of plan cards to put a copy of the milestone in
 #[component]
 pub fn ShareButton(plan: ShortId, milestone: Uuid) -> impl IntoView {
-    let sync = use_sync();
     let open = RwSignal::new(false);
-    let from = SharedFrom { plan, milestone };
-    let choices = move || {
+    view! {
+        <button
+            type="button"
+            class="ctx"
+            class:on=move || open.get()
+            title="Share it with another plan"
+            aria-label="Share it with another plan"
+            on:click=move |_| open.set(true)
+        >
+            <Icon kind=IconKind::Export size=20 />
+        </button>
+        // out of the card, whose styles and layer would hold it
+        <Show when=move || open.get()>
+            <leptos::portal::Portal>
+                <ShareWindow from=SharedFrom { plan, milestone } on_close=Callback::new(move |()| open.set(false)) />
+            </leptos::portal::Portal>
+        </Show>
+    }
+}
+// }}}
+
+// ShareWindow {{{
+/// The plans it can be shared with, as the plans' own cards, narrowed by what is typed
+#[component]
+fn ShareWindow(from: SharedFrom, on_close: Callback<()>) -> impl IntoView {
+    let sync = use_sync();
+    let cards = crate::plans::use_cards();
+    let typed = RwSignal::new(String::new());
+    let search = NodeRef::<leptos::html::Input>::new();
+    let open = Memo::new(move |_| {
         let me = sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin)));
         let Some((me, admin)) = me else {
             return Vec::new();
@@ -105,50 +131,94 @@ pub fn ShareButton(plan: ShortId, milestone: Uuid) -> impl IntoView {
         sync.tenant
             .with(|t| t.as_ref().map(|t| takers(t, me, admin, from)))
             .unwrap_or_default()
+    });
+    let pick = move |favourite: bool| {
+        Memo::new(move |_| {
+            let kept: Vec<Card> = cards.with(|c| {
+                open.with(|open| {
+                    c.iter()
+                        .filter(|c| c.favourite == favourite && open.contains(&c.id))
+                        .cloned()
+                        .collect()
+                })
+            });
+            typed.with(|t| crate::fuzzy::ranked(t, &kept, |c| &c.name))
+        })
     };
-    let share = move |into: ShortId, name: String| {
-        open.set(false);
+    let (favourites, others) = (pick(true), pick(false));
+    let share = move |card: &Card| {
         let new = NewMilestone {
             id: Uuid::new_v4(),
             name: String::new(),
             parent: Parent::Plan,
             shared_from: Some(from),
         };
-        sync.plan(into, PlanUpdate::Milestone(Crud::Add(new)));
-        sync.notice.set(Some(format!("Shared with {name}")));
+        sync.plan(card.id, PlanUpdate::Milestone(Crud::Add(new)));
+        sync.notice.set(Some(format!("Shared with {}", card.name)));
+        on_close.run(());
     };
+    let list = move |cards: Memo<Vec<Card>>| {
+        view! {
+            <ul class="cards">
+                <For each=move || cards.get() key=|c| crate::ui::hashed(c) children=move |card| {
+                    let body = crate::plans::card_body(&card);
+                    view! {
+                        <li>
+                            <button type="button" class="card" on:click=move |_| share(&card)>{body}</button>
+                        </li>
+                    }
+                } />
+            </ul>
+        }
+    };
+    crate::ui::arrows_between(".sharewin button.card");
+    crate::ui::focus_when_drawn(search);
+    let first_card = move || {
+        use wasm_bindgen::JsCast;
+        document()
+            .query_selector(".sharewin button.card")
+            .ok()
+            .flatten()
+            .and_then(|a| a.dyn_into::<web_sys::HtmlElement>().ok())
+    };
+    let none = move || favourites.with(Vec::is_empty) && others.with(Vec::is_empty);
     view! {
-        <div class="sharemenu">
-            <button
-                type="button"
-                class="ctx"
-                class:on=move || open.get()
-                title="Share it with another plan"
-                aria-label="Share it with another plan"
-                aria-expanded=move || open.get().to_string()
-                on:click=move |_| open.update(|o| *o = !*o)
-            >
-                <Icon kind=IconKind::Export size=20 />
-            </button>
-            <Show when=move || open.get()>
-                <div class="menu-backdrop" on:click=move |_| open.set(false)></div>
-                <div class="sharepop popover">
-                    <p class="small">"Share with"</p>
-                    <ul>
-                        {move || {
-                            let plans = choices();
-                            if plans.is_empty() {
-                                return view! { <li class="none">"No other plan you can change"</li> }.into_any();
+        <Modal title="Share with a plan" on_close=on_close wide=true>
+            <div class="sharewin">
+                <input
+                    type="text"
+                    class="search"
+                    placeholder="Find a plan…"
+                    node_ref=search
+                    prop:value=move || typed.get()
+                    on:input=move |ev| typed.set(event_target_value(&ev))
+                    on:keydown=move |ev| match ev.key().as_str() {
+                        "ArrowDown" => {
+                            ev.prevent_default();
+                            if let Some(card) = first_card() {
+                                let _ = card.focus();
                             }
-                            plans.into_iter().map(|(id, name)| {
-                                let label = name.clone();
-                                view! { <li><button type="button" on:click=move |_| share(id, name.clone())>{label}</button></li> }
-                            }).collect_view().into_any()
-                        }}
-                    </ul>
-                </div>
-            </Show>
-        </div>
+                        }
+                        "Enter" => {
+                            ev.prevent_default();
+                            if let Some(card) = first_card() {
+                                card.click();
+                            }
+                        }
+                        _ => {}
+                    }
+                />
+                <Show when=move || favourites.with(|f| !f.is_empty())>
+                    <h2 class="section">"Favourites"</h2>
+                    {list(favourites)}
+                    <h2 class="section">"Other Plans"</h2>
+                </Show>
+                {list(others)}
+                <Show when=none>
+                    <p class="small">"No other plan you can change takes it."</p>
+                </Show>
+            </div>
+        </Modal>
     }
 }
 // }}}

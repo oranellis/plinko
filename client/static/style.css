@@ -629,6 +629,7 @@ button.ctx.swap:hover .over { display: grid; }
 .contextbar.docked { clip-path: inset(-400px -400px -400px -1px); }
 .marks { position: absolute; top: 6px; right: 6px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
 .mark { display: flex; color: #6f9a62; pointer-events: auto; }
+.mark.shared { color: var(--muted); }
 .infopanel:has(.mark) .infoname { padding-right: 24px; }
 .contextbar.docked::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 1px; background: #181818; }
 .stripstage { position: relative; flex: 1; display: grid; place-items: center; --card: #181818; user-select: none; }
@@ -882,7 +883,9 @@ html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 0; }
 @media (hover: none) {
   .box > header .actions-right, .facetile .untie, html.touching .box:hover > header .actions-right:not(.revealed):not(:focus-within), html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 1; }
 }
-.sharemenu { position: relative; display: flex; }
-.sharemenu .menu-backdrop { z-index: 41; }
-.sharepop { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 42; min-width: 200px; }
-.sharepop p { margin: 2px 8px; color: var(--muted); }
+.modal.wide .body:has(> .sharewin) { display: block; padding: 18px; overflow-y: auto; }
+.sharewin { display: grid; gap: 12px; }
+.sharewin input.search { width: 100%; margin: 0; }
+.sharewin h2.section { margin: 4px 0 0; }
+button.card { width: 100%; min-height: 98px; text-align: left; font: inherit; cursor: pointer; }
+button.card:hover { background: var(--raised); border-color: var(--accent); }

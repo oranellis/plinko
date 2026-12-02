@@ -192,6 +192,22 @@ fn target_line(last: Option<NaiveDate>) -> String {
     })
 }
 
+/// What a plan's card shows of it
+pub fn card_body(card: &Card) -> impl IntoView + use<> {
+    view! {
+        <strong>{card.name.clone()}</strong>
+        <span>{match card.items {
+            1 => "1 item".to_string(),
+            n => format!("{n} items"),
+        }}</span>
+        <span>{target_line(card.last_target)}</span>
+        {(card.problems > 0).then(|| view! {
+            <span class="problem">{format!("⚠ {} need attention", card.problems)}</span>
+        })}
+        {(!card.member && !card.public).then(|| view! { <span class="private">"Private"</span> })}
+    }
+}
+
 // PlanCards {{{
 #[component]
 pub fn PlanCards(
@@ -231,16 +247,7 @@ pub fn PlanCards(
                 view! {
                     <li on:focusin=move |_| here.set(true) on:focusout=move |_| here.set(false)>
                         <a class="card" href=Route::Plan(crate::nav::Viewed::One(id), crate::nav::PlanTab::Gantt, None).path() on:click=opened>
-                            <strong>{card.name.clone()}</strong>
-                            <span>{match card.items {
-                                1 => "1 item".to_string(),
-                                n => format!("{n} items"),
-                            }}</span>
-                            <span>{target_line(card.last_target)}</span>
-                            {(card.problems > 0).then(|| view! {
-                                <span class="problem">{format!("⚠ {} need attention", card.problems)}</span>
-                            })}
-                            {(!card.member && !card.public).then(|| view! { <span class="private">"Private"</span> })}
+                            {card_body(&card)}
                         </a>
                         {(!card.member).then(|| view! {
                             <button type="button" class="join primary" on:click=move |_| join(sync, id)>
