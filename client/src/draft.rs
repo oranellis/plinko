@@ -35,14 +35,15 @@ use crate::{
 };
 // }}}
 
-/// Who the plan gives a new task, half a day: its maker only while they are in it
-fn default_allocation(plan: &Plan, me: Option<Uuid>) -> Allocation {
-    let worker = match plan.scheduler_data().default_worker() {
-        DefaultWorker::Creator => me
-            .filter(|me| plan.users().contains_key(me))
-            .map_or(Worker::Placeholder, Worker::User),
-        DefaultWorker::Placeholder => Worker::Placeholder,
-        DefaultWorker::Chosen(worker) => worker.clone(),
+/// Who a new task asks for, half a day: whoever the plan gives new tasks, or its maker when only
+/// their items show. A maker is only given one while they are in the plan.
+fn default_allocation(plan: &Plan, me: Option<Uuid>, mine: bool) -> Allocation {
+    let member = me.filter(|me| plan.users().contains_key(me));
+    let worker = match (plan.scheduler_data().default_worker(), member) {
+        (_, Some(me)) if mine => Worker::User(me),
+        (DefaultWorker::Creator, Some(me)) => Worker::User(me),
+        (DefaultWorker::Creator, None) | (DefaultWorker::Placeholder, _) => Worker::Placeholder,
+        (DefaultWorker::Chosen(worker), _) => worker.clone(),
     };
     Allocation::new(worker, 4)
 }
@@ -245,14 +246,21 @@ impl Draft {
         draft
     }
 
-    /// `new` is the parent of an item being added; `None` opens one in the plan
-    pub fn open(sync: Sync, plan: ShortId, node: PlanNode, new: Option<Parent>) -> Option<Self> {
+    /// `new` is the parent of an item being added; `None` opens one in the plan. `mine` is
+    /// whether only the viewer's items show, which gives them a new task.
+    pub fn open(
+        sync: Sync,
+        plan: ShortId,
+        node: PlanNode,
+        new: Option<Parent>,
+        mine: bool,
+    ) -> Option<Self> {
         let me = sync.me.get_untracked().map(|m| m.id);
         sync.with_plan_untracked(plan, |plan| match new {
             Some(parent) => {
                 let mut draft = Self::new(plan, node, parent);
                 if matches!(node, PlanNode::Task(_)) {
-                    draft.allocations.push(default_allocation(plan, me));
+                    draft.allocations.push(default_allocation(plan, me, mine));
                 }
                 Some(draft)
             }
@@ -553,6 +561,23 @@ mod tests {
         common::short_id::ShortId,
         planner::plan::{NewPlan, PlanSchedulerDataPatch},
     };
+
+    #[test]
+    fn showing_only_your_items_gives_you_a_new_task_while_you_are_in_the_plan() {
+        let (mut plan, _, _) = plan();
+        let me = Uuid::from_u128(7);
+        let worker = |plan: &Plan, mine| default_allocation(plan, Some(me), mine).worker;
+        let placeholders = PlanSchedulerDataPatch {
+            default_worker: Some(DefaultWorker::Placeholder),
+            ..Default::default()
+        };
+        plan.apply_update(PlanUpdate::SchedulerData(placeholders))
+            .unwrap();
+        assert_eq!(worker(&plan, true), Worker::Placeholder);
+        plan.apply_update(PlanUpdate::join(me)).unwrap();
+        assert_eq!(worker(&plan, false), Worker::Placeholder);
+        assert_eq!(worker(&plan, true), Worker::User(me));
+    }
 
     /// A plan of three tasks where the second waits for the first, and a group
     fn plan() -> (Plan, [PlanNode; 3], Uuid) {

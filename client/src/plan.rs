@@ -747,10 +747,11 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
             .get()
             .filter(|_| tab.get() != PlanTab::Settings && can_edit.get());
         let new = adding.get_untracked().map(|(_, parent)| parent);
+        let mine = view.get_untracked().mine;
         let plan = open.and_then(owner);
         let next = open
             .zip(plan)
-            .and_then(|(node, plan)| Draft::open(sync, plan, node, new));
+            .and_then(|(node, plan)| Draft::open(sync, plan, node, new, mine));
         if let Some(next) = next.as_ref().filter(|d| !d.new) {
             selected.set(Some(next.node));
         }

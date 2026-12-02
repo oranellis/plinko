@@ -172,7 +172,7 @@ impl EditSession {
             return false;
         }
         if !draft.new {
-            let Some(now) = Draft::open(sync, plan, draft.node, None) else {
+            let Some(now) = Draft::open(sync, plan, draft.node, None, false) else {
                 sync.notice.set(Some(
                     "What was being edited was deleted, so the edit is gone".to_string(),
                 ));
