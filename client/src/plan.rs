@@ -121,16 +121,17 @@ impl PlanKeys {
     }
 }
 
-/// Going between a plan's tabs
+/// Keys anywhere in the plan view, the plan's settings included
 #[derive(Clone, Copy)]
 pub struct TabKeys {
-    to: Callback<PlanTab>,
+    /// Opens the settings, or closes them when open
+    settings: Callback<()>,
     can_edit: Memo<bool>,
     switcher: RwSignal<bool>,
 }
 
 pub static TAB_KEYS: Table<TabKeys> = Table {
-    name: "On any tab",
+    name: "Anywhere in the plan view",
     rows: &[
         Binding {
             keys: &["p"],
@@ -143,19 +144,16 @@ pub static TAB_KEYS: Table<TabKeys> = Table {
             }),
         },
         Binding {
-            keys: &["1", "2", "3"],
+            keys: &[","],
             also: &[],
             inherit: false,
-            about: "The chart, the list, or the plan's settings",
-            action: Action::Run(|k, key| {
-                let tab = match key {
-                    "1" => PlanTab::Gantt,
-                    "2" => PlanTab::List,
-                    _ if k.can_edit.get_untracked() => PlanTab::Settings,
-                    _ => return false,
-                };
-                k.to.run(tab);
-                true
+            about: "Open the plan's settings, or close them",
+            action: Action::Run(|k, _| {
+                let settable = k.can_edit.get_untracked();
+                if settable {
+                    k.settings.run(());
+                }
+                settable
             }),
         },
     ],
@@ -1047,7 +1045,14 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         making,
         can_add: !all,
     };
-    let to = Callback::new(move |tab: PlanTab| guard.then(move || go(tab, None)));
+    let flip_settings = move || {
+        let to = match tab.get_untracked() {
+            PlanTab::Settings => PlanTab::Gantt,
+            _ => PlanTab::Settings,
+        };
+        go(to, None);
+    };
+    let settings = Callback::new(move |()| guard.then(flip_settings));
     // all the plans have no settings of their own
     let settable = Memo::new(move |_| !all && can_edit.get());
     // a plan picked, or made, is shown with the plans closed; `#/plans` opens them after this
@@ -1055,7 +1060,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
     switcher.set(false);
     crate::keyscope::listen_page(
         TabKeys {
-            to,
+            settings,
             can_edit: settable,
             switcher,
         },
@@ -1150,10 +1155,10 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                                 class:active=move || tab.get() == PlanTab::Settings
                                 title="Plan settings"
                                 aria-label="Plan settings"
-                                on:click=move |_| go(if tab.get_untracked() == PlanTab::Settings { PlanTab::Gantt } else { PlanTab::Settings }, None)
+                                on:click=move |_| flip_settings()
                             >
                                 <Icon kind=IconKind::Settings />
-                                <crate::ui::KeyBadge key="3" of=&TAB_KEYS />
+                                <crate::ui::KeyBadge key="," of=&TAB_KEYS />
                             </button>
                         </Show>
                     </div>

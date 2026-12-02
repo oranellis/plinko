@@ -168,16 +168,17 @@ const stars = () => k.evaluate(() => document.querySelectorAll(".star.on").lengt
 const starred = await stars();
 await k.keyboard.press("j"); await k.keyboard.press("l"); await k.keyboard.press("f"); await sleep(600);
 expect(await stars() === starred + 1 && await k.evaluate(() => document.activeElement.matches("a.card")), "j and l move between the cards, and f stars one, keeping focus");
-// a plan's tabs are 1 2 3, and j moves down the list
+// v and l show the list, j moves down it, and , opens and closes the plan's settings
 await k.evaluate(() => [...document.querySelectorAll("a.card")].find((a) => a.textContent.includes("Collab plan")).click());
 await k.waitForSelector(".plan"); await sleep(600);
-await k.keyboard.press("2"); await sleep(500);
+await k.keyboard.press("v"); await sleep(200); await k.keyboard.press("l"); await sleep(500);
 await k.keyboard.press("j"); await sleep(200);
-expect(await k.evaluate(() => location.hash.endsWith("/list") && document.activeElement.matches("ul.items button.item")), "2 shows the list, and j moves onto its first row");
-await k.keyboard.press("3"); await sleep(500);
-expect(await k.evaluate(() => location.hash.endsWith("/settings")), "3 shows the plan's settings");
-await k.keyboard.press("1"); await sleep(500);
-expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash)), "1 goes back to the chart");
+expect(await k.evaluate(() => location.hash.endsWith("/list") && document.activeElement.matches("ul.items button.item")), "v and l show the list, and j moves onto its first row");
+await k.keyboard.press("v"); await sleep(200); await k.keyboard.press("l"); await sleep(500);
+await k.keyboard.press(","); await sleep(500);
+expect(await k.evaluate(() => location.hash.endsWith("/settings")), ", shows the plan's settings");
+await k.keyboard.press(","); await sleep(500);
+expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash)), ", again closes them");
 // people: u makes a user, and in someone's window h opens their hours
 const windows = () => k.evaluate(() => [...document.querySelectorAll(".modal")].map((m) => m.getAttribute("aria-label")));
 await k.goto(`${base}/#/people`); await sleep(800);
@@ -199,7 +200,7 @@ await k.goto(`${base}/#/plans`); await sleep(500); await k.keyboard.press("p"); 
 await k.keyboard.press("/"); await k.keyboard.type("collab"); await k.keyboard.press("Enter"); await sleep(600);
 expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash) && !document.querySelector(".switcher") && document.body.innerText.includes("Collab plan")), "p, / and a name show that plan, closing the plans");
 await k.waitForSelector(".plan"); await sleep(600);
-await k.keyboard.press("3"); await sleep(600);
+await k.keyboard.press(","); await sleep(600);
 const isPublic = () => k.evaluate(() => document.querySelector(".toggle[data-key=u]")?.getAttribute("aria-checked"));
 const was = await isPublic();
 await k.keyboard.press("u"); await sleep(600);

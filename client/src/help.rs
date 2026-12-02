@@ -127,7 +127,10 @@ const PAGES: &[Page] = &[
     (
         "Plan view",
         &[
-            ("Tabs", &[(None, "On any tab", &[Keys::Table(&TAB_KEYS)])]),
+            (
+                "Anywhere",
+                &[(None, "Anywhere in the plan view", &[Keys::Table(&TAB_KEYS)])],
+            ),
             (
                 "The plans",
                 &[(
