@@ -114,6 +114,7 @@ fn add_plan_buffer_to_plan() {
     let mut plan = new_plan();
     let buffer = NewPlanBuffer {
         id: Uuid::new_v4(),
+        name: None,
         parent: Parent::Plan,
         duration: 5,
     };
@@ -169,6 +170,7 @@ fn nodes_are_found_by_id_whatever_their_kind() {
         })),
         PlanUpdate::PlanBuffer(Crud::Add(NewPlanBuffer {
             id: ids[2],
+            name: None,
             parent: Parent::Plan,
             duration: 2,
         })),

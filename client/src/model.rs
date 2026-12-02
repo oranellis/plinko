@@ -157,10 +157,10 @@ pub fn node_name(plan: &Plan, node: PlanNode) -> String {
         PlanNode::Task(id) => plan.tasks().get(&id).map(|t| t.name().to_string()),
         PlanNode::Milestone(id) => plan.milestones().get(&id).map(|m| m.name().to_string()),
         PlanNode::TaskGroup(id) => plan.task_groups().get(&id).map(|g| g.name().to_string()),
-        PlanNode::PlanBuffer(id) => plan
-            .plan_buffers()
-            .get(&id)
-            .map(|b| format!("Buffer {}d", b.duration())),
+        PlanNode::PlanBuffer(id) => plan.plan_buffers().get(&id).map(|b| {
+            b.name()
+                .map_or_else(|| format!("Buffer {}d", b.duration()), str::to_string)
+        }),
         PlanNode::PlanDelay(id) => plan.plan_delays().get(&id).map(|d| {
             d.name()
                 .map_or_else(|| format!("Delay {}d", d.duration()), str::to_string)

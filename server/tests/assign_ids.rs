@@ -89,6 +89,7 @@ fn plan_adds_get_fresh_ids() {
         })),
         PlanUpdate::PlanBuffer(Crud::Add(NewPlanBuffer {
             id: CLIENT_ID,
+            name: None,
             parent,
             duration: 1,
         })),

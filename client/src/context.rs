@@ -282,7 +282,7 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>) -> impl IntoView {
         }
     });
     match node {
-        None | Some(PlanNode::PlanBuffer(_)) => view! { <span class="namebox fadein">"Buffer"</span> }.into_any(),
+        None => view! { <span class="namebox fadein">"Buffer"</span> }.into_any(),
         Some(node) => view! {
             <textarea
                 class="namebox fadein"
@@ -290,7 +290,11 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>) -> impl IntoView {
                 node_ref=input
                 title="Name"
                 aria-label="Name"
-                placeholder=if matches!(node, PlanNode::PlanDelay(_)) { "Delay" } else { "Name" }
+                placeholder=match node {
+                    PlanNode::PlanDelay(_) => "Delay",
+                    PlanNode::PlanBuffer(_) => "Buffer",
+                    _ => "Name",
+                }
                 prop:value=move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default())
                 on:input=move |ev| {
                     // a name is one line, however many it wraps onto

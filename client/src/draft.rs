@@ -162,7 +162,10 @@ impl Draft {
                 let name = plan.plan_delays().get(&id)?.name().unwrap_or_default();
                 (name.to_string(), NodeConstraint::default())
             }
-            PlanNode::PlanBuffer(_) => (String::new(), NodeConstraint::default()),
+            PlanNode::PlanBuffer(id) => {
+                let name = plan.plan_buffers().get(&id)?.name().unwrap_or_default();
+                (name.to_string(), NodeConstraint::default())
+            }
         };
         let task = match node {
             PlanNode::Task(id) => plan.tasks().get(&id),
@@ -440,6 +443,7 @@ impl Draft {
             }
             PlanNode::PlanBuffer(_) => PlanUpdate::PlanBuffer(Crud::Add(NewPlanBuffer {
                 id,
+                name: Some(name.clone()).filter(|n| !n.is_empty()),
                 parent,
                 duration: self.duration.unwrap_or(NEW_DAYS),
             })),

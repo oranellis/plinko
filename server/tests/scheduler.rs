@@ -253,6 +253,7 @@ impl World {
         let id = self.id();
         let new = NewPlanBuffer {
             id,
+            name: None,
             parent: Parent::Plan,
             duration,
         };

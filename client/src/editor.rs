@@ -129,8 +129,10 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
             }))
         }
         PlanNode::PlanBuffer(_) => {
+            let named = Some(name).filter(|n| !n.trim().is_empty());
             let made = NewPlanBuffer {
                 id,
+                name: named.clone(),
                 parent,
                 duration: NEW_DAYS,
             };
@@ -140,6 +142,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
             };
             PlanUpdate::PlanBuffer(Crud::Update(PlanBufferPatch {
                 id,
+                name: changed(&old.name().map(str::to_string), named),
                 parent: changed(&old.parent(), parent),
                 dependencies: changed(old.dependencies(), dependencies),
                 duration: changed(old.duration(), days(0)),

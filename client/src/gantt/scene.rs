@@ -526,7 +526,12 @@ impl Context<'_> {
                     _ => Vec::new(),
                 };
                 let (name, span) = match node {
-                    PlanNode::PlanBuffer(id) => self.buffer(id, span),
+                    PlanNode::PlanBuffer(id) => match self.plan.plan_buffers().get(&id) {
+                        Some(buffer) if buffer.name().is_some() => {
+                            (node_name(self.plan, node), self.buffer(id, span).1)
+                        }
+                        _ => self.buffer(id, span),
+                    },
                     // an unnamed delay's shape tells it from a buffer, so it shows only its days
                     PlanNode::PlanDelay(id) => match self.plan.plan_delays().get(&id) {
                         Some(delay) if delay.name().is_none() => {

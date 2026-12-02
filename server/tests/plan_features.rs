@@ -199,6 +199,7 @@ fn delays_and_buffers_hold_affinities_and_a_base_like_tasks() {
     .unwrap();
     plan.apply_update(PlanUpdate::PlanBuffer(Crud::Add(NewPlanBuffer {
         id: buffer,
+        name: None,
         parent: Parent::Plan,
         duration: 2,
     })))
@@ -537,6 +538,7 @@ fn tasks_milestones_and_groups_have_a_description_and_data_buffers_have_neither(
     let buffer = Uuid::new_v4();
     let new = NewPlanBuffer {
         id: buffer,
+        name: None,
         parent: Parent::Plan,
         duration: 2,
     };
