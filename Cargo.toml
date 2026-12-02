@@ -2,6 +2,9 @@
 members = ["server", "client"]
 resolver = "3"
 
+[workspace.package]
+version = "0.3.0"
+
 # password hashing is deliberately slow, which is too slow for tests unless optimised
 [profile.dev.package.argon2]
 opt-level = 3
