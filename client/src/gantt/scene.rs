@@ -32,6 +32,8 @@ pub struct Scene {
     pub plan_bands: Vec<PlanBand>,
     /// The plan of each item, and of each plan's own row
     pub owners: HashMap<Uuid, ShortId>,
+    /// Each shown shared milestone's original and copies in the other plans shown
+    pub shared: HashMap<Mark, Vec<Mark>>,
     /// The first copy, as split views can place an item more than once
     index: HashMap<Mark, usize>,
 }
@@ -135,6 +137,7 @@ impl Scene {
             sections: Vec::new(),
             plan_bands: Vec::new(),
             owners: HashMap::new(),
+            shared: HashMap::new(),
             index: HashMap::new(),
         }
     }
@@ -323,8 +326,32 @@ pub fn compose(
         sections,
         plan_bands,
         owners,
+        shared: shared_among(plans),
         index,
     }
+}
+
+fn shared_among(plans: &[Shown]) -> HashMap<Mark, Vec<Mark>> {
+    let mut by_original: HashMap<(ShortId, Uuid), Vec<Mark>> = HashMap::new();
+    for shown in plans {
+        for (id, m) in shown.plan.milestones() {
+            let original = m
+                .shared_from()
+                .map_or((shown.id, *id), |f| (f.plan, f.milestone));
+            by_original
+                .entry(original)
+                .or_default()
+                .push(PlanNode::Milestone(*id));
+        }
+    }
+    let mut shared = HashMap::new();
+    for marks in by_original.into_values().filter(|m| m.len() > 1) {
+        for mark in &marks {
+            let others = marks.iter().filter(|m| *m != mark).copied().collect();
+            shared.insert(*mark, others);
+        }
+    }
+    shared
 }
 // }}}
 

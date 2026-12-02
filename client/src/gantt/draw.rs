@@ -147,6 +147,9 @@ struct Marked {
     /// The group the edited item is in
     holds: Option<Mark>,
     chain: Vec<Mark>,
+    /// The hovered and the selected milestone's copies in the other plans shown
+    hovered_twins: Vec<Mark>,
+    selected_twins: Vec<Mark>,
 }
 
 /// To outline an item again when something marks it
@@ -273,7 +276,14 @@ impl Marked {
                     .collect()
             })
             .unwrap_or_default();
+        let twins = |of: Option<Mark>| {
+            of.and_then(|m| frame.scene.shared.get(&m))
+                .cloned()
+                .unwrap_or_default()
+        };
         Self {
+            hovered_twins: twins(frame.hover),
+            selected_twins: twins(frame.selected),
             holds: frame.staged.and_then(|s| s.group),
             before,
             after,
@@ -297,15 +307,14 @@ fn border(frame: &Frame, mark: Mark, target: bool, marked: &Marked) -> Option<(S
         }
         _ => {}
     }
+    let hovered = frame.hover == Some(mark) || marked.hovered_twins.contains(&mark);
+    let selected = frame.selected == Some(mark) || marked.selected_twins.contains(&mark);
     let (colour, width) = if marked.chain.contains(&mark) {
         (CHAIN, 3.5)
-    } else if frame.hover == Some(mark) && frame.selected.is_some_and(|s| s != mark) {
+    } else if hovered && !selected && frame.selected.is_some() {
         // with something else selected, an item not chained to it is only looked at
         (LOOKED, 3.0)
-    } else if frame.hover == Some(mark)
-        || frame.selected == Some(mark)
-        || frame.also.contains(&mark)
-    {
+    } else if hovered || selected || frame.also.contains(&mark) {
         (HOVERED, 3.5)
     } else if marked.within.contains(&mark) || marked.holds == Some(mark) {
         (INSIDE, 3.0)
@@ -780,6 +789,13 @@ pub fn paint_marks(ctx: &Pen, frame: &Frame, labels: &[Label], by: (f64, f64)) {
         marks.extend(list.iter().copied());
     }
     marks.extend(marked.inside.iter().copied());
+    marks.extend(
+        marked
+            .hovered_twins
+            .iter()
+            .chain(&marked.selected_twins)
+            .copied(),
+    );
     // one pass over what is placed, as a hovered group can mark hundreds
     let mut copies: HashMap<Mark, Vec<&Placed>> = marks.iter().map(|m| (*m, Vec::new())).collect();
     for p in &frame.scene.arrangement.placed {
