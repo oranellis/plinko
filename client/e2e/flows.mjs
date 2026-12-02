@@ -144,6 +144,13 @@ const still = await k.screenshot({ encoding: "base64" });
 for (let i = 0; i < 4; i++) await k.keyboard.press("ArrowRight");
 await sleep(300);
 expect(still !== await k.screenshot({ encoding: "base64" }) && !(await k.$(".contextbar")), "the arrows scroll the chart while nothing is selected");
+// one press eases the chart along, then it comes to rest
+await k.keyboard.press("ArrowLeft"); await sleep(80);
+const easing = await k.screenshot({ encoding: "base64" });
+await sleep(500);
+const rested = await k.screenshot({ encoding: "base64" });
+await sleep(300);
+expect(easing !== rested && rested === await k.screenshot({ encoding: "base64" }), "an arrow eases the chart along and then stops");
 await k.keyboard.press("Enter"); await sleep(300);
 expect(!!(await k.$(".contextbar")), "enter selects the first item");
 // holding ctrl on its own shows the keys of the buttons with no letter of them, ctrl+k does not

@@ -7,6 +7,7 @@ pub mod info;
 pub mod layers;
 pub mod layout;
 pub mod links;
+pub mod pan;
 pub mod pen;
 pub mod scene;
 pub mod shift;
@@ -256,17 +257,34 @@ pub fn Gantt(
         viewport.set(Some(vp));
     });
 
-    // scrolled by the page's keys: days across and lanes down
+    // scrolled by the page's keys: each press aims `pan::STEP` days across or lanes down, further
+    // on from the aim under way, and the chart eases there
     if let Some(nudge) = nudge {
+        let pan = StoredValue::new_local(pan::Pan::default());
         Effect::new(move |_| {
             let Some((days, lanes)) = nudge.get() else {
                 return;
             };
             nudge.set(None);
-            let mut vp = current();
-            let dx = days * vp.day_width;
-            vp.scroll(dx, lanes * layout::ROW_HEIGHT, bounds.get_untracked());
-            viewport.set(Some(vp));
+            let vp = current();
+            let at = (vp.scroll_x, vp.scroll_y);
+            let from = pan.with_value(|p| p.aim(at));
+            let mut aim = vp;
+            aim.scroll_x = from.0 + days * pan::STEP * vp.day_width;
+            aim.scroll_y = from.1 + lanes * pan::STEP * layout::ROW_HEIGHT;
+            // held inside the chart, so the curve does not ease into an edge
+            aim.scroll(0.0, 0.0, bounds.get_untracked());
+            if reduced_motion() {
+                pan.update_value(pan::Pan::stop);
+                viewport.set(Some(aim));
+                return;
+            }
+            let running = pan.with_value(pan::Pan::running);
+            let to = (aim.scroll_x, aim.scroll_y);
+            pan.update_value(|p| p.head(js_sys::Date::now(), at, to));
+            if !running {
+                request_animation_frame(move || ease(pan, viewport, bounds));
+            }
         });
     }
 
@@ -1470,6 +1488,44 @@ pub fn Gantt(
 // }}}
 
 // helpers {{{
+/// One frame of the keys' pan, asking for the next while it lasts. It ends once it comes to rest,
+/// once anything else moves the chart, or once the chart is gone.
+fn ease(
+    pan: StoredValue<pan::Pan, LocalStorage>,
+    viewport: RwSignal<Option<Viewport>>,
+    bounds: Signal<Bounds>,
+) {
+    let (Some(vp), Some(b)) = (viewport.try_get_untracked(), bounds.try_get_untracked()) else {
+        return;
+    };
+    let mut vp = vp.unwrap_or_default();
+    let now = js_sys::Date::now();
+    let Some(Some(to)) = pan.try_update_value(|p| p.step(now, (vp.scroll_x, vp.scroll_y))) else {
+        return;
+    };
+    (vp.scroll_x, vp.scroll_y) = to;
+    vp.scroll(0.0, 0.0, b);
+    viewport.set(Some(vp));
+    let running = pan.try_update_value(|p| {
+        p.placed((vp.scroll_x, vp.scroll_y));
+        p.running()
+    });
+    if running == Some(true) {
+        request_animation_frame(move || ease(pan, viewport, bounds));
+    }
+}
+
+/// The system asks for as little movement as can be
+fn reduced_motion() -> bool {
+    web_sys::window()
+        .and_then(|w| {
+            w.match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|m| m.matches())
+}
+
 fn day_shift(viewport: RwSignal<Option<Viewport>>, x: f64, grabbed: f64) -> i32 {
     (viewport
         .get_untracked()
