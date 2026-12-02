@@ -716,7 +716,7 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
    does, and the bar at its end is what is dragged */
 .draftcard-shape.delay .draftcard-days { right: -1.5px; }
 .draftcard-shape.delay .draftcard-daycount, .draftcard-shape.delay .draftcard-daycount:hover, .draftcard-shape.delay .draftcard-days.held .draftcard-daycount { padding: 0; gap: 8px; background: none; border: 0; border-radius: 0; color: #bbb; }
-.draftcard-shape.delay .draftcard-daycount span { padding: 0 4px; background: var(--card); }
+.draftcard-shape.delay .draftcard-daycount > span:not(.keybadge) { padding: 0 4px; background: var(--card); }
 .draftcard-shape.delay .draftcard-daycount i, .draftcard-shape.delay .draftcard-daycount:hover i, .draftcard-shape.delay .draftcard-days.held .draftcard-daycount i { width: 0; background: none; border-radius: 0; border-right: 1.5px dashed #8a8a8a; }
 .draftcard-shape.delay .draftcard-daycount:hover, .draftcard-shape.delay .draftcard-days.held .draftcard-daycount { color: #fff; }
 .draftcard-shape.delay .draftcard-daycount:hover i, .draftcard-shape.delay .draftcard-days.held .draftcard-daycount i { border-right: 2.5px solid var(--accent); }

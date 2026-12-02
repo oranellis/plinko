@@ -12,8 +12,9 @@ use wasm_bindgen::JsCast;
 use crate::model::NodeKind;
 use crate::{
     draft::{Draft, Pick},
+    edit_keys::EDIT_KEYS,
     model,
-    ui::use_sync,
+    ui::{KeyBadge, use_sync},
 };
 // }}}
 
@@ -314,7 +315,9 @@ pub fn Card(
                     on:pointermove=moved
                     on:pointerup=up
                     on:pointercancel=cancelled
-                ></button>
+                >
+                    <KeyBadge key=if pick == Pick::After { "f" } else { "d" } of=&EDIT_KEYS />
+                </button>
         }
     };
 
@@ -335,7 +338,9 @@ pub fn Card(
                                 on:pointermove=moved
                                 on:pointerup=up
                                 on:pointercancel=cancelled
-                            ></button>
+                            >
+                                <KeyBadge key="g" of=&EDIT_KEYS />
+                            </button>
                         <Show when=move || days().is_some()>
                             <div class="draftcard-days" class:held=move || held.with(|h| h.is_some_and(|h| h.grab == Grab::Days))>
                                 <Show
@@ -353,6 +358,7 @@ pub fn Card(
                                         >
                                             <span>{move || format!("{}d", days().unwrap_or(0))}</span>
                                             <i></i>
+                                            <KeyBadge key="l" of=&EDIT_KEYS />
                                         </button>
                                         // a box a day while dragged: added ones lit, removed ones empty
                                         {move || held.get().filter(|h| h.grab == Grab::Days && h.dragged()).map(|h| {
