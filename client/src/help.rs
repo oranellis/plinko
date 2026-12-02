@@ -12,6 +12,8 @@ use crate::{
     icons::{Icon, IconKind},
     keyscope::{Binding, Keyed, Table, doc},
     nav::Route,
+    people::PEOPLE_KEYS,
+    person::PERSON_KEYS,
     plan::{ADD_KEYS, LIST_KEYS, MOVING_KEYS, PLAN_KEYS, TAB_KEYS},
     plans::PLANS_KEYS,
     ui::{Modal, window_listener},
@@ -109,6 +111,20 @@ const PAGES: &[Page] = &[
         &[(
             "Plans",
             &[(None, "On the page", &[Keys::Table(&PLANS_KEYS)])],
+        )],
+    ),
+    (
+        "People",
+        &[(
+            "People",
+            &[
+                (None, "On the page", &[Keys::Table(&PEOPLE_KEYS)]),
+                (
+                    Some((IconKind::Person, "")),
+                    "In a person's window",
+                    &[Keys::Table(&PERSON_KEYS)],
+                ),
+            ],
         )],
     ),
     (
@@ -261,6 +277,7 @@ fn page_of(route: Route) -> usize {
     let title = match route {
         Route::Home => "Home",
         Route::Plans => "Plans",
+        Route::People => "People",
         Route::Plan(..) | Route::AllPlans => "Plan view",
         _ => "Anywhere",
     };

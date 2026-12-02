@@ -17,11 +17,12 @@ use crate::{
     format::{self, use_preferences},
     gantt::{draw::paint_pie, pen::Pen, scene::Load as PieLoad},
     icons::IconKind,
+    keyscope::{Action, Binding, Table, doc},
     mine::{MyTask, use_tasks_of},
     nav::{Availability, PlanTab, Reveal, Route, navigate},
     people::{FormMode, PersonForm},
     popup::{Popup, use_open_popup},
-    ui::{IconButton, Modal, use_sync, use_today},
+    ui::{IconButton, KeyBadge, KeyLabel, Modal, use_sync, use_today},
     views::{ViewOptions, open_view},
 };
 // }}}
@@ -390,6 +391,97 @@ pub fn PersonButton(id: Uuid, #[prop(into)] name: String) -> impl IntoView {
 // }}}
 
 // PersonView {{{
+#[derive(Clone, Copy)]
+pub struct PersonKeys {
+    who: Uuid,
+    sync: crate::sync::Sync,
+    editing: RwSignal<Option<FormMode>>,
+    removing: RwSignal<bool>,
+    close: Callback<()>,
+    open_popup: Callback<Popup>,
+}
+
+impl PersonKeys {
+    /// Whether it is you, and whether you are an admin
+    fn you(&self) -> (bool, bool) {
+        self.sync
+            .me
+            .with_untracked(|m| m.as_ref().map(|m| (m.id == self.who, m.admin)))
+            .unwrap_or_default()
+    }
+}
+
+pub static PERSON_KEYS: Table<PersonKeys> = Table {
+    name: "A person",
+    rows: &[
+        Binding {
+            keys: &["e"],
+            also: &[],
+            about: "Edit their details, or for you, your preferences",
+            action: Action::Run(|k, _| match k.you() {
+                (true, _) => {
+                    navigate(Route::Preferences);
+                    k.close.run(());
+                    true
+                }
+                (false, true) => {
+                    k.editing.set(Some(FormMode::Details));
+                    true
+                }
+                _ => false,
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["p"],
+            also: &[],
+            about: "Set their password (an admin)",
+            action: Action::Run(|k, _| {
+                let may = k.you() == (false, true);
+                if may {
+                    k.editing.set(Some(FormMode::Password));
+                }
+                may
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["h"],
+            also: &[],
+            about: "Edit their hours, yours, or as an admin anyone's",
+            action: Action::Run(|k, _| {
+                let (you, admin) = k.you();
+                if you || admin {
+                    k.open_popup.run(Popup::Hours(Availability::User(k.who)));
+                }
+                you || admin
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["delete"],
+            also: &[],
+            about: "Remove them, pressed twice (an admin)",
+            action: Action::Run(|k, _| {
+                if k.you() != (false, true) {
+                    return false;
+                }
+                if !k.removing.get_untracked() {
+                    k.removing.set(true);
+                } else {
+                    k.sync.send(TenantUpdateType::User(Crud::Remove(k.who)));
+                    k.close.run(());
+                }
+                true
+            }),
+            inherit: false,
+        },
+        doc(&["escape"], "Close it"),
+    ],
+    parent: None,
+    leave: None,
+};
+
 #[component]
 pub fn PersonView(
     who: Uuid,
@@ -428,6 +520,19 @@ pub fn PersonView(
     });
     let editing = RwSignal::new(None::<FormMode>);
     let removing = RwSignal::new(false);
+    // its keys are the window's; on the people page the page has its own
+    if let Some(close) = on_close {
+        let keys = PersonKeys {
+            who,
+            sync,
+            editing,
+            removing,
+            close,
+            open_popup: use_open_popup(),
+        };
+        crate::keyscope::listen_page(keys, |_| Some(&PERSON_KEYS));
+    }
+    let windowed = on_close.is_some();
     view! {
         <Show when=move || profile.with(Option::is_some) fallback=|| view! { <p class="small">"This person is no longer here."</p> }>
             <div class="person" class:inwindow=on_close.is_some()>
@@ -451,7 +556,7 @@ pub fn PersonView(
                     {on_close.map(|close| view! { <IconButton kind=IconKind::Close label="Close" on_click=close /> })}
                 </header>
                 <Booked who=who />
-                <HoursStrip who=who editable=Signal::derive(can_edit) />
+                <HoursStrip who=who editable=Signal::derive(can_edit) keyed=windowed />
                 <TagsPart who=who admin=Signal::derive(admin) />
                 // your own details are in your preferences, so the card at the top of the people
                 // page has nothing to add, and your window points there
@@ -459,15 +564,15 @@ pub fn PersonView(
                     <footer class="person-actions">
                         {move || if yours() {
                             view! {
-                                <button type="button" on:click=move |_| navigate(Route::Preferences)>"Preferences"</button>
+                                <button type="button" on:click=move |_| navigate(Route::Preferences)><KeyLabel text="Preferences" key='e' /></button>
                             }.into_any()
                         } else {
                             view! {
-                                <button type="button" on:click=move |_| editing.set(Some(FormMode::Details))>"Edit details"</button>
+                                <button type="button" on:click=move |_| editing.set(Some(FormMode::Details))><KeyLabel text="Edit details" key='E' /></button>
                             }.into_any()
                         }}
                         <Show when=move || admin() && !yours()>
-                            <button type="button" on:click=move |_| editing.set(Some(FormMode::Password))>"Set password"</button>
+                            <button type="button" on:click=move |_| editing.set(Some(FormMode::Password))><KeyLabel text="Set password" key='p' /></button>
                             <button
                                 type="button"
                                 class="danger"
@@ -484,6 +589,7 @@ pub fn PersonView(
                                 on:mouseleave=move |_| removing.set(false)
                             >
                                 {move || if removing.get() { "Click again to remove" } else { "Remove" }}
+                                {windowed.then(|| view! { <KeyBadge key="delete" of=&PERSON_KEYS /> })}
                             </button>
                         </Show>
                     </footer>
@@ -688,7 +794,12 @@ fn Booked(who: Uuid) -> impl IntoView {
 
 // HoursStrip {{{
 #[component]
-fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
+fn HoursStrip(
+    who: Uuid,
+    editable: Signal<bool>,
+    /// Whether h opens them, as it does in a person's window
+    keyed: bool,
+) -> impl IntoView {
     let open_popup = use_open_popup();
     let sync = use_sync();
     let today = use_today();
@@ -721,6 +832,7 @@ fn HoursStrip(who: Uuid, editable: Signal<bool>) -> impl IntoView {
                 title=move || if editable.get() { "Edit the hours" } else { "" }
                 on:click=move |_| open_popup.run(Popup::Hours(Availability::User(who)))
             >
+                {keyed.then(|| view! { <KeyBadge key="h" of=&PERSON_KEYS lit=editable /> })}
                 {move || days.get().into_iter().enumerate().map(|(i, (d, hours, rule))| {
                     let weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
                     view! {

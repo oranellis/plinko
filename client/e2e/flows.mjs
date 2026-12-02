@@ -174,6 +174,16 @@ await k.keyboard.press("3"); await sleep(500);
 expect(await k.evaluate(() => location.hash.endsWith("/settings")), "3 shows the plan's settings");
 await k.keyboard.press("1"); await sleep(500);
 expect(await k.evaluate(() => location.hash.endsWith("/gantt")), "1 goes back to the chart");
+// people: u makes a user, and in someone's window h opens their hours
+const windows = () => k.evaluate(() => [...document.querySelectorAll(".modal")].map((m) => m.getAttribute("aria-label")));
+await k.goto(`${base}/#/people`); await sleep(800);
+await k.keyboard.press("u"); await sleep(300);
+expect((await windows()).includes("New User"), "u opens a new user");
+await k.keyboard.press("Escape"); await sleep(300);
+await k.keyboard.press("j"); await k.keyboard.press("Enter"); await sleep(400);
+await k.keyboard.press("h"); await sleep(400);
+expect((await windows()).length === 2 && (await windows())[1].startsWith("Hours of"), "j and enter open someone, and h their hours");
+await k.keyboard.press("Escape"); await k.keyboard.press("Escape"); await sleep(300);
 
 console.log("errors:", errors);
 await browser.close();

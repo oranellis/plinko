@@ -22,12 +22,13 @@ use uuid::Uuid;
 use crate::{
     api,
     icons::IconKind,
+    keyscope::{Action, Binding, Table, doc},
     nav::{Availability, Route},
     person::{
         AHEAD, Face, FaceButton, HourCells, PersonView, busy, hours_from, use_load, use_open_person,
     },
     popup::{Popup, use_open_popup},
-    ui::{Actions, Block, Field, IconButton, Modal, Select, Text, use_sync, use_today},
+    ui::{Actions, Block, Field, IconButton, KeyLabel, Modal, Select, Text, use_sync, use_today},
 };
 // }}}
 
@@ -145,6 +146,17 @@ pub fn People() -> impl IntoView {
     let editing_group = RwSignal::new(None::<Option<Uuid>>);
     let editing_tag = RwSignal::new(None::<Option<Uuid>>);
     let (held, over) = drag_into_groups(admin);
+    // the arrows step into a group or tag's faces, so h j k l go between the boxes
+    crate::ui::arrows_between(".people .personcard, .people .board .box");
+    crate::keyscope::listen_page(
+        PeopleKeys {
+            admin,
+            adding,
+            editing_group,
+            editing_tag,
+        },
+        |_| Some(&PEOPLE_KEYS),
+    );
     view! {
         <div class="people">
             <h1>"People"</h1>
@@ -158,7 +170,7 @@ pub fn People() -> impl IntoView {
                 <div class="bar">
                     <h2>"Everyone"</h2>
                     <Show when=move || admin.get()>
-                        <button type="button" class="primary" on:click=move |_| adding.set(true)>"New User"</button>
+                        <button type="button" class="primary" on:click=move |_| adding.set(true)><KeyLabel text="New User" key='U' /></button>
                     </Show>
                 </div>
                 <ul class="personcards" on:pointerdown=move |ev| grab(&ev, held, admin)>
@@ -172,7 +184,7 @@ pub fn People() -> impl IntoView {
                 <div class="bar">
                     <h2>"Groups"</h2>
                     <Show when=move || admin.get()>
-                        <button type="button" on:click=move |_| editing_group.set(Some(None))>"New Group"</button>
+                        <button type="button" on:click=move |_| editing_group.set(Some(None))><KeyLabel text="New Group" key='G' /></button>
                     </Show>
                 </div>
                 <p class="small">"Teams, which can sit inside one another. Everyone in a group is also in the groups around it."</p>
@@ -191,7 +203,7 @@ pub fn People() -> impl IntoView {
                 <div class="bar">
                     <h2>"Tags"</h2>
                     <Show when=move || admin.get()>
-                        <button type="button" on:click=move |_| editing_tag.set(Some(None))>"New Tag"</button>
+                        <button type="button" on:click=move |_| editing_tag.set(Some(None))><KeyLabel text="New Tag" key='T' /></button>
                     </Show>
                 </div>
                 <p class="small">"What people can do. A task can ask for anyone with some tags, from a group or from everyone in its plan."</p>
@@ -543,6 +555,61 @@ fn remove_tag(sync: crate::sync::Sync, id: Uuid) {
             .set(Some(format!("{n} tasks ask for this tag, so it stays"))),
     }
 }
+// }}}
+
+// keys {{{
+#[derive(Clone, Copy)]
+pub struct PeopleKeys {
+    admin: Signal<bool>,
+    adding: RwSignal<bool>,
+    editing_group: RwSignal<Option<Option<Uuid>>>,
+    editing_tag: RwSignal<Option<Option<Uuid>>>,
+}
+
+/// What an admin makes new
+fn make(k: &PeopleKeys, new: impl FnOnce(&PeopleKeys)) -> bool {
+    let admin = k.admin.get_untracked();
+    if admin {
+        new(k);
+    }
+    admin
+}
+
+pub static PEOPLE_KEYS: Table<PeopleKeys> = Table {
+    name: "People",
+    rows: &[
+        doc(&["enter"], "Open the person whose card has focus"),
+        doc(
+            &["→", "↓"],
+            "On a group or a tag, go along its faces, and back with ← and ↑",
+        ),
+        doc(&["e"], "Edit the group or tag with focus"),
+        doc(&["delete"], "Remove the group or tag with focus"),
+        Binding {
+            keys: &["u"],
+            also: &[],
+            about: "A new user",
+            action: Action::Run(|k, _| make(k, |k| k.adding.set(true))),
+            inherit: false,
+        },
+        Binding {
+            keys: &["g"],
+            also: &[],
+            about: "A new group",
+            action: Action::Run(|k, _| make(k, |k| k.editing_group.set(Some(None)))),
+            inherit: false,
+        },
+        Binding {
+            keys: &["t"],
+            also: &[],
+            about: "A new tag",
+            action: Action::Run(|k, _| make(k, |k| k.editing_tag.set(Some(None)))),
+            inherit: false,
+        },
+    ],
+    parent: None,
+    leave: None,
+};
 // }}}
 
 // PersonCard {{{

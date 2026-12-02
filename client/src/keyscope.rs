@@ -352,11 +352,12 @@ impl<C> Keyed for Table<C> {
     }
 }
 
-/// Gives a page's keys to `table`, the one in use now, while nothing but the page's own modes is
-/// above it
+/// Gives the keys to `table`, the one in use now, while the scope this is made in is on top: for
+/// a page, while nothing but its own modes is above it, and for a window, while it is the topmost
 pub fn listen_page<C: 'static>(on: C, table: impl Fn(&C) -> Option<&'static Table<C>> + 'static) {
+    let scope = current();
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        let Some(name) = page_key(&ev) else {
+        let Some(name) = scope_key(&ev, scope) else {
             return;
         };
         if table(&on).is_some_and(|t| t.run(&on, &name)) {
@@ -449,7 +450,12 @@ pub fn key_name(key: &str) -> String {
 /// not held with a modifier (those are the browser's) but for ctrl+enter, not a letter held with
 /// shift (the chart's), and not one a focused button takes itself
 pub fn page_key(ev: &web_sys::KeyboardEvent) -> Option<String> {
-    if ev.default_prevented() || !page_keys() {
+    scope_key(ev, PAGE)
+}
+
+/// As `page_key`, for the keys of `scope`
+fn scope_key(ev: &web_sys::KeyboardEvent, scope: Scope) -> Option<String> {
+    if ev.default_prevented() || !scope.on_top() {
         return None;
     }
     let name = key_name(&ev.key());
