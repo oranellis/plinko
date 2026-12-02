@@ -19,7 +19,7 @@ use plinko::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{Collection, NewTask, TaskPatch, Worker},
+        task::{Allocation, Collection, NewTask, TaskPatch, Worker},
     },
     planner::resources::{tag::NewTag, target::NewTarget, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
@@ -189,7 +189,11 @@ fn make(seed: u64, plans: usize, total: usize, dates: &HashMap<Uuid, TimeConstra
                 duration: Some(1 + random.below(6) as u32),
                 time_constraint: dates.get(&task).copied().map(Into::into),
                 dependencies: Some(on),
-                allocations: Some(HashMap::from([(worker, hours)])),
+                allocations: Some(vec![Allocation {
+                    id: Uuid::from_u128(task.as_u128() ^ 1),
+                    worker,
+                    hours,
+                }]),
                 ..Default::default()
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));
@@ -266,7 +270,7 @@ fn export(world: &Made, state: &plinko::scheduler::state::TenantVolatileState, p
             nodes.join(",")
         };
         for (id, t) in plan.tasks() {
-            let (worker, hours) = t.allocations().iter().next().unwrap();
+            let Allocation { worker, hours, .. } = &t.allocations()[0];
             let who = match worker {
                 Worker::User(u) => format!("\"user\":{}", person(u)),
                 Worker::Collection(c) => {

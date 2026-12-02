@@ -21,7 +21,7 @@ use crate::{
     },
     planner::{
         items::task::{Assignee, Collection, Status, Worker},
-        plan::Plan,
+        plan::{DefaultWorker, Plan},
         plan_update::PlanUpdate,
         resources::{tag::Tag, user::NewPlanUser},
     },
@@ -549,16 +549,29 @@ impl Tenant {
         let was = plan.tasks().get(&patch.id).map(|t| t.allocations());
         let unchanged = was.is_some_and(|was| {
             was.len() == asked.len()
-                && asked
-                    .keys()
-                    .all(|w| was.contains_key(&w.clone().normalised()))
+                && asked.iter().all(|a| {
+                    was.iter()
+                        .any(|w| w.worker == a.worker.clone().normalised())
+                })
         });
         if unchanged {
             return Ok(());
         }
-        match self.staffable(plan, asked.keys()) {
+        match self.staffable(plan, asked.iter().map(|a| &a.worker)) {
             true => Ok(()),
             false => Err(PlinkoError::NotEnoughPeople(patch.id)),
+        }
+    }
+
+    /// What a worker asks for that the tenant does not have
+    fn missing_for(&self, worker: &Worker) -> Option<Uuid> {
+        match worker {
+            Worker::Collection(c) => c
+                .group
+                .filter(|g| !self.user_groups.contains_key(g))
+                .or_else(|| c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()),
+            Worker::User(id) => Some(*id).filter(|id| !self.users.contains_key(id)),
+            Worker::Placeholder => None,
         }
     }
 
@@ -576,22 +589,16 @@ impl Tenant {
                     })
                     .next();
                 // what a collection asks for is the tenant's
-                let workers = patch.allocations.iter().flat_map(|a| a.keys());
+                let workers = patch.allocations.iter().flatten().map(|a| &a.worker);
                 let missing_collection = workers
                     .filter(|_| !self.logged)
-                    .filter_map(|w| match w {
-                        Worker::Collection(c) => c
-                            .group
-                            .filter(|g| !self.user_groups.contains_key(g))
-                            .or_else(|| {
-                                c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()
-                            }),
-                        Worker::User(id) => Some(*id).filter(|id| !self.users.contains_key(id)),
-                        Worker::Placeholder => None,
-                    })
-                    .next();
+                    .find_map(|w| self.missing_for(w));
                 missing_person.or(missing_collection)
             }
+            PlanUpdate::SchedulerData(patch) => match &patch.default_worker {
+                Some(DefaultWorker::Chosen(w)) if !self.logged => self.missing_for(w),
+                _ => None,
+            },
             _ => None,
         };
         missing.map_or(Ok(()), |id| Err(PlinkoError::ItemDoesNotExist(id)))
@@ -687,16 +694,16 @@ impl Tenant {
             .and_then(|s| s.plans.get(plan))
             .and_then(|p| p.tasks.get(&patch.id));
         // the schedule can be from before the workers changed, so only those still asked for
-        let asked: Vec<Worker> = match (&patch.allocations, task) {
-            (Some(asked), _) => asked.keys().cloned().map(Worker::normalised).collect(),
-            (None, Some(task)) => task.allocations().keys().cloned().collect(),
+        let asked: Vec<Uuid> = match (&patch.allocations, task) {
+            (Some(asked), _) => asked.iter().map(|a| a.id).collect(),
+            (None, Some(task)) => task.allocations().iter().map(|a| a.id).collect(),
             (None, None) => Vec::new(),
         };
-        let recorded: HashMap<Worker, Assignee> = scheduled
+        let recorded: HashMap<Uuid, Assignee> = scheduled
             .into_iter()
             .flat_map(|s| &s.workers)
-            .filter(|(worker, _)| asked.contains(worker))
-            .map(|(worker, who)| (worker.clone(), *who))
+            .filter(|(id, _)| asked.contains(id))
+            .map(|(id, who)| (*id, *who))
             .collect();
         if !recorded.is_empty() {
             patch.actual_workers = Some(recorded);

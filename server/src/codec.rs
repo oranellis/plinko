@@ -1,5 +1,5 @@
-//! Wire and storage format: MessagePack with field names, and with non-string map keys, which
-//! `HashMap<Worker, Workload>` needs.
+//! Wire and storage format: MessagePack with field names, and with non-string map keys, as ids
+//! and `Assignee`s are.
 
 // modules {{{
 use serde::{Serialize, de::DeserializeOwned};
@@ -20,7 +20,6 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> PlinkoResult<T> {
 // tests {{{
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use chrono::NaiveDate;
     use uuid::Uuid;
@@ -29,17 +28,17 @@ mod tests {
     use crate::{
         availability::workload::Workload,
         common::{crud::Crud, short_id::ShortId},
-        planner::items::task::{TaskPatch, Worker},
+        planner::items::task::{Allocation, TaskPatch, Worker},
     };
 
     fn patch() -> TaskPatch {
         TaskPatch {
             id: Uuid::new_v4(),
             duration: Some(3),
-            allocations: Some(HashMap::from([
-                (Worker::Placeholder, Workload::new_const(4)),
-                (Worker::User(Uuid::new_v4()), Workload::new_const(8)),
-            ])),
+            allocations: Some(vec![
+                Allocation::new(Worker::Placeholder, 4),
+                Allocation::new(Worker::User(Uuid::new_v4()), 8),
+            ]),
             ..Default::default()
         }
     }

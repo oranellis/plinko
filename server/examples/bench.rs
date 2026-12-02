@@ -2,7 +2,7 @@
 //! The login of the saved tenant is root@localhost with the password password123.
 
 // modules {{{
-use std::{collections::HashMap, time::Instant};
+use std::time::Instant;
 
 use chrono::{DateTime, NaiveDate};
 use plinko::{
@@ -17,7 +17,7 @@ use plinko::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{Collection, NewTask, TaskPatch, Worker},
+        task::{Allocation, Collection, NewTask, TaskPatch, Worker},
     },
     planner::resources::{tag::NewTag, target::NewTarget, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
@@ -181,7 +181,11 @@ fn main() {
                 duration: Some(duration),
                 time_constraint: constraint.map(Into::into),
                 dependencies: Some(on),
-                allocations: Some(HashMap::from([(worker, hours)])),
+                allocations: Some(vec![Allocation {
+                    id: Uuid::from_u128(id.as_u128() ^ 1),
+                    worker,
+                    hours,
+                }]),
                 ..Default::default()
             };
             send(&mut tenant, PlanUpdate::Task(Crud::Update(patch)));

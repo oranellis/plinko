@@ -816,8 +816,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
             None => {}
         }
     });
-    let open_row = RwSignal::new(None::<usize>);
-    let collect = RwSignal::new(false);
+    let choosing = RwSignal::new(None::<crate::editor::Choosing>);
     let affine = crate::editor::AffinityKeys::new(mode);
     let keys = EditKeys {
         sync,
@@ -832,8 +831,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         item: bar_of.into(),
         also: also.into(),
         mode,
-        open_row,
-        collect,
+        choosing,
         affine,
         searching,
         jump,
@@ -1248,7 +1246,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
                         let task = workers_card.get().filter(|_| shown_tab.get() == PlanTab::Gantt);
-                        task.and_then(|_| session.plan()).map(|plan| view! { <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine /> })
+                        task.and_then(|_| session.plan()).map(|plan| view! { <WorkersWindow plan=plan draft=draft mode=mode choosing=choosing affine=affine /> })
                     }}
                     </div>
                     <Show when=move || shown_tab.get() == PlanTab::Gantt>

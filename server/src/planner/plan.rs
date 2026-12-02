@@ -89,9 +89,12 @@ impl Plan {
         self.public
     }
 
-    /// Someone leaving the plan leaves their work to placeholders, as do the days they were
-    /// recorded working it; a task already asking for a placeholder keeps its own
+    /// Someone leaving the plan leaves their work to placeholders, records and all, and a plan
+    /// that gave them new tasks gives placeholders instead
     fn unassign(&mut self, user: Uuid) {
+        if self.scheduler_data.default_worker == DefaultWorker::Chosen(Worker::User(user)) {
+            self.scheduler_data.default_worker = DefaultWorker::Placeholder;
+        }
         let mut ids: Vec<Uuid> = self.tasks.keys().copied().collect();
         ids.sort();
         for id in ids {
@@ -221,10 +224,6 @@ impl Plan {
         item.workers()
             .iter()
             .try_for_each(|w| self.ensure_worker_exists(w))?;
-        let asked = item.workers();
-        if item.recorded_workers().iter().any(|w| !asked.contains(w)) {
-            return Err(PlinkoError::UnknownWorkerSlot(id));
-        }
         for affinity in item.affinities() {
             if !self.affinities.contains_key(&affinity) {
                 return Err(PlinkoError::ItemDoesNotExist(affinity));
@@ -276,15 +275,15 @@ impl Plan {
     pub(super) fn worker_in_use(&self, worker: Worker) -> bool {
         self.tasks
             .values()
-            .any(|t| t.allocations().contains_key(&worker))
+            .any(|t| t.allocations().iter().any(|a| a.worker == worker))
     }
 
     /// A task asks for a collection that `matches`
     pub(crate) fn collection_in_use(&self, matches: impl Fn(&Collection) -> bool) -> bool {
         self.tasks.values().any(|t| {
             t.allocations()
-                .keys()
-                .any(|w| matches!(w, Worker::Collection(c) if matches(c)))
+                .iter()
+                .any(|a| matches!(&a.worker, Worker::Collection(c) if matches(c)))
         })
     }
 
@@ -409,6 +408,9 @@ impl Plan {
             PlanUpdate::SchedulerData(patch) => {
                 let mut next = self.scheduler_data.clone();
                 next.apply_patch(patch)?;
+                if let DefaultWorker::Chosen(worker) = &next.default_worker {
+                    self.ensure_worker_exists(worker)?;
+                }
                 if next.defaults_grow(&self.scheduler_data) {
                     self.check_defaults(&next)?;
                 }
@@ -495,6 +497,21 @@ pub struct PlanSchedulerData {
     default_dependents: Vec<PlanNode>,
     /// Where items added at the top level go
     default_group: Option<Uuid>,
+    /// Who a new task asks for
+    // TODO(migrate): drop the default once the stored data is saved with it
+    #[serde(default)]
+    default_worker: DefaultWorker,
+}
+
+/// Who a new task asks for, at 4 hours a day
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum DefaultWorker {
+    /// Whoever makes it, when they are in the plan, and otherwise a placeholder
+    #[default]
+    Creator,
+    Placeholder,
+    /// A person in the plan, or a collection
+    Chosen(Worker),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -516,6 +533,10 @@ impl PlanSchedulerData {
 
     pub fn default_group(&self) -> Option<Uuid> {
         self.default_group
+    }
+
+    pub fn default_worker(&self) -> &DefaultWorker {
+        &self.default_worker
     }
 
     pub fn default_parent(&self) -> Parent {
@@ -544,6 +565,13 @@ impl Patchable<PlanSchedulerDataPatch> for PlanSchedulerData {
             nodes.into_iter().filter(|n| seen.insert(*n)).collect()
         };
         crate::traits::patch::take!(self, patch; default_dependencies => unique, default_dependents => unique, default_group);
+        if let Some(worker) = patch.default_worker {
+            self.default_worker = match worker {
+                DefaultWorker::Chosen(Worker::Placeholder) => DefaultWorker::Placeholder,
+                DefaultWorker::Chosen(w) => DefaultWorker::Chosen(w.normalised()),
+                other => other,
+            };
+        }
         Ok(())
     }
 }
@@ -563,5 +591,7 @@ pub struct PlanSchedulerDataPatch {
         with = "double_option"
     )]
     pub default_group: Option<Option<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_worker: Option<DefaultWorker>,
 }
 // }}}

@@ -25,7 +25,9 @@ use plinko::{
         parent::Parent,
         plan_buffer::{NewPlanBuffer, PlanBufferPatch},
         plan_delay::{NewPlanDelay, PlanDelayPatch},
-        task::{Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{
+            Allocation, Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker,
+        },
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
     planner::resources::{
@@ -180,9 +182,12 @@ impl World {
             parent,
         };
         self.plan_update(PlanUpdate::Task(Crud::Add(new)));
-        let allocations: HashMap<Worker, Workload> = who
+        let allocations: Vec<Allocation> = who
             .iter()
-            .map(|(w, hours)| (w.clone(), h(*hours)))
+            .map(|(w, hours)| Allocation {
+                id: self.id(),
+                ..Allocation::new(w.clone(), *hours)
+            })
             .collect();
         self.patch(id, |p| {
             p.duration = Some(duration);
@@ -318,6 +323,13 @@ impl World {
         id
     }
 
+    /// The id of the task's allocation asking for `worker`
+    fn slot(&self, task: Uuid, worker: &Worker) -> Uuid {
+        self.tenant.plans()[&self.plan].tasks()[&task]
+            .allocation_of(worker)
+            .unwrap()
+    }
+
     fn solve(&mut self) -> PlanVolatileState {
         let mut state = solve(&mut self.tenant, &Hints::default()).state;
         state.plans.remove(&self.plan).expect("the plan is solved")
@@ -376,7 +388,10 @@ fn a_task_works_its_duration_in_days() {
         [(d(1), 8), (d(2), 8), (d(3), 8)]
     );
     let workers = &state.tasks[&task].workers;
-    assert_eq!(workers[&user(alice)], Assignee::User(alice));
+    assert_eq!(
+        workers[&world.slot(task, &user(alice))],
+        Assignee::User(alice)
+    );
     assert!(state.unscheduled.is_empty());
 }
 // }}}
@@ -789,7 +804,7 @@ fn nobody_works_a_task_twice() {
         state.unscheduled[&node(twice)],
         UnscheduledReason::NotEnoughPeople
     );
-    let who = |task: Uuid, worker: Worker| state.tasks[&task].workers[&worker];
+    let who = |task: Uuid, worker: Worker| state.tasks[&task].workers[&world.slot(task, &worker)];
     assert_eq!(who(shared, tagged(either)), Assignee::User(bob));
     assert_eq!(who(wide, tagged(only_alice)), Assignee::User(alice));
     assert_eq!(who(wide, tagged(either)), Assignee::User(bob));
@@ -811,7 +826,7 @@ fn workers_that_cannot_be_filled_still_take_new_hours() {
             allocations: Some(
                 workers
                     .iter()
-                    .map(|(w, hours)| (w.clone(), h(*hours)))
+                    .map(|(w, hours)| Allocation::new(w.clone(), *hours))
                     .collect(),
             ),
             ..Default::default()
@@ -849,7 +864,7 @@ fn tags_and_groups_pick_whoever_finishes_first() {
     let by_tag = world.task(1, &[(tagged(tag), 8)], &[]);
     let state = world.solve();
     assert_eq!(
-        state.tasks[&by_tag].workers[&tagged(tag)],
+        state.tasks[&by_tag].workers[&world.slot(by_tag, &tagged(tag))],
         Assignee::User(bob)
     );
     assert_eq!(span(&state, by_tag), (d(1), d(2)));
@@ -865,7 +880,7 @@ fn tags_and_groups_pick_whoever_finishes_first() {
     world.apply(TenantUpdateType::UserGroup(Crud::Add(new)));
     let by_group = world.task(1, &[(grouped(group), 8)], &[]);
     let state = world.solve();
-    let picked = state.tasks[&by_group].workers[&grouped(group)];
+    let picked = state.tasks[&by_group].workers[&world.slot(by_group, &grouped(group))];
     assert_eq!(picked, Assignee::User(carol));
 }
 // }}}
@@ -876,8 +891,9 @@ fn recorded_workers_replace_the_named_user() {
     let mut world = World::new();
     let (alice, bob) = (world.user(), world.user());
     let task = world.task(1, &[(user(alice), 8)], &[]);
+    let slot = world.slot(task, &user(alice));
     world.patch(task, |p| {
-        p.actual_workers = Some(HashMap::from([(user(alice), Assignee::User(bob))]));
+        p.actual_workers = Some(HashMap::from([(slot, Assignee::User(bob))]));
     });
     // not started, so who was recorded does not count yet
     let state = world.solve();

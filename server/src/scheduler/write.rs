@@ -246,7 +246,7 @@ impl Writer<'_> {
                 RowKey::User(user) => Assignee::User(user),
                 RowKey::Plan(_) | RowKey::Full => Assignee::Placeholder,
             };
-            state.workers.insert(slot.worker.clone(), who);
+            state.workers.insert(slot.id, who);
             if slot.hours == 0 {
                 continue;
             }

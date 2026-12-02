@@ -1,7 +1,6 @@
 // modules {{{
 use chrono::{DateTime, NaiveDate, Utc};
 use plinko::{
-    availability::workload::Workload,
     codec,
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
@@ -11,7 +10,7 @@ use plinko::{
     planner::items::{
         dependency::PlanNode,
         parent::Parent,
-        task::{NewTask, TaskPatch, Worker},
+        task::{Allocation, NewTask, TaskPatch, Worker},
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler,
@@ -212,7 +211,7 @@ fn a_refused_update_of_any_kind_changes_nothing() {
         }),
         task(TaskPatch {
             id: a,
-            allocations: Some([(Worker::User(ghost), Workload::new_const(8))].into()),
+            allocations: Some(vec![Allocation::new(Worker::User(ghost), 8)]),
             ..Default::default()
         }),
         in_plan(PlanUpdate::Task(Crud::Remove(a))),
@@ -279,7 +278,7 @@ fn add_task(
     let patch = TaskPatch {
         id,
         duration: Some(days),
-        allocations: Some([(Worker::User(who), Workload::new_const(8))].into()),
+        allocations: Some(vec![Allocation::new(Worker::User(who), 8)]),
         ..Default::default()
     };
     send(tenant, seq, PlanUpdate::Task(Crud::Update(patch)))

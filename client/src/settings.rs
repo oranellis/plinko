@@ -11,7 +11,11 @@ use plinko::{
         target::{NewTarget, TargetPatch},
         user::NewPlanUser,
     },
-    planner::{items::dependency::PlanNode, plan::PlanSchedulerDataPatch, plan_update::PlanUpdate},
+    planner::{
+        items::{dependency::PlanNode, task::Worker},
+        plan::{DefaultWorker, PlanSchedulerDataPatch},
+        plan_update::PlanUpdate,
+    },
 };
 use uuid::Uuid;
 
@@ -363,6 +367,7 @@ fn Defaults(plan: ShortId) -> impl IntoView {
         }
     };
     view! {
+        <DefaultWorkerField plan=plan />
         <Field label="New items go in">
             <Picker value=group choices=groups on_change=pick_group placeholder="The top level" />
         </Field>
@@ -372,6 +377,96 @@ fn Defaults(plan: ShortId) -> impl IntoView {
             "Items added there take these links in order, leaving out any "
             "that would make a loop."
         </p>
+    }
+}
+// }}}
+
+// DefaultWorkerField {{{
+/// Who a new task asks for: whoever makes it, a placeholder, a person in the plan, or a
+/// collection picked in its window
+#[component]
+fn DefaultWorkerField(plan: ShortId) -> impl IntoView {
+    let sync = use_sync();
+    let now = Memo::new(move |_| {
+        sync.with_plan(plan, |p| Some(p.scheduler_data().default_worker().clone()))
+            .unwrap_or_default()
+    });
+    let value = Signal::derive(move || match now.get() {
+        DefaultWorker::Creator => "creator".to_string(),
+        DefaultWorker::Placeholder => "placeholder".to_string(),
+        DefaultWorker::Chosen(w) => crate::forms::worker_value(&w),
+    });
+    let choices = Memo::new(move |_| {
+        let mut choices = vec![
+            Choice::new("creator", "Whoever makes the task", ""),
+            Choice::new("placeholder", "A placeholder", "ghost"),
+        ];
+        sync.tenant.with(|t| {
+            let Some(t) = t else {
+                return;
+            };
+            // the collection chosen, to show it, then a way to choose another
+            if let DefaultWorker::Chosen(w @ Worker::Collection(_)) = now.get() {
+                let label = format!("Collection: {}", crate::forms::worker_label(t, &w));
+                choices.push(Choice::new(crate::forms::worker_value(&w), label, ""));
+            }
+            choices.push(Choice::new("collection", "A collection…", ""));
+            let Some(p) = t.plans().get(&plan) else {
+                return;
+            };
+            let mut people: Vec<Choice> = p
+                .users()
+                .keys()
+                .map(|id| {
+                    let w = Worker::User(*id);
+                    Choice::new(
+                        crate::forms::worker_value(&w),
+                        crate::forms::worker_label(t, &w),
+                        "",
+                    )
+                })
+                .collect();
+            people.sort_by(|a, b| a.label.cmp(&b.label));
+            choices.extend(people);
+        });
+        choices
+    });
+    let collecting = RwSignal::new(false);
+    let set = move |worker: DefaultWorker| {
+        let patch = PlanSchedulerDataPatch {
+            default_worker: Some(worker),
+            ..Default::default()
+        };
+        sync.plan(plan, PlanUpdate::SchedulerData(patch));
+    };
+    let pick = Callback::new(move |v: String| match v.as_str() {
+        "creator" => set(DefaultWorker::Creator),
+        "placeholder" => set(DefaultWorker::Placeholder),
+        "collection" => collecting.set(true),
+        other => {
+            if let Some(w) = crate::forms::parse_worker(other) {
+                set(DefaultWorker::Chosen(w));
+            }
+        }
+    });
+    view! {
+        <Field label="New tasks are worked by">
+            <Picker value=value choices=choices on_change=pick placeholder="A placeholder" />
+        </Field>
+        <Show when=move || collecting.get()>
+            <crate::collection::CollectionWindow
+                plan=plan
+                start=match now.get_untracked() {
+                    DefaultWorker::Chosen(Worker::Collection(c)) => Some(c),
+                    _ => None,
+                }
+                on_pick=Callback::new(move |c| {
+                    collecting.set(false);
+                    set(DefaultWorker::Chosen(Worker::Collection(c)));
+                })
+                on_close=Callback::new(move |()| collecting.set(false))
+            />
+        </Show>
     }
 }
 // }}}

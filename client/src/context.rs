@@ -397,13 +397,13 @@ fn Facts(plan: ShortId, of: Signal<Option<Draft>>) -> impl IntoView {
             let workers: Vec<(Option<Uuid>, String, u8)> = d
                 .allocations
                 .iter()
-                .map(|(worker, hours)| {
-                    let person = match worker {
-                        Worker::User(id) => Some(*id),
+                .map(|a| {
+                    let person = match a.worker {
+                        Worker::User(id) => Some(id),
                         _ => None,
                     };
-                    let name = crate::forms::worker_label(t, worker);
-                    (person, name, *hours)
+                    let name = crate::forms::worker_label(t, &a.worker);
+                    (person, name, a.hours.get())
                 })
                 .collect();
             let mut after = Vec::new();

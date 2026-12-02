@@ -1,9 +1,5 @@
 // modules {{{
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -14,7 +10,6 @@ use chrono::NaiveDate;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::BodyExt;
 use plinko::{
-    availability::workload::Workload,
     codec,
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
@@ -25,7 +20,7 @@ use plinko::{
     net::{actor, http},
     planner::items::{
         parent::Parent,
-        task::{NewTask, TaskPatch, Worker},
+        task::{Allocation, NewTask, TaskPatch, Worker},
     },
     planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
@@ -1102,10 +1097,7 @@ async fn a_schedule_sent_as_changes_ends_as_the_whole_one_would() {
             let patch = TaskPatch {
                 id: *task,
                 duration: Some(days),
-                allocations: Some(HashMap::from([(
-                    Worker::User(worker),
-                    Workload::new_const(4),
-                )])),
+                allocations: Some(vec![Allocation::new(Worker::User(worker), 4)]),
                 ..Default::default()
             };
             send(

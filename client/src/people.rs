@@ -539,8 +539,8 @@ fn remove_tag(sync: crate::sync::Sync, id: Uuid) {
                 .flat_map(|p| p.tasks().values())
                 .filter(|task| {
                     task.allocations()
-                        .keys()
-                        .any(|w| matches!(w, Worker::Collection(c) if c.tags.contains(&id)))
+                        .iter()
+                        .any(|a| matches!(&a.worker, Worker::Collection(c) if c.tags.contains(&id)))
                 })
                 .count()
         })

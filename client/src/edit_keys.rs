@@ -6,10 +6,11 @@ use plinko::{
     common::short_id::ShortId,
     planner::items::{
         dependency::PlanNode,
-        task::{Status, Worker},
+        task::{Allocation, Status},
     },
 };
 
+use crate::editor::WorkerKind;
 use crate::model::NodeKind;
 use crate::{
     draft::{Draft, Pick},
@@ -22,7 +23,7 @@ use crate::{
 // }}}
 
 /// A key's change to a task's workers and to the cursor row
-type Staffing<'a> = dyn Fn(&mut Vec<(Worker, u8)>, &mut usize) + 'a;
+type Staffing<'a> = dyn Fn(&mut Vec<Allocation>, &mut usize) + 'a;
 
 // KeyMode {{{
 /// What the edit bar's keys are on. One thing at a time, so entering one leaves the rest.
@@ -103,10 +104,8 @@ pub struct EditKeys {
     /// Selected along with it, whose statuses its keys set too
     pub also: Signal<Vec<PlanNode>>,
     pub mode: RwSignal<KeyMode>,
-    /// A worker row whose list should open
-    pub open_row: RwSignal<Option<usize>>,
-    /// Opens the window that adds workers by collection
-    pub collect: RwSignal<bool>,
+    /// A worker row being changed
+    pub choosing: RwSignal<Option<editor::Choosing>>,
     /// What the affinities' keys ask of the card
     pub affine: editor::AffinityKeys,
     pub searching: RwSignal<bool>,
@@ -262,30 +261,76 @@ impl EditKeys {
         true
     }
 
+    /// A new row, its kinds listed
     fn add_worker(&self) -> bool {
         if !self.on_task() {
             return false;
         }
-        let Some(plan) = self.plan.get_untracked() else {
+        let row = editor::add_row(self.draft, self.choosing);
+        self.mode.set(KeyMode::Workers(row));
+        true
+    }
+
+    /// The marked row, or a new one when there are none
+    fn marked_row(&self) -> Option<(usize, bool)> {
+        if !self.on_task() {
+            return None;
+        }
+        let rows = self
+            .draft
+            .with_untracked(|d| d.as_ref().map_or(0, |d| d.allocations.len()));
+        let at = self.mode.get_untracked().worker().filter(|at| *at < rows);
+        Some(match at {
+            Some(at) => (at, false),
+            None => {
+                let row = editor::add_row(self.draft, self.choosing);
+                self.mode.set(KeyMode::Workers(row));
+                (row, true)
+            }
+        })
+    }
+
+    /// Makes the marked row a placeholder, or picks a person or a collection for it
+    fn make(&self, key: &str) -> bool {
+        let Some(kind) = WorkerKind::ALL.into_iter().find(|k| k.key() == key) else {
             return false;
         };
-        let asked = self.draft.with_untracked(|d| {
-            d.as_ref()
-                .map(|d| d.allocations.clone())
-                .unwrap_or_default()
-        });
-        let Some(next) = editor::next_worker(self.sync, plan, &asked) else {
-            self.sync
-                .notice
-                .set(Some("Everyone in the plan already works on it".to_string()));
-            return true;
+        let Some((row, fresh)) = self.marked_row() else {
+            return false;
         };
-        self.staff(&|a, at| {
-            a.push((next.clone(), 4));
-            *at = a.len() - 1;
-        });
-        self.open_row.set(self.mode.get_untracked().worker());
+        editor::choose(self.draft, self.choosing, row, kind, fresh);
         true
+    }
+
+    /// Lists the kinds of the marked row
+    fn list_kinds(&self) -> bool {
+        let Some((row, fresh)) = self.marked_row() else {
+            return false;
+        };
+        self.choosing.set(Some(editor::Choosing {
+            row,
+            step: editor::Step::Kinds,
+            fresh,
+        }));
+        true
+    }
+
+    /// Picks again who the marked row is: its person or its collection
+    fn edit_worker(&self) -> bool {
+        let Some(at) = self.mode.get_untracked().worker() else {
+            return false;
+        };
+        let kind = self.draft.with_untracked(|d| {
+            let a = d.as_ref()?.allocations.get(at)?;
+            Some(WorkerKind::of(&a.worker))
+        });
+        match kind {
+            Some(kind @ (WorkerKind::Person | WorkerKind::Collection)) => {
+                editor::choose(self.draft, self.choosing, at, kind, false);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn set_status(&self, key: &str) -> bool {
@@ -813,10 +858,10 @@ const WORKER_ROWS: &[Binding<EditKeys>] = &[
     },
     Binding {
         keys: &["←", "→"],
-        also: &["h", "l"],
+        also: &[],
         inherit: false,
-        about: "Fewer or more hours a day, as h and l do",
-        action: Action::Run(|k, key| match matches!(key, "→" | "l") {
+        about: "Fewer or more hours a day",
+        action: Action::Run(|k, key| match key == "→" {
             true => k.staff_task(&|a, at| hours_by(a, *at, 1)),
             false => k.staff_task(&|a, at| hours_by(a, *at, -1)),
         }),
@@ -825,55 +870,29 @@ const WORKER_ROWS: &[Binding<EditKeys>] = &[
         keys: &["a"],
         also: &[],
         inherit: false,
-        about: "Add a person, their list open to search",
+        about: "Add a worker, its kinds listed with the placeholder first",
         action: Action::Run(|k, _| k.add_worker()),
     },
     Binding {
-        keys: &["f"],
+        keys: &["p", "o", "l"],
         also: &[],
         inherit: false,
-        about: "Add from a collection: a group, or everyone, and tags they all have",
-        action: Action::Run(|k, _| {
-            let task = k.on_task();
-            if task {
-                k.collect.set(true);
-            }
-            task
-        }),
+        about: "Make the marked one a placeholder, a person picked from the list, or a collection picked in its window; giving up leaves it as it was",
+        action: Action::Run(|k, key| k.make(key)),
     },
     Binding {
-        keys: &["c"],
+        keys: &["t"],
         also: &[],
         inherit: false,
-        about: "Change who the marked one is, from its list or window",
-        action: Action::Run(|k, _| {
-            let task = k.on_task();
-            let rows = k
-                .draft
-                .with_untracked(|d| d.as_ref().map_or(0, |d| d.allocations.len()));
-            if task {
-                k.open_row
-                    .set(k.mode.get_untracked().worker().filter(|at| *at < rows));
-            }
-            task
-        }),
+        about: "List the kinds the marked one can be",
+        action: Action::Run(|k, _| k.list_kinds()),
     },
     Binding {
-        keys: &["p"],
+        keys: &["e"],
         also: &[],
         inherit: false,
-        about: "Add a placeholder",
-        action: Action::Run(|k, _| {
-            k.staff_task(
-                &|a, at| match a.iter().position(|(w, _)| *w == Worker::Placeholder) {
-                    Some(there) => *at = there,
-                    None => {
-                        a.push((Worker::Placeholder, 4));
-                        *at = a.len() - 1;
-                    }
-                },
-            )
-        }),
+        about: "Pick again who the marked one is, from its list or window",
+        action: Action::Run(|k, _| k.edit_worker()),
     },
     Binding {
         keys: &["delete"],
@@ -922,7 +941,7 @@ const AFFINITY_ROWS: &[Binding<EditKeys>] = &[
         }),
     },
     Binding {
-        keys: &["c"],
+        keys: &["e"],
         also: &[],
         inherit: false,
         about: "Change the marked one, from its list",
@@ -965,9 +984,10 @@ const AFFINITY_ROWS: &[Binding<EditKeys>] = &[
 // helpers {{{
 
 /// Clamped to 0..=8 hours a day
-fn hours_by(asked: &mut [(Worker, u8)], at: usize, by: i8) {
-    if let Some((_, hours)) = asked.get_mut(at) {
-        *hours = hours.saturating_add_signed(by).min(8);
+fn hours_by(asked: &mut [Allocation], at: usize, by: i8) {
+    if let Some(a) = asked.get_mut(at) {
+        let hours = a.hours.get().saturating_add_signed(by).min(8);
+        a.hours = plinko::availability::workload::Workload::new_const(hours);
     }
 }
 

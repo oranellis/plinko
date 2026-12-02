@@ -16,7 +16,7 @@ use crate::{
             parent::Parent,
             plan_buffer::PlanBuffer,
             plan_delay::PlanDelay,
-            task::{Assignee, Status, Task, Worker},
+            task::{Allocation, Assignee, Status, Task, Worker},
             task_group::{EMPTY_DAYS, TaskGroup},
         },
         plan::Plan,
@@ -509,18 +509,18 @@ impl Lowering<'_> {
     }
 
     fn slots(&self, task: &Task) -> Result<Vec<Slot>, UnscheduledReason> {
-        let mut asked: Vec<(Worker, u8)> = task
-            .allocations()
-            .iter()
-            .map(|(worker, hours)| (worker.clone(), hours.get()))
-            .collect();
-        asked.sort_by_key(|(w, _)| worker_key(w));
+        let mut asked: Vec<&Allocation> = task.allocations().iter().collect();
+        asked.sort_by_key(|a| (worker_key(&a.worker), a.id));
         let mut slots: Vec<Slot> = Vec::new();
         // who did the work is only known once it has started; a task set back to not started
         // can still hold whoever was recorded then
         let started = !matches!(task.persistent_state().status, Status::NotStarted);
-        for (worker, hours) in asked {
-            let recorded = task.actual_workers().get(&worker).filter(|_| started);
+        for allocation in asked {
+            let worker = allocation.worker.clone();
+            let recorded = task
+                .actual_workers()
+                .get(&allocation.id)
+                .filter(|_| started);
             let candidates: Vec<RowId> = match (recorded, &worker) {
                 (Some(who), _) => self.row(*who).into_iter().collect(),
                 (None, Worker::User(user)) => self.row(Assignee::User(*user)).into_iter().collect(),
@@ -537,8 +537,9 @@ impl Lowering<'_> {
                 return Err(UnscheduledReason::NoEligibleWorkers);
             }
             slots.push(Slot {
+                id: allocation.id,
                 worker,
-                hours,
+                hours: allocation.hours.get(),
                 candidates,
             });
         }

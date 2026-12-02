@@ -719,6 +719,7 @@ mod tests {
         let mut work = Work::wait(days, table.full());
         work.progress = progress;
         work.slots = vec![Slot {
+            id: Uuid::nil(),
             worker: Worker::Placeholder,
             hours: 8,
             candidates: match only_bob {

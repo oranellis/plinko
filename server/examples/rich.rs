@@ -32,7 +32,7 @@ use plinko::{
         dependency::PlanNode,
         milestone::{MilestonePatch, NewMilestone},
         parent::Parent,
-        task::{Assignee, Collection, NewTask, TaskPatch, Worker},
+        task::{Allocation, Assignee, Collection, NewTask, TaskPatch, Worker},
     },
     planner::resources::{
         affinity::{ItemAffinitiesPatch, NewAffinity},
@@ -81,6 +81,8 @@ struct Info {
     days: u32,
     hours: u8,
     worker: Worker,
+    /// The allocation asking for `worker`
+    slot: Uuid,
     /// The people who could do it
     candidates: Vec<usize>,
     /// Monday to Friday, which days the task may be worked on
@@ -354,10 +356,15 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
             let affinity = (random.below(100) < 12).then(|| random.below(3) as usize);
             let days = 1 + random.below(6) as u32;
             let allowed = affinity.map_or([true; 5], |a| masks[a]);
-            let mut allocations = HashMap::from([(worker.clone(), Workload::new_const(hours))]);
+            let slot = id();
+            let allocations = vec![Allocation {
+                id: slot,
+                worker: worker.clone(),
+                hours: Workload::new_const(hours),
+            }];
             let mut recorded = HashMap::new();
             if let Some(person) = pins.get(&task) {
-                recorded.insert(worker.clone(), Assignee::User(people[*person]));
+                recorded.insert(slot, Assignee::User(people[*person]));
             }
             if matches!(worker, Worker::User(_)) {
                 recorded.clear();
@@ -367,7 +374,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 duration: Some(days),
                 time_constraint: dates.get(&task).copied().map(Into::into),
                 dependencies: Some(on.clone()),
-                allocations: Some(std::mem::take(&mut allocations)),
+                allocations: Some(allocations),
                 affinities: affinity.map(|a| ItemAffinitiesPatch::others([affinities[a]])),
                 actual_workers: (!recorded.is_empty()).then_some(recorded),
                 ..Default::default()
@@ -386,6 +393,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
                 days,
                 hours,
                 worker,
+                slot,
                 candidates,
                 allowed,
                 deps,
@@ -506,7 +514,7 @@ fn export(
         if let Some(v) = plan.tasks.get(&t.id) {
             starts.push(format!("\"{}\":\"{}\"", t.id, v.date_range.start()));
             finishes.push(format!("\"{}\":\"{}\"", t.id, v.date_range.end()));
-            if let Some(Assignee::User(u)) = v.workers.get(&t.worker) {
+            if let Some(Assignee::User(u)) = v.workers.get(&t.slot) {
                 let who = world.people.iter().position(|p| p == u).unwrap();
                 persons.push(format!("\"{}\":{who}", t.id));
             }
@@ -604,8 +612,9 @@ fn verify(tenant: &Tenant, state: &scheduler::state::TenantVolatileState) -> Vec
                     wrong.push(format!("{task_id} starts before {before} ends"));
                 }
             }
-            for (worker, asked) in task.allocations() {
-                let Some(Assignee::User(user)) = at.workers.get(worker) else {
+            for allocation in task.allocations() {
+                let asked = &allocation.hours;
+                let Some(Assignee::User(user)) = at.workers.get(&allocation.id) else {
                     continue;
                 };
                 let days = &at.assignments[&Assignee::User(*user)];
@@ -754,10 +763,11 @@ fn incremental(world: &Made, opts: &Opts, count: usize, since: NaiveDate) {
         match random.below(3) {
             0 => patch.duration = Some(1 + random.below(6) as u32),
             1 => {
-                patch.allocations = Some(HashMap::from([(
-                    t.worker.clone(),
-                    Workload::new_const([4, 8][random.below(2) as usize]),
-                )]))
+                patch.allocations = Some(vec![Allocation {
+                    id: t.slot,
+                    worker: t.worker.clone(),
+                    hours: Workload::new_const([4, 8][random.below(2) as usize]),
+                }])
             }
             _ => {
                 // waits for one more earlier task of the plan

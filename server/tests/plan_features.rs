@@ -1,5 +1,4 @@
 // modules {{{
-use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use plinko::{
@@ -15,7 +14,7 @@ use plinko::{
         parent::Parent,
         plan_buffer::{NewPlanBuffer, PlanBufferPatch},
         plan_delay::{NewPlanDelay, PlanDelayPatch},
-        task::{Assignee, NewTask, TaskPatch, Worker},
+        task::{Allocation, Assignee, NewTask, TaskPatch, Worker},
         task_group::NewTaskGroup,
     },
     planner::resources::{
@@ -81,16 +80,28 @@ fn patch_task(plan: &mut Plan, patch: TaskPatch) -> PlinkoResult<()> {
 fn allocations_are_hours_per_day_and_may_use_placeholders() {
     let mut plan = new_plan();
     let task = add_task(&mut plan, Parent::Plan);
-    let workers = HashMap::from([(Worker::Placeholder, Workload::new_const(4))]);
+    // several placeholders, each its own worker
+    let workers = vec![
+        Allocation::new(Worker::Placeholder, 4),
+        Allocation::new(Worker::Placeholder, 2),
+    ];
     let patch = TaskPatch {
-        allocations: Some(workers),
+        allocations: Some(workers.clone()),
         ..task_patch(task)
     };
     patch_task(&mut plan, patch).unwrap();
-    assert_eq!(
-        plan.tasks()[&task].allocations()[&Worker::Placeholder].get(),
-        4
-    );
+    assert_eq!(plan.tasks()[&task].allocations(), workers);
+    // a person is only asked for once
+    let person = Worker::User(Uuid::new_v4());
+    let twice = TaskPatch {
+        allocations: Some(vec![
+            Allocation::new(person.clone(), 4),
+            Allocation::new(person, 4),
+        ]),
+        ..task_patch(task)
+    };
+    assert!(patch_task(&mut plan, twice).is_err());
+    assert_eq!(plan.tasks()[&task].allocations(), workers);
 }
 // }}}
 
@@ -441,7 +452,7 @@ fn a_new_affinity_allows_every_day() {
 // }}}
 
 // record {{{
-fn record(plan: &mut Plan, task: Uuid, workers: &[(Worker, Assignee)]) -> PlinkoResult<()> {
+fn record(plan: &mut Plan, task: Uuid, workers: &[(Uuid, Assignee)]) -> PlinkoResult<()> {
     let patch = TaskPatch {
         actual_workers: Some(workers.iter().cloned().collect()),
         ..task_patch(task)
@@ -455,25 +466,36 @@ fn record(plan: &mut Plan, task: Uuid, workers: &[(Worker, Assignee)]) -> Plinko
 fn the_person_who_did_the_work_is_recorded_per_requested_worker() {
     let mut plan = new_plan();
     let task = add_task(&mut plan, Parent::Plan);
-    let allocate = |plan: &mut Plan, slots: &[Worker]| {
-        let allocations = slots
-            .iter()
-            .map(|w| (w.clone(), Workload::new_const(4)))
-            .collect();
+    let allocate = |plan: &mut Plan, slots: &[Allocation]| {
         let patch = TaskPatch {
-            allocations: Some(allocations),
+            allocations: Some(slots.to_vec()),
             ..task_patch(task)
         };
         patch_task(plan, patch)
     };
-    let (slot, other) = (Worker::Placeholder, Worker::User(Uuid::new_v4()));
+    let (slot, other) = (Allocation::new(Worker::Placeholder, 4), Uuid::new_v4());
     let person = Assignee::User(Uuid::new_v4());
 
     // only workers the task asks for can have someone recorded
-    assert!(record(&mut plan, task, &[(slot.clone(), person)]).is_err());
+    assert!(record(&mut plan, task, &[(slot.id, person)]).is_err());
     allocate(&mut plan, std::slice::from_ref(&slot)).unwrap();
-    record(&mut plan, task, &[(slot.clone(), person)]).unwrap();
-    assert_eq!(plan.tasks()[&task].actual_workers()[&slot], person);
+    record(&mut plan, task, &[(slot.id, person)]).unwrap();
+    assert_eq!(plan.tasks()[&task].actual_workers()[&slot.id], person);
+    // who it asks for can change, as the record is the allocation's
+    let changed = Allocation {
+        worker: Worker::User(Uuid::new_v4()),
+        ..slot.clone()
+    };
+    assert!(allocate(&mut plan, &[changed]).is_err(), "not a member");
+    allocate(
+        &mut plan,
+        &[Allocation {
+            hours: Workload::new_const(2),
+            ..slot.clone()
+        }],
+    )
+    .unwrap();
+    assert_eq!(plan.tasks()[&task].actual_workers()[&slot.id], person);
 
     // the worker cannot be dropped from the task while someone is recorded for it
     assert!(allocate(&mut plan, &[]).is_err());

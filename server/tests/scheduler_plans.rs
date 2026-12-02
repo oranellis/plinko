@@ -1,7 +1,6 @@
 // modules {{{
 use chrono::{DateTime, NaiveDate};
 use plinko::{
-    availability::workload::Workload,
     common::{crud::Crud, dates::TimeConstraint, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
@@ -12,7 +11,7 @@ use plinko::{
         dependency::PlanNode,
         milestone::{DerivedStatus, MilestonePatch, NewMilestone, SharedFrom},
         parent::Parent,
-        task::{Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{Allocation, Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
     planner::resources::{target::NewTarget, user::NewPlanUser},
     planner::{
@@ -165,11 +164,11 @@ impl Plans {
         };
         self.update(plan, PlanUpdate::Task(Crud::Add(new)));
         let after: Vec<PlanNode> = after.to_vec();
-        let who = [(worker, Workload::new_const(8))];
+        let who = vec![Allocation::new(worker, 8)];
         self.patch(plan, task, |p| {
             p.duration = Some(days);
             p.dependencies = Some(after);
-            p.allocations = Some(who.into());
+            p.allocations = Some(who);
         });
         task
     }
@@ -491,7 +490,10 @@ fn repair_moves_tag_work_off_a_bottleneck_a_bump_cannot_help() {
     plans.target(waiting, end);
     let state = plans.solve();
     assert_eq!(first_day(&state, waiting, wait), day(2024, 1, 1));
-    let worker = state.plans[&tagged].tasks[&held].workers[&tag_worker(tag)];
+    let slot = plans.tenant.plans()[&tagged].tasks()[&held]
+        .allocation_of(&tag_worker(tag))
+        .unwrap();
+    let worker = state.plans[&tagged].tasks[&held].workers[&slot];
     assert_eq!(worker, Assignee::User(high));
 }
 // }}}

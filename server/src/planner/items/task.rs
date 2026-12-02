@@ -1,7 +1,7 @@
 // modules {{{
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::{
@@ -28,13 +28,16 @@ pub struct Task {
     /// Working days, in one unbroken run
     duration: u32,
     time_constraint: NodeConstraint,
-    /// Hours per day
-    allocations: HashMap<Worker, Workload>,
+    /// The workers it asks for, in the order they were added
+    #[serde(deserialize_with = "old::allocations")]
+    allocations: Vec<Allocation>,
     /// Only worked on days every one of them allows
     affinities: ItemAffinities,
-    /// Filled in when the task starts, by default with whoever was last scheduled. Slots without
-    /// an entry fall back to the scheduler's choice, or the named user.
-    actual_workers: HashMap<Worker, Assignee>,
+    /// Who worked each allocation, by its id. Filled in when the task starts, by default with
+    /// whoever was last scheduled. Allocations without an entry fall back to the scheduler's
+    /// choice, or the named user.
+    #[serde(deserialize_with = "old::recorded")]
+    actual_workers: HashMap<Uuid, Assignee>,
     description: Option<String>,
     data: DataBlocks,
     persistent_state: PersistentState,
@@ -48,15 +51,12 @@ impl Task {
         &self.name
     }
 
-    /// `worker`'s hours and record go to a placeholder, unless it asks for one already
+    /// `worker`'s allocation asks for a placeholder instead, keeping its hours and record
     pub(crate) fn hand_to_placeholder(&mut self, worker: &Worker) {
-        if let Some(hours) = self.allocations.remove(worker) {
-            self.allocations.entry(Worker::Placeholder).or_insert(hours);
-        }
-        if let Some(who) = self.actual_workers.remove(worker) {
-            self.actual_workers
-                .entry(Worker::Placeholder)
-                .or_insert(who);
+        for allocation in &mut self.allocations {
+            if allocation.worker == *worker {
+                allocation.worker = Worker::Placeholder;
+            }
         }
     }
 
@@ -77,7 +77,7 @@ impl Task {
         self.time_constraint
     }
 
-    pub fn allocations(&self) -> &HashMap<Worker, Workload> {
+    pub fn allocations(&self) -> &[Allocation] {
         &self.allocations
     }
 
@@ -85,7 +85,15 @@ impl Task {
         &self.affinities
     }
 
-    pub fn actual_workers(&self) -> &HashMap<Worker, Assignee> {
+    /// The id of the allocation asking for `worker`, the first of them for a placeholder
+    pub fn allocation_of(&self, worker: &Worker) -> Option<Uuid> {
+        self.allocations
+            .iter()
+            .find(|a| a.worker == *worker)
+            .map(|a| a.id)
+    }
+
+    pub fn actual_workers(&self) -> &HashMap<Uuid, Assignee> {
         &self.actual_workers
     }
 
@@ -109,7 +117,7 @@ impl From<NewTask> for Task {
             name: new.name,
             duration: 1,
             time_constraint: NodeConstraint::default(),
-            allocations: HashMap::new(),
+            allocations: Vec::new(),
             affinities: ItemAffinities::default(),
             actual_workers: HashMap::new(),
             description: None,
@@ -131,7 +139,20 @@ impl Patchable<TaskPatch> for Task {
         if let Some(a) = patch.affinities {
             self.affinities.apply(a);
         }
-        crate::traits::patch::take!(self, patch; actual_workers => normalised, persistent_state);
+        crate::traits::patch::take!(self, patch; actual_workers, persistent_state);
+        let mut asked = HashSet::new();
+        let twice = self
+            .allocations
+            .iter()
+            .filter(|a| a.worker != Worker::Placeholder)
+            .any(|a| !asked.insert(&a.worker));
+        let mut ids = HashSet::new();
+        if twice || !self.allocations.iter().all(|a| ids.insert(a.id)) {
+            return Err(PlinkoError::WorkerTwice(*self.id()));
+        }
+        if self.actual_workers.keys().any(|id| !ids.contains(id)) {
+            return Err(PlinkoError::UnknownWorkerSlot(*self.id()));
+        }
         Ok(())
     }
 }
@@ -152,7 +173,8 @@ pub struct VolatileState {
     pub date_range: DateRange,
     /// Includes past days of work already done, and overruns of in-progress tasks
     pub assignments: HashMap<Assignee, BTreeMap<NaiveDate, Workload>>,
-    pub workers: HashMap<Worker, Assignee>,
+    /// By allocation id
+    pub workers: HashMap<Uuid, Assignee>,
 }
 
 /// A `Worker` resolved to a person
@@ -171,6 +193,26 @@ pub enum Status {
     OnHold,
     Completed,
     Dropped,
+}
+
+/// One worker a task asks for. Its id stays as who it asks for changes, so a record of who
+/// worked it stays too.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Allocation {
+    pub id: Uuid,
+    pub worker: Worker,
+    /// A day
+    pub hours: Workload,
+}
+
+impl Allocation {
+    pub fn new(worker: Worker, hours: u8) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            worker,
+            hours: Workload::new_const(hours.min(8)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -208,10 +250,13 @@ impl Worker {
     }
 }
 
-fn normalised<V>(workers: HashMap<Worker, V>) -> HashMap<Worker, V> {
-    workers
+fn normalised(allocations: Vec<Allocation>) -> Vec<Allocation> {
+    allocations
         .into_iter()
-        .map(|(w, v)| (w.normalised(), v))
+        .map(|a| Allocation {
+            worker: a.worker.normalised(),
+            ..a
+        })
         .collect()
 }
 
@@ -230,9 +275,96 @@ pub struct TaskPatch {
     pub duration: Option<u32>,
     pub time_constraint: Option<NodeConstraint>,
     pub dependencies: Option<Vec<PlanNode>>,
-    pub allocations: Option<HashMap<Worker, Workload>>,
+    #[serde(default, deserialize_with = "old::some_allocations")]
+    pub allocations: Option<Vec<Allocation>>,
     pub affinities: Option<ItemAffinitiesPatch>,
-    pub actual_workers: Option<HashMap<Worker, Assignee>>,
+    #[serde(default, deserialize_with = "old::some_recorded")]
+    pub actual_workers: Option<HashMap<Uuid, Assignee>>,
     pub persistent_state: Option<PersistentState>,
+}
+// }}}
+
+// TODO(migrate): remove once the stored data is saved with allocation ids
+// old {{{
+/// Reads workers saved by worker rather than by allocation. An allocation's id comes from its
+/// worker, so a record finds the allocation it was for.
+mod old {
+    use std::collections::HashMap;
+
+    use serde::{Deserialize, Deserializer};
+    use uuid::Uuid;
+
+    use super::{Allocation, Assignee, Worker};
+    use crate::availability::workload::Workload;
+
+    fn id_of(worker: &Worker) -> Uuid {
+        let bytes = crate::codec::encode(worker).unwrap_or_default();
+        let fnv = |seed: u64| {
+            bytes.iter().fold(seed, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+        };
+        let (high, low) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x6c62_272e_07bb_0142));
+        Uuid::from_u64_pair(high, low)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Allocations {
+        Now(Vec<Allocation>),
+        Then(HashMap<Worker, Workload>),
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Recorded {
+        Now(HashMap<Uuid, Assignee>),
+        Then(HashMap<Worker, Assignee>),
+    }
+
+    fn from_allocations(a: Allocations) -> Vec<Allocation> {
+        match a {
+            Allocations::Now(now) => now,
+            Allocations::Then(then) => {
+                let mut list: Vec<Allocation> = then
+                    .into_iter()
+                    .map(|(worker, hours)| Allocation {
+                        id: id_of(&worker),
+                        worker,
+                        hours,
+                    })
+                    .collect();
+                list.sort_by_key(|a| a.id);
+                list
+            }
+        }
+    }
+
+    fn from_recorded(r: Recorded) -> HashMap<Uuid, Assignee> {
+        match r {
+            Recorded::Now(now) => now,
+            Recorded::Then(then) => then.into_iter().map(|(w, a)| (id_of(&w), a)).collect(),
+        }
+    }
+
+    pub fn allocations<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Allocation>, D::Error> {
+        Allocations::deserialize(d).map(from_allocations)
+    }
+
+    pub fn recorded<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<Uuid, Assignee>, D::Error> {
+        Recorded::deserialize(d).map(from_recorded)
+    }
+
+    pub fn some_allocations<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Vec<Allocation>>, D::Error> {
+        Option::<Allocations>::deserialize(d).map(|a| a.map(from_allocations))
+    }
+
+    pub fn some_recorded<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<HashMap<Uuid, Assignee>>, D::Error> {
+        Option::<Recorded>::deserialize(d).map(|r| r.map(from_recorded))
+    }
 }
 // }}}

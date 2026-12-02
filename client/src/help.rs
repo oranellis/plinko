@@ -187,6 +187,11 @@ const PAGES: &[Page] = &[
                         "On the workers",
                         &[Keys::Table(&WORKER_KEYS)],
                     ),
+                    (
+                        Some((IconKind::Placeholder, "")),
+                        "With a worker's kinds listed",
+                        &[Keys::Table(&crate::editor::KIND_KEYS)],
+                    ),
                     (None, "On the affinities", &[Keys::Table(&AFFINITY_KEYS)]),
                     (
                         None,

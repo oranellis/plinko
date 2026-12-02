@@ -17,11 +17,14 @@ use plinko::{
     },
     planner::items::{
         parent::Parent,
-        task::{self, Assignee, Collection, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{
+            self, Allocation, Assignee, Collection, NewTask, PersistentState, Status, TaskPatch,
+            Worker,
+        },
     },
     planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{
-        plan::{NewPlan, Plan},
+        plan::{DefaultWorker, NewPlan, Plan, PlanSchedulerDataPatch},
         plan_update::PlanUpdate,
     },
     scheduler::state::{PlanVolatileState, TenantVolatileState},
@@ -292,7 +295,7 @@ fn ask(
     worker: Option<Worker>,
 ) -> PlinkoResult<()> {
     let patch = task_patch(task, |p| {
-        let asked = worker.map(|w| (w, Workload::new_const(4)));
+        let asked = worker.map(|w| Allocation::new(w, 4));
         p.allocations = Some(asked.into_iter().collect());
     });
     plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch)))
@@ -364,12 +367,7 @@ fn workers_that_need_one_person_twice_are_not_saved() {
     let task = add_task_for_placeholder(&mut tenant, root, plan);
     let staff = |tenant: &mut Tenant, workers: Vec<Worker>| {
         let patch = task_patch(task, |p| {
-            p.allocations = Some(
-                workers
-                    .into_iter()
-                    .map(|w| (w, Workload::new_const(4)))
-                    .collect(),
-            );
+            p.allocations = Some(workers.into_iter().map(|w| Allocation::new(w, 4)).collect());
         });
         plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch)))
     };
@@ -659,10 +657,7 @@ fn add_task_for_placeholder(tenant: &mut Tenant, actor: Uuid, plan: ShortId) -> 
     };
     plan_update(tenant, actor, plan, PlanUpdate::Task(Crud::Add(new))).unwrap();
     let patch = task_patch(id, |p| {
-        p.allocations = Some(HashMap::from([(
-            Worker::Placeholder,
-            Workload::new_const(4),
-        )]));
+        p.allocations = Some(vec![Allocation::new(Worker::Placeholder, 4)]);
     });
     plan_update(tenant, actor, plan, PlanUpdate::Task(Crud::Update(patch))).unwrap();
     id
@@ -695,7 +690,7 @@ fn start(task: Uuid) -> TaskPatch {
     })
 }
 
-fn scheduled_for(task: Uuid, plan: ShortId, people: &[(Worker, Assignee)]) -> TenantVolatileState {
+fn scheduled_for(task: Uuid, plan: ShortId, people: &[(Uuid, Assignee)]) -> TenantVolatileState {
     let state = task::VolatileState {
         date_range: DateRange::new(
             NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
@@ -723,7 +718,8 @@ fn starting_a_task_records_the_people_last_scheduled_for_it() {
     let bob = add_user(&mut tenant, root, Role::Member);
     let plan = add_plan(&mut tenant, root).unwrap();
     let task = add_task_for_placeholder(&mut tenant, root, plan);
-    let people = [(Worker::Placeholder, Assignee::User(bob))];
+    let slot = placeholder_of(&tenant, plan, task);
+    let people = [(slot, Assignee::User(bob))];
 
     // without a stored schedule there is nothing to record
     let mut update = started_update(plan, start(task));
@@ -740,11 +736,7 @@ fn starting_a_task_records_the_people_last_scheduled_for_it() {
     assert_eq!(recorded, HashMap::from(people));
 
     // an update that names people keeps them, and a task with a record keeps it
-    tenant.store_schedule(scheduled_for(
-        task,
-        plan,
-        &[(Worker::Placeholder, Assignee::Placeholder)],
-    ));
+    tenant.store_schedule(scheduled_for(task, plan, &[(slot, Assignee::Placeholder)]));
     let mut update = started_update(plan, start(task));
     tenant.fill_defaults(&mut update);
     assert!(recorded_in(&update).is_none());
@@ -775,15 +767,16 @@ fn starting_a_task_records_people_only_for_workers_it_still_asks_for() {
     let bob = add_user(&mut tenant, root, Role::Member);
     let plan = add_plan(&mut tenant, root).unwrap();
     let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let slot = placeholder_of(&tenant, plan, task);
     // the last schedule is from when it also asked for bob
     let stale = [
-        (Worker::User(bob), Assignee::User(bob)),
-        (Worker::Placeholder, Assignee::Placeholder),
+        (Uuid::new_v4(), Assignee::User(bob)),
+        (slot, Assignee::Placeholder),
     ];
     tenant.store_schedule(scheduled_for(task, plan, &stale));
     let mut update = started_update(plan, start(task));
     tenant.fill_defaults(&mut update);
-    let kept = HashMap::from([(Worker::Placeholder, Assignee::Placeholder)]);
+    let kept = HashMap::from([(slot, Assignee::Placeholder)]);
     assert_eq!(recorded_in(&update), Some(&kept));
     apply(&mut tenant, root, update).unwrap();
 }
@@ -796,11 +789,12 @@ fn recorded_people_must_exist_and_cannot_be_removed() {
     let bob = add_user(&mut tenant, root, Role::Member);
     let plan = add_plan(&mut tenant, root).unwrap();
     let task = add_task_for_placeholder(&mut tenant, root, plan);
+    let slot = placeholder_of(&tenant, plan, task);
     let record = |who| {
         started_update(
             plan,
             task_patch(task, |p| {
-                p.actual_workers = Some(HashMap::from([(Worker::Placeholder, who)]));
+                p.actual_workers = Some(HashMap::from([(slot, who)]));
             }),
         )
     };
@@ -818,7 +812,13 @@ fn recorded_people_must_exist_and_cannot_be_removed() {
 // }}}
 
 // recorded_in {{{
-fn recorded_in(update: &TenantUpdateType) -> Option<&HashMap<Worker, Assignee>> {
+fn placeholder_of(tenant: &Tenant, plan: ShortId, task: Uuid) -> Uuid {
+    tenant.plans()[&plan].tasks()[&task]
+        .allocation_of(&Worker::Placeholder)
+        .unwrap()
+}
+
+fn recorded_in(update: &TenantUpdateType) -> Option<&HashMap<Uuid, Assignee>> {
     let TenantUpdateType::Plan(PlanTenantUpdate::Update(_, inner)) = update else {
         panic!("expected a plan update");
     };
@@ -887,8 +887,14 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
         PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
     )
     .unwrap();
+    // new tasks were hers
+    let default = PlanUpdate::SchedulerData(PlanSchedulerDataPatch {
+        default_worker: Some(DefaultWorker::Chosen(Worker::User(alice))),
+        ..Default::default()
+    });
+    plan_update(&mut tenant, root, plan, default).unwrap();
     let hours = |h: u8| Workload::new_const(h);
-    let task = |tenant: &mut Tenant, workers: HashMap<Worker, Workload>| {
+    let task = |tenant: &mut Tenant, workers: Vec<Allocation>| {
         let id = Uuid::new_v4();
         let new = NewTask {
             id,
@@ -900,23 +906,13 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
         plan_update(tenant, root, plan, PlanUpdate::Task(Crud::Update(patch))).unwrap();
         id
     };
-    let alone = task(
-        &mut tenant,
-        HashMap::from([(Worker::User(alice), hours(6))]),
-    );
-    let shared = task(
-        &mut tenant,
-        HashMap::from([
-            (Worker::User(alice), hours(6)),
-            (Worker::Placeholder, hours(2)),
-        ]),
-    );
+    let hers = Allocation::new(Worker::User(alice), 6);
+    let alone = task(&mut tenant, vec![hers.clone()]);
+    let other = Allocation::new(Worker::Placeholder, 2);
+    let shared = task(&mut tenant, vec![hers.clone(), other.clone()]);
     // she was recorded working the first
     let record = task_patch(alone, |p| {
-        p.actual_workers = Some(HashMap::from([(
-            Worker::User(alice),
-            Assignee::User(alice),
-        )]));
+        p.actual_workers = Some(HashMap::from([(hers.id, Assignee::User(alice))]));
     });
     plan_update(
         &mut tenant,
@@ -935,20 +931,31 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
     .unwrap();
     let tasks = tenant.plans()[&plan].tasks();
     assert!(!tenant.plans()[&plan].users().contains_key(&alice));
-    assert_eq!(
-        tasks[&alone].allocations(),
-        &HashMap::from([(Worker::Placeholder, hours(6))])
-    );
+    let handed = Allocation {
+        worker: Worker::Placeholder,
+        ..hers
+    };
+    assert_eq!(tasks[&alone].allocations(), std::slice::from_ref(&handed));
+    assert_eq!(handed.hours, hours(6));
     // who did it stays on record, on the placeholder's row
     assert_eq!(
         tasks[&alone].actual_workers(),
-        &HashMap::from([(Worker::Placeholder, Assignee::User(alice))])
+        &HashMap::from([(hers.id, Assignee::User(alice))])
     );
-    // a task that asked for a placeholder already keeps its own
-    assert_eq!(
-        tasks[&shared].allocations(),
-        &HashMap::from([(Worker::Placeholder, hours(2))])
-    );
+    // a task that asked for a placeholder already has two
+    assert_eq!(tasks[&shared].allocations(), [handed, other]);
+    // new tasks are placeholders' too, and stay so if she comes back
+    let defaults = tenant.plans()[&plan].scheduler_data();
+    assert_eq!(defaults.default_worker(), &DefaultWorker::Placeholder);
+    plan_update(
+        &mut tenant,
+        root,
+        plan,
+        PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
+    )
+    .unwrap();
+    let defaults = tenant.plans()[&plan].scheduler_data();
+    assert_eq!(defaults.default_worker(), &DefaultWorker::Placeholder);
 }
 // }}}
 

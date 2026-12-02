@@ -1,4 +1,6 @@
 // modules {{{
+use uuid::Uuid;
+
 use crate::{
     planner::items::{dependency::PlanNode, task::Worker},
     scheduler::{
@@ -64,6 +66,8 @@ pub enum Progress {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slot {
+    /// The task's allocation it is for
+    pub id: Uuid,
     pub worker: Worker,
     pub hours: u8,
     /// In row order, a single row for a named or recorded person

@@ -39,16 +39,12 @@ pub trait PlanItem: Entity<Plan> + AbstractPlanNode {
     fn affinities(&self) -> Vec<Uuid> {
         Vec::new()
     }
-    /// Must be a subset of `workers`
-    fn recorded_workers(&self) -> Vec<Worker> {
-        Vec::new()
-    }
 }
 
 // plan_item {{{
 macro_rules! plan_item {
     ($ty:ident, $node:ident, $new:ty, $patch:ty, $field:ident
-     $(, workers: $workers:expr, affinities: $affinities:expr, recorded: $recorded:expr)?) => {
+     $(, workers: $workers:expr, affinities: $affinities:expr)?) => {
         impl Entity<Plan> for $ty {
             type New = $new;
             type Patch = $patch;
@@ -92,17 +88,14 @@ macro_rules! plan_item {
             fn affinities(&self) -> Vec<Uuid> {
                 $affinities(self)
             }
-            fn recorded_workers(&self) -> Vec<Worker> {
-                $recorded(self)
-            })?
+)?
         }
     };
 }
 
 plan_item!(Task, Task, NewTask, TaskPatch, tasks,
-    workers: |t: &Task| t.allocations().keys().cloned().collect(),
-    affinities: |t: &Task| t.affinities().ids().collect(),
-    recorded: |t: &Task| t.actual_workers().keys().cloned().collect());
+    workers: |t: &Task| t.allocations().iter().map(|a| a.worker.clone()).collect(),
+    affinities: |t: &Task| t.affinities().ids().collect());
 plan_item!(
     Milestone,
     Milestone,
@@ -112,12 +105,10 @@ plan_item!(
 );
 plan_item!(PlanBuffer, PlanBuffer, NewPlanBuffer, PlanBufferPatch, plan_buffers,
     workers: |_: &PlanBuffer| Vec::new(),
-    affinities: |i: &PlanBuffer| i.affinities().ids().collect(),
-    recorded: |_: &PlanBuffer| Vec::new());
+    affinities: |i: &PlanBuffer| i.affinities().ids().collect());
 plan_item!(PlanDelay, PlanDelay, NewPlanDelay, PlanDelayPatch, plan_delays,
     workers: |_: &PlanDelay| Vec::new(),
-    affinities: |i: &PlanDelay| i.affinities().ids().collect(),
-    recorded: |_: &PlanDelay| Vec::new());
+    affinities: |i: &PlanDelay| i.affinities().ids().collect());
 plan_item!(
     TaskGroup,
     TaskGroup,

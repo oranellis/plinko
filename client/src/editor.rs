@@ -13,7 +13,7 @@ use plinko::{
         milestone::{Milestone, MilestonePatch, NewMilestone},
         plan_buffer::{NewPlanBuffer, PlanBuffer, PlanBufferPatch},
         plan_delay::{NewPlanDelay, PlanDelay, PlanDelayPatch},
-        task::{Assignee, Collection, NewTask, Task, TaskPatch, Worker},
+        task::{Allocation, Assignee, Collection, NewTask, Task, TaskPatch, Worker},
         task_group::{NewTaskGroup, TaskGroup, TaskGroupPatch},
     },
     planner::{
@@ -30,8 +30,9 @@ use crate::{
     edit_keys::KeyMode,
     forms,
     icons::{Icon, IconKind},
+    keyscope::{Action, Binding, Scope, Table, doc},
     sync::Sync,
-    ui::{Choice, Hours, List, Picker, use_sync},
+    ui::{Choice, Hours, KeyBadge, KeyLabel, List, Picker, use_sync},
 };
 // }}}
 
@@ -75,17 +76,13 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 true => Task::from(NewTask { id, name, parent }),
                 false => plan.tasks().get(&id)?.clone(),
             };
-            let allocations: HashMap<Worker, Workload> = draft
-                .allocations
-                .iter()
-                .filter_map(|(w, h)| Some((w.clone(), Workload::new(*h).ok()?)))
-                .collect();
+            let allocations = draft.allocations.clone();
             // actual workers are kept only for those still allocated
-            let kept: HashMap<Worker, Assignee> = old
+            let kept: HashMap<Uuid, Assignee> = old
                 .actual_workers()
                 .iter()
-                .filter(|(worker, _)| allocations.contains_key(worker))
-                .map(|(w, a)| (w.clone(), *a))
+                .filter(|(id, _)| allocations.iter().any(|a| a.id == **id))
+                .map(|(id, a)| (*id, *a))
                 .collect();
             let state = old.persistent_state();
             PlanUpdate::Task(Crud::Update(TaskPatch {
@@ -95,7 +92,7 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
                 duration: changed(&old.duration(), days(1)),
                 time_constraint: changed(&old.time_constraint(), draft.constraint),
                 dependencies: changed(old.dependencies(), dependencies),
-                allocations: changed(old.allocations(), allocations),
+                allocations: changed(&old.allocations().to_vec(), allocations),
                 affinities: ItemAffinitiesPatch::between(old.affinities(), &draft.affinities),
                 actual_workers: changed(old.actual_workers(), kept),
                 persistent_state: changed(&state, draft.dates(state)),
@@ -232,9 +229,9 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
         return true;
     };
     sync.with_tenant_plan_untracked(plan, |t, p| {
-        let asked: Vec<&Worker> = draft.allocations.iter().map(|(w, _)| w).collect();
+        let asked: Vec<&Worker> = draft.allocations.iter().map(|a| &a.worker).collect();
         let saved = p.tasks().get(&id).map(|task| {
-            let mut was: Vec<&Worker> = task.allocations().keys().collect();
+            let mut was: Vec<&Worker> = task.allocations().iter().map(|a| &a.worker).collect();
             let mut now = asked.clone();
             was.sort_by_key(|w| forms::worker_value(w));
             now.sort_by_key(|w| forms::worker_value(w));
@@ -251,7 +248,7 @@ pub fn staffable(sync: Sync, plan: ShortId, draft: &Draft) -> bool {
 #[derive(Clone, Copy)]
 struct Allocations(RwSignal<Option<Draft>>);
 
-type Staff = Vec<(Worker, u8)>;
+type Staff = Vec<Allocation>;
 
 impl Allocations {
     fn with<R>(self, f: impl FnOnce(&Staff) -> R) -> R {
@@ -279,6 +276,235 @@ impl Allocations {
             }
         });
     }
+
+    fn set_worker(self, row: usize, worker: Worker) {
+        self.update(|a| {
+            if let Some(a) = a.get_mut(row) {
+                a.worker = worker;
+            }
+        });
+    }
+}
+// }}}
+
+// choosing {{{
+/// What a worker row asks for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerKind {
+    Placeholder,
+    Person,
+    Collection,
+}
+
+impl WorkerKind {
+    /// As listed, the placeholder first
+    pub const ALL: [WorkerKind; 3] = [
+        WorkerKind::Placeholder,
+        WorkerKind::Person,
+        WorkerKind::Collection,
+    ];
+
+    pub fn of(worker: &Worker) -> Self {
+        match worker {
+            Worker::Placeholder => WorkerKind::Placeholder,
+            Worker::User(_) => WorkerKind::Person,
+            Worker::Collection(_) => WorkerKind::Collection,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            WorkerKind::Placeholder => "Placeholder",
+            WorkerKind::Person => "Person",
+            WorkerKind::Collection => "Collection",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            WorkerKind::Placeholder => "p",
+            WorkerKind::Person => "o",
+            WorkerKind::Collection => "l",
+        }
+    }
+
+    fn icon(self) -> IconKind {
+        match self {
+            WorkerKind::Placeholder => IconKind::Placeholder,
+            WorkerKind::Person => IconKind::Person,
+            WorkerKind::Collection => IconKind::Users,
+        }
+    }
+}
+
+/// A worker row being changed: its kinds listed, or a person or a collection being picked
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choosing {
+    pub row: usize,
+    pub step: Step,
+    /// Added to be chosen for, so taken away again when nothing is
+    pub fresh: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Kinds,
+    Person,
+    Collection,
+}
+
+/// Makes the row that kind: a placeholder at once, a person or a collection once picked
+pub fn choose(
+    draft: RwSignal<Option<Draft>>,
+    choosing: RwSignal<Option<Choosing>>,
+    row: usize,
+    kind: WorkerKind,
+    fresh: bool,
+) {
+    let step = match kind {
+        WorkerKind::Placeholder => {
+            Allocations(draft).set_worker(row, Worker::Placeholder);
+            choosing.set(None);
+            return;
+        }
+        WorkerKind::Person => Step::Person,
+        WorkerKind::Collection => Step::Collection,
+    };
+    choosing.set(Some(Choosing { row, step, fresh }));
+}
+
+/// Leaves the row as it was, taking away one added for the choice
+pub fn give_up(draft: RwSignal<Option<Draft>>, choosing: RwSignal<Option<Choosing>>) {
+    let Some(was) = choosing.get_untracked() else {
+        return;
+    };
+    choosing.set(None);
+    if was.fresh {
+        Allocations(draft).update(|a| {
+            if was.row < a.len() {
+                a.remove(was.row);
+            }
+        });
+    }
+}
+
+/// A placeholder row with its kinds listed, the placeholder first; returns its row
+pub fn add_row(draft: RwSignal<Option<Draft>>, choosing: RwSignal<Option<Choosing>>) -> usize {
+    let mut row = 0;
+    Allocations(draft).update(|a| {
+        a.push(Allocation::new(Worker::Placeholder, 4));
+        row = a.len() - 1;
+    });
+    choosing.set(Some(Choosing {
+        row,
+        step: Step::Kinds,
+        fresh: true,
+    }));
+    row
+}
+// }}}
+
+// KindMenu {{{
+#[derive(Clone, Copy)]
+pub struct KindKeys {
+    at: RwSignal<usize>,
+    pick: Callback<WorkerKind>,
+}
+
+pub static KIND_KEYS: Table<KindKeys> = Table {
+    name: "With a worker's kinds listed",
+    rows: &[
+        Binding {
+            keys: &["p", "o", "l"],
+            also: &[],
+            about: "A placeholder, a person picked from the list, or a collection picked in its window",
+            action: Action::Run(|k, key| {
+                let kind = WorkerKind::ALL.into_iter().find(|w| w.key() == key);
+                if let Some(kind) = kind {
+                    k.pick.run(kind);
+                }
+                kind.is_some()
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["↑", "↓"],
+            also: &["k", "j"],
+            about: "Move along them, as k and j do",
+            action: Action::Run(|k, key| {
+                let down = matches!(key, "↓" | "j");
+                k.at.update(|at| {
+                    *at = match down {
+                        true => (*at + 1).min(WorkerKind::ALL.len() - 1),
+                        false => at.saturating_sub(1),
+                    }
+                });
+                true
+            }),
+            inherit: false,
+        },
+        Binding {
+            keys: &["enter"],
+            also: &[],
+            about: "Pick the marked one",
+            action: Action::Run(|k, _| {
+                k.pick.run(WorkerKind::ALL[k.at.get_untracked()]);
+                true
+            }),
+            inherit: false,
+        },
+        doc(&["escape"], "Leave the worker as it was"),
+    ],
+    parent: None,
+    leave: None,
+};
+
+/// The kinds a worker can be, under the row's mark
+#[component]
+fn KindMenu(
+    anchor: NodeRef<leptos::html::Button>,
+    /// Marked first
+    now: WorkerKind,
+    on_pick: Callback<WorkerKind>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let scope = Scope::new(crate::keyscope::Kind::Own, || true, on_close);
+    crate::keyscope::provide(scope);
+    let at = RwSignal::new(WorkerKind::ALL.iter().position(|k| *k == now).unwrap_or(0));
+    crate::keyscope::listen_page(KindKeys { at, pick: on_pick }, |_| Some(&KIND_KEYS));
+    let place = RwSignal::new(None::<(f64, f64)>);
+    Effect::new(move |_| {
+        if let Some(b) = anchor.get() {
+            let r = b.get_bounding_client_rect();
+            place.set(Some((r.left(), r.bottom() + 4.0)));
+        }
+    });
+    view! {
+        <leptos::portal::Portal>
+            <div class="picker-backdrop" on:click=move |_| on_close.run(())></div>
+            <div
+                class="popover kindmenu"
+                style=move || place.get().map_or("visibility:hidden".to_string(), |(x, y)| format!("left:{x}px;top:{y}px"))
+            >
+                <ul>
+                    {WorkerKind::ALL.into_iter().enumerate().map(|(i, kind)| {
+                        let key = kind.key().chars().next().unwrap_or(' ');
+                        view! {
+                            <li><button
+                                type="button"
+                                class:at=move || at.get() == i
+                                on:pointerenter=move |_| at.set(i)
+                                on:click=move |_| on_pick.run(kind)
+                            >
+                                <Icon kind=kind.icon() size=18 />
+                                <KeyLabel text=kind.label() key=key />
+                            </button></li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </div>
+        </leptos::portal::Portal>
+    }
 }
 // }}}
 
@@ -290,133 +516,82 @@ pub fn WorkersWindow(
     draft: RwSignal<Option<Draft>>,
     /// Whether the keys are on the card, and on which row
     mode: RwSignal<KeyMode>,
-    /// A row whose worker list should open
-    open_row: RwSignal<Option<usize>>,
-    /// Set to open the window that adds workers by collection
-    collect: RwSignal<bool>,
+    /// A worker row being changed
+    choosing: RwSignal<Option<Choosing>>,
     affine: AffinityKeys,
 ) -> impl IntoView {
     let start = draft.get_untracked();
     let task = start
         .as_ref()
         .is_some_and(|d| matches!(d.node, PlanNode::Task(_)));
-    let allocations = Allocations(draft);
-    // a list asked for and not yet opened would open on the next item's card
+    // a choice begun and not finished would carry on to the next item's card
     on_cleanup(move || {
-        open_row.try_set(None);
-        collect.try_set(false);
+        choosing.try_set(None);
         affine.open.try_set(None);
         affine.adding.try_set(false);
     });
     // the keys are on the card while it has a row marked
-    crate::keyscope::provide(crate::keyscope::Scope::new(
+    crate::keyscope::provide(Scope::new(
         crate::keyscope::Kind::Mode,
         move || mode.get().on_card(),
         Callback::new(move |()| mode.set(KeyMode::Bar)),
     ));
     view! {
         <div class="workerwin fadein" class:keys=move || mode.get().on_card() on:click=|ev| ev.stop_propagation()>
-            {task.then(|| view! { <Workers plan=plan allocations=allocations cursor=Signal::derive(move || mode.get().worker()) open_row=open_row collect=collect /> })}
+            {task.then(|| view! { <Workers plan=plan draft=draft mode=mode choosing=choosing /> })}
             <Affinities plan=plan draft=draft keys=affine />
         </div>
     }
 }
 
-/// Yourself when you are in the plan, then the first person in it not yet allocated
-pub fn next_worker(sync: Sync, plan: ShortId, asked: &[(Worker, u8)]) -> Option<Worker> {
-    let me = sync.me.get_untracked().map(|m| Worker::User(m.id));
-    let options = sync
-        .tenant
-        .with_untracked(|t| Some(worker_options_of(t.as_ref()?, plan)))
-        .unwrap_or_default();
-    let people: Vec<Worker> = options
-        .into_iter()
-        .filter_map(|(v, _)| forms::parse_worker(&v))
-        .filter(|w| *w != Worker::Placeholder)
-        .collect();
-    let taken = |w: &Worker| asked.iter().any(|(x, _)| x == w);
-    me.filter(|m| people.contains(m))
-        .into_iter()
-        .chain(people.iter().cloned())
-        .find(|w| !taken(w))
-}
-
-fn worker_options(plan: ShortId) -> Signal<Vec<(String, String)>> {
-    let sync = use_sync();
-    Signal::derive(move || {
-        sync.tenant
-            .with(|t| t.as_ref().map(|t| worker_options_of(t, plan)))
-            .unwrap_or_default()
-    })
-}
-
-/// The placeholder and the plan's people. Untracked.
-fn worker_options_of(
-    t: &plinko::multitenancy::tenant::Tenant,
-    plan: ShortId,
-) -> Vec<(String, String)> {
-    let mut options = vec![("placeholder".to_string(), "Placeholder".to_string())];
+/// The plan's people, by name. Untracked.
+fn people_of(t: &plinko::multitenancy::tenant::Tenant, plan: ShortId) -> Vec<Choice> {
     let Some(p) = t.plans().get(&plan) else {
-        return options;
+        return Vec::new();
     };
-    let mut named: Vec<(String, String)> = p
+    let mut named: Vec<Choice> = p
         .users()
         .keys()
         .map(|id| {
             let name = t.users().get(id).map_or("Someone", |u| u.name());
-            (forms::worker_value(&Worker::User(*id)), name.to_string())
+            Choice::new(forms::worker_value(&Worker::User(*id)), name, "")
         })
         .collect();
-    named.sort_by(|a, b| a.1.cmp(&b.1));
-    options.extend(named);
-    options
+    named.sort_by(|a, b| a.label.cmp(&b.label));
+    named
 }
 
 #[component]
 fn Workers(
     plan: ShortId,
-    allocations: Allocations,
-    cursor: Signal<Option<usize>>,
-    open_row: RwSignal<Option<usize>>,
-    collect: RwSignal<bool>,
+    draft: RwSignal<Option<Draft>>,
+    mode: RwSignal<KeyMode>,
+    choosing: RwSignal<Option<Choosing>>,
 ) -> impl IntoView {
-    let named = worker_options(plan);
+    let allocations = Allocations(draft);
+    let cursor = move || mode.get().worker();
     let sync = use_sync();
-    // the collection window, for a new row or the row it changes
-    let collecting = RwSignal::new(None::<Option<usize>>);
+    let people = Signal::derive(move || {
+        sync.tenant
+            .with(|t| t.as_ref().map(|t| people_of(t, plan)))
+            .unwrap_or_default()
+    });
     let staffed = Memo::new(move |_| {
         let asked = allocations.get();
         sync.with_tenant_plan(plan, |t, p| {
-            Some(t.staffable(p, asked.iter().map(|(w, _)| w)))
+            Some(t.staffable(p, asked.iter().map(|a| &a.worker)))
         })
         .unwrap_or(true)
     });
-    Effect::new(move |_| {
-        if collect.get() {
-            collect.set(false);
-            collecting.set(Some(None));
-        }
-    });
-    // a collection row opens the window where a person's row opens its list
-    Effect::new(move |_| {
-        let Some(i) = open_row.get() else {
+    let collected = Callback::new(move |c: Collection| {
+        let Some(at) = choosing.get_untracked() else {
             return;
         };
-        let collection =
-            allocations.with_untracked(|a| matches!(a.get(i), Some((Worker::Collection(_), _))));
-        if collection {
-            open_row.set(None);
-            collecting.set(Some(Some(i)));
-        }
-    });
-    let picked = Callback::new(move |c: Collection| {
-        let row = collecting.get_untracked().flatten();
-        collecting.set(None);
         let worker = Worker::Collection(c);
         let elsewhere = allocations.with_untracked(|a| {
             a.iter()
                 .enumerate()
-                .any(|(j, (w, _))| *w == worker && Some(j) != row)
+                .any(|(j, other)| other.worker == worker && j != at.row)
         });
         if elsewhere {
             sync.notice.set(Some(
@@ -424,14 +599,12 @@ fn Workers(
             ));
             return;
         }
-        allocations.update(|a| match row.and_then(|i| a.get_mut(i)) {
-            Some(at) => at.0 = worker,
-            None => a.push((worker, 4)),
-        });
+        choosing.set(None);
+        allocations.set_worker(at.row, worker);
     });
     // the list shows three rows and scrolls, so the row the keys are on is scrolled to
     Effect::new(move |_| {
-        if cursor.get().is_none() {
+        if cursor().is_none() {
             return;
         }
         request_animation_frame(|| {
@@ -455,16 +628,6 @@ fn Workers(
             }
         });
     });
-    let choices = Signal::derive(move || {
-        named
-            .get()
-            .into_iter()
-            .map(|(v, l)| {
-                let tone = if v == "placeholder" { "ghost" } else { "" };
-                Choice::new(v, l, tone)
-            })
-            .collect::<Vec<_>>()
-    });
     view! {
         <List
             label="Workers"
@@ -474,102 +637,119 @@ fn Workers(
             label_key='w'
             count=Signal::derive(move || allocations.with(Vec::len))
             on_add=Callback::new(move |()| {
-                let next = allocations.with_untracked(|a| next_worker(use_sync(), plan, a));
-                if let Some(worker) = next {
-                    allocations.update(|a| a.push((worker, 4)));
-                }
+                let row = add_row(draft, choosing);
+                mode.set(KeyMode::Workers(row));
             })
-            also=("From collection…", 'f', "Add everyone in a group, or with some tags, as one worker", Callback::new(move |()| collecting.set(Some(None))))
-            extra=(
-                IconKind::Placeholder,
-                "Add a placeholder, for work nobody is chosen for yet",
-                Callback::new(move |()| {
-                    allocations.update(|a| {
-                        if !a.iter().any(|(w, _)| *w == Worker::Placeholder) {
-                            a.push((Worker::Placeholder, 4));
-                        }
-                    });
-                }),
-            )
         >
             <For each=move || 0..allocations.with(Vec::len) key=|i| *i children=move |i| {
-                let worker = Signal::derive(move || {
-                    allocations.with(|a| a.get(i).map(|(w, _)| forms::worker_value(w)).unwrap_or_default())
+                let kind = Memo::new(move |_| {
+                    allocations.with(|a| a.get(i).map(|a| WorkerKind::of(&a.worker)))
                 });
                 // memos, so the row's picker and face stay as they are while the rest of the
                 // draft changes
-                let collection = Memo::new(move |_| {
-                    allocations.with(|a| match a.get(i) {
-                        Some((Worker::Collection(c), _)) => Some(c.clone()),
-                        _ => None,
-                    })
+                let worker = Memo::new(move |_| {
+                    allocations.with(|a| a.get(i).map(|a| a.worker.clone()))
+                });
+                let value = Signal::derive(move || {
+                    worker.with(|w| w.as_ref().map(forms::worker_value).unwrap_or_default())
                 });
                 let hours = Signal::derive(move || {
-                    allocations.with(|a| a.get(i).map_or(0, |(_, h)| i64::from(*h)))
+                    allocations.with(|a| a.get(i).map_or(0, |a| i64::from(a.hours.get())))
                 });
-                // workers on other rows are not offered again
+                // people on other rows are not offered again
                 let open = Signal::derive(move || {
                     let taken: Vec<String> = allocations.with(|a| {
                         a.iter()
                             .enumerate()
                             .filter(|(j, _)| *j != i)
-                            .map(|(_, (w, _))| forms::worker_value(w))
+                            .map(|(_, a)| forms::worker_value(&a.worker))
                             .collect()
                     });
-                    choices.with(|all| {
+                    people.with(|all| {
                         all.iter().filter(|c| !taken.contains(&c.value)).cloned().collect::<Vec<_>>()
                     })
                 });
-                let person = Memo::new(move |_| {
-                    let id = allocations.with(|a| match a.get(i) {
-                        Some((Worker::User(id), _)) => Some(*id),
-                        _ => None,
-                    })?;
-                    let name = sync.tenant.with(|t| t.as_ref()?.users().get(&id).map(|u| u.name().to_string()))?;
-                    Some((id, name))
+                let step = Memo::new(move |_| choosing.get().filter(|c| c.row == i).map(|c| (c.step, c.fresh)));
+                let here = Signal::derive(move || cursor() == Some(i));
+                let mark = NodeRef::<leptos::html::Button>::new();
+                let label = move || {
+                    let w = worker.get()?;
+                    sync.tenant.with(|t| t.as_ref().map(|t| forms::worker_label(t, &w)))
+                };
+                let set_person = Callback::new(move |v: String| {
+                    if let Some(w) = forms::parse_worker(&v) {
+                        choosing.set(None);
+                        allocations.set_worker(i, w);
+                    }
                 });
                 view! {
-                    <div class="row" class:cursor=move || cursor.get() == Some(i)>
-                        {move || match (person.get(), collection.with(Option::is_some)) {
-                            (Some((id, name)), _) => view! { <crate::person::FaceButton id=id name=name size=26 /> }.into_any(),
-                            (None, true) => view! { <span class="facebtn collectionmark"><Icon kind=IconKind::Users size=18 /></span> }.into_any(),
-                            (None, false) => view! { <span class="facebtn"></span> }.into_any(),
-                        }}
-                        {move || match collection.get() {
-                            Some(c) => {
-                                let label = sync.tenant.with(|t| {
-                                    t.as_ref().map(|t| forms::worker_label(t, &Worker::Collection(c)))
-                                });
-                                view! {
-                                    <button type="button" class="picker" title="Change the collection" on:click=move |_| collecting.set(Some(Some(i)))>
-                                        <span>{label}</span>
-                                        <span class="chevron">"▾"</span>
-                                    </button>
-                                }.into_any()
-                            }
-                            None => view! {
+                    <div class="row" class:cursor=here>
+                        <button
+                            type="button"
+                            class="facebtn kindbtn"
+                            node_ref=mark
+                            title="What kind of worker it is"
+                            aria-label="What kind of worker it is"
+                            on:click=move |_| choosing.set(Some(Choosing { row: i, step: Step::Kinds, fresh: false }))
+                        >
+                            {move || match (worker.get(), kind.get()) {
+                                (Some(Worker::User(id)), _) => {
+                                    let name = Signal::derive(move || {
+                                        sync.tenant.with(|t| t.as_ref().and_then(|t| t.users().get(&id).map(|u| u.name().to_string())).unwrap_or_default())
+                                    });
+                                    view! { <crate::person::Face id=id name=name size=26 /> }.into_any()
+                                }
+                                (_, Some(kind)) => view! { <span class="kindmark"><Icon kind=kind.icon() size=16 /></span> }.into_any(),
+                                _ => ().into_any(),
+                            }}
+                            <KeyBadge key="t" of=&crate::edit_keys::WORKER_KEYS lit=here />
+                        </button>
+                        {move || match (step.get(), kind.get()) {
+                            (Some((Step::Person, _)), _) => view! {
                                 <Picker
-                                    value=worker
+                                    value=value
                                     choices=open
-                                    placeholder="Select worker…"
-                                    opener=(open_row, i)
-                                    on_change=Callback::new(move |v: String| {
-                                        if let Some(w) = forms::parse_worker(&v) {
-                                            allocations.update(|a| if let Some(a) = a.get_mut(i) { a.0 = w });
+                                    placeholder="Select person…"
+                                    open_now=true
+                                    on_change=set_person
+                                    on_close=Callback::new(move |()| {
+                                        if choosing.get_untracked().is_some_and(|c| c.row == i && c.step == Step::Person) {
+                                            give_up(draft, choosing);
                                         }
                                     })
                                 />
                             }.into_any(),
+                            (_, Some(WorkerKind::Person)) => view! {
+                                <Picker value=value choices=open placeholder="Select person…" on_change=set_person />
+                            }.into_any(),
+                            (_, Some(WorkerKind::Collection)) => view! {
+                                <button type="button" class="picker" title="Change the collection" on:click=move |_| choose(draft, choosing, i, WorkerKind::Collection, false)>
+                                    <span>{label}</span>
+                                    <span class="chevron">"▾"</span>
+                                </button>
+                            }.into_any(),
+                            _ => view! { <span class="picker ghost">{label}</span> }.into_any(),
                         }}
                         <Hours
                             value=hours
                             on_change=Callback::new(move |n: u8| {
-                                allocations.update(|a| if let Some(a) = a.get_mut(i) { a.1 = n });
+                                allocations.update(|a| if let Some(a) = a.get_mut(i) { a.hours = Workload::new_const(n.min(8)) });
                             })
                         />
                         <button type="button" class="plain" aria-label="Remove worker" on:click=move |_| {
                             allocations.update(|a| { if i < a.len() { a.remove(i); } });
                         }>"✕"</button>
+                        {move || matches!(step.get(), Some((Step::Kinds, _))).then(|| {
+                            let (fresh, now) = (step.get_untracked().is_some_and(|s| s.1), kind.get_untracked().unwrap_or(WorkerKind::Placeholder));
+                            view! {
+                                <KindMenu
+                                    anchor=mark
+                                    now=if fresh { WorkerKind::Placeholder } else { now }
+                                    on_pick=Callback::new(move |k: WorkerKind| choose(draft, choosing, i, k, fresh))
+                                    on_close=Callback::new(move |()| give_up(draft, choosing))
+                                />
+                            }
+                        })}
                     </div>
                 }
             } />
@@ -577,25 +757,26 @@ fn Workers(
         <Show when=move || !staffed.get()>
             <p class="small warn">{UNSTAFFABLE}</p>
         </Show>
-        {move || collecting.get().map(|row| {
-            let start = row.and_then(|i| allocations.with_untracked(|a| match a.get(i) {
-                Some((Worker::Collection(c), _)) => Some(c.clone()),
+        {move || choosing.get().filter(|c| c.step == Step::Collection).map(|c| {
+            let start = allocations.with_untracked(|a| match a.get(c.row).map(|a| &a.worker) {
+                Some(Worker::Collection(c)) => Some(c.clone()),
                 _ => None,
-            }));
+            });
             // on the body, as the card is a layer under the editor's bar
             view! {
                 <leptos::portal::Portal>
                     <crate::collection::CollectionWindow
                         plan=plan
                         start=start.clone()
-                        on_pick=picked
-                        on_close=Callback::new(move |()| collecting.set(None))
+                        on_pick=collected
+                        on_close=Callback::new(move |()| give_up(draft, choosing))
                     />
                 </leptos::portal::Portal>
             }
         })}
     }
 }
+// }}}
 
 /// What the keys ask of an item's affinities, a focus nested in the workers card
 #[derive(Clone, Copy)]

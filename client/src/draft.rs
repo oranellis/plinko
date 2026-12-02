@@ -16,11 +16,11 @@ use plinko::{
         parent::Parent,
         plan_buffer::NewPlanBuffer,
         plan_delay::NewPlanDelay,
-        task::{NewTask, PersistentState, Worker},
+        task::{Allocation, NewTask, PersistentState, Worker},
         task_group::NewTaskGroup,
     },
     planner::{
-        plan::Plan,
+        plan::{DefaultWorker, Plan},
         plan_update::PlanUpdate,
         resources::affinity::{BaseAffinity, ItemAffinities},
     },
@@ -29,12 +29,23 @@ use uuid::Uuid;
 
 use crate::model::NodeKind;
 use crate::{
-    forms,
     gantt::shift::{Held, Pin},
     model,
     sync::Sync,
 };
 // }}}
+
+/// Who the plan gives a new task, half a day: its maker only while they are in it
+fn default_allocation(plan: &Plan, me: Option<Uuid>) -> Allocation {
+    let worker = match plan.scheduler_data().default_worker() {
+        DefaultWorker::Creator => me
+            .filter(|me| plan.users().contains_key(me))
+            .map_or(Worker::Placeholder, Worker::User),
+        DefaultWorker::Placeholder => Worker::Placeholder,
+        DefaultWorker::Chosen(worker) => worker.clone(),
+    };
+    Allocation::new(worker, 4)
+}
 
 // constants {{{
 pub const NEW_DAYS: u32 = 3;
@@ -51,8 +62,8 @@ pub struct Draft {
     pub constraint: NodeConstraint,
     /// The last pin chosen (from the plan or moved since), which holding it again goes back to
     pub chosen: Option<Pin>,
-    /// Workers and their hours a day
-    pub allocations: Vec<(Worker, u8)>,
+    /// Workers and their hours a day, in the order added
+    pub allocations: Vec<Allocation>,
     /// Tasks, delays and buffers only
     pub affinities: ItemAffinities,
     pub parent: Parent,
@@ -173,15 +184,7 @@ impl Draft {
             PlanNode::Task(id) => plan.tasks().get(&id),
             _ => None,
         };
-        let mut allocations: Vec<(Worker, u8)> = task
-            .map(|t| {
-                t.allocations()
-                    .iter()
-                    .map(|(w, h)| (w.clone(), h.get()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        allocations.sort_by_key(|(w, _)| forms::worker_value(w));
+        let allocations = task.map(|t| t.allocations().to_vec()).unwrap_or_default();
         let affinities = plan.item_affinities(node).cloned().unwrap_or_default();
         Some(Self {
             node,
@@ -244,14 +247,13 @@ impl Draft {
 
     /// `new` is the parent of an item being added; `None` opens one in the plan
     pub fn open(sync: Sync, plan: ShortId, node: PlanNode, new: Option<Parent>) -> Option<Self> {
-        // whoever adds a task is allocated half a day by default
-        let me = sync.me.get_untracked().map(|m| (Worker::User(m.id), 4));
+        let me = sync.me.get_untracked().map(|m| m.id);
         sync.with_plan_untracked(plan, |plan| match new {
             Some(parent) => {
                 let mut draft = Self::new(plan, node, parent);
-                draft
-                    .allocations
-                    .extend(me.filter(|_| matches!(node, PlanNode::Task(_))));
+                if matches!(node, PlanNode::Task(_)) {
+                    draft.allocations.push(default_allocation(plan, me));
+                }
                 Some(draft)
             }
             None => Self::of(plan, node),

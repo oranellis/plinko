@@ -784,6 +784,12 @@ button.ctx:disabled { opacity: 0.35; cursor: default; }
 .addpeople input.search { margin: 0; max-width: 360px; }
 
 /* the workers card: a collection's mark where a person's face goes */
+button.kindbtn { position: relative; width: 26px; height: 26px; display: inline-grid; place-items: center; }
+button.kindbtn:hover .kindmark { box-shadow: 0 0 0 2px var(--accent); }
+.kindmark { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); }
+span.picker.ghost { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 10px; font-size: 14px; color: var(--muted); }
+.kindmenu li button { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 6px 10px; }
+.kindmenu li button svg { color: var(--muted); }
 .facebtn.collectionmark { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); }
 .adds button.add { white-space: nowrap; }
 

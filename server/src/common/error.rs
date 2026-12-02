@@ -25,6 +25,8 @@ pub enum PlinkoError {
     UnknownWorkerSlot(Uuid),
     /// A task's workers need more different people than they can be filled by
     NotEnoughPeople(Uuid),
+    /// A task asks for the same person or collection twice, or has two allocations of one id
+    WorkerTwice(Uuid),
     InvalidDuration,
     Forbidden(Uuid),
     /// A shared milestone's copy, whose name and date constraint are its original's
@@ -76,6 +78,9 @@ impl std::fmt::Display for PlinkoError {
                 )
             }
             PlinkoError::InvalidDuration => write!(f, "a duration must be at least 1 day"),
+            PlinkoError::WorkerTwice(id) => {
+                write!(f, "task {id} asks for the same worker twice")
+            }
             PlinkoError::NotEnoughPeople(_) => write!(
                 f,
                 "its workers need more different people than they can be filled by"

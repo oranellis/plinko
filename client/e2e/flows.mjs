@@ -206,6 +206,28 @@ const was = await isPublic();
 await k.keyboard.press("u"); await sleep(600);
 expect(was !== null && await isPublic() !== was, "u makes the plan public, or private");
 await k.keyboard.press("u"); await sleep(400);
+// workers: a adds a row with its kinds listed, the placeholder first, and escape takes it away;
+// p, o and l make the marked one each kind, and giving up a pick leaves it as it was
+await k.keyboard.press(","); await sleep(500);
+await k.keyboard.press("/"); await k.keyboard.type("Design"); await k.keyboard.press("Enter"); await sleep(500);
+await k.keyboard.press("e"); await sleep(500); await k.keyboard.press("w"); await sleep(300);
+const workers = () => k.evaluate(() => [...document.querySelectorAll(".workerwin .field:first-child .row .picker")].map((p) => p.textContent.replace("▾", "").trim()));
+const first = await workers();
+await k.keyboard.press("a"); await sleep(300);
+const kinds = await k.evaluate(() => [...document.querySelectorAll(".kindmenu button")].map((b) => (b.classList.contains("at") ? "*" : "") + b.textContent.trim()));
+await k.keyboard.press("Escape"); await sleep(300);
+expect(kinds.join() === "*Placeholder,Person,Collection" && (await workers()).length === first.length, "a lists a new worker's kinds, the placeholder marked, and escape takes it away");
+await k.keyboard.press("a"); await sleep(300); await k.keyboard.press("Enter"); await sleep(300);
+await k.keyboard.press("a"); await sleep(300); await k.keyboard.press("p"); await sleep(300);
+expect((await workers()).slice(first.length).join() === "Placeholder,Placeholder", "a task can ask for several placeholders");
+await k.keyboard.press("l"); await sleep(400);
+const collecting = !!(await k.$(".modal"));
+await k.keyboard.press("Escape"); await sleep(300);
+await k.keyboard.press("o"); await sleep(400);
+const picking = !!(await k.$(".popover input.search"));
+await k.keyboard.press("Escape"); await sleep(300);
+expect(collecting && picking && (await workers()).at(-1) === "Placeholder", "l and o open the collection window and the person list, and giving up leaves the placeholder");
+await k.keyboard.press("Escape"); await sleep(200); await k.keyboard.press("Enter"); await sleep(800);
 
 console.log("errors:", errors);
 await browser.close();

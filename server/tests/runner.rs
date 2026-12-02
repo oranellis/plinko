@@ -1,7 +1,6 @@
 // modules {{{
 use chrono::{DateTime, NaiveDate, Utc};
 use plinko::{
-    availability::workload::Workload,
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
@@ -10,7 +9,7 @@ use plinko::{
     },
     planner::items::{
         parent::Parent,
-        task::{Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
+        task::{Allocation, Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
     planner::resources::user::NewPlanUser,
     planner::{plan::NewPlan, plan_update::PlanUpdate},
@@ -91,7 +90,7 @@ fn updates_are_staged_applied_and_scheduled() {
     assert_ne!(task, CLIENT_ID);
     let setup = TaskPatch {
         duration: Some(2),
-        allocations: Some([(Worker::User(bob), Workload::new_const(8))].into()),
+        allocations: Some(vec![Allocation::new(Worker::User(bob), 8)]),
         ..patch(task)
     };
     send(&mut tenant, in_plan(PlanUpdate::Task(Crud::Update(setup)))).unwrap();
@@ -119,7 +118,10 @@ fn updates_are_staged_applied_and_scheduled() {
     let recorded = tenant.plans()[&plan].tasks()[&task]
         .actual_workers()
         .clone();
-    assert_eq!(recorded[&Worker::User(bob)], Assignee::User(bob));
+    let slot = tenant.plans()[&plan].tasks()[&task]
+        .allocation_of(&Worker::User(bob))
+        .unwrap();
+    assert_eq!(recorded[&slot], Assignee::User(bob));
     assert_eq!(
         tenant.plans()[&plan].tasks()[&task]
             .persistent_state()
