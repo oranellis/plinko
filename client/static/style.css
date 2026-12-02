@@ -247,7 +247,7 @@ table.grid th:first-child, table.grid td:first-child { text-align: left; positio
 .people > section .bar { margin: 0; }
 .people > section .bar h2 { margin-right: auto; }
 .people h2 { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
-.page:has(.people) { padding: 16px; }
+.page:has(.people):not(:has(.plan)) { padding: 16px; }
 .me { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
 .personcards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 10px; }
 .personcards li { min-width: 0; }
