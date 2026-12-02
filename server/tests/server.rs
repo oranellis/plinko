@@ -24,7 +24,9 @@ use plinko::{
     },
     planner::resources::{tag::NewTag, user::NewPlanUser},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
-    protocol::{ClientMessage, Created, Resume, ServerMessage, plans_digest},
+    protocol::{
+        ClientMessage, Created, OUTDATED, Resume, ServerMessage, plans_digest, socket_query,
+    },
     scheduler::state::TenantVolatileState,
     store::Store,
 };
@@ -271,9 +273,14 @@ async fn connect_resuming(
     token: &str,
     resume: Option<Resume>,
 ) -> Result<Socket, tungstenite::Error> {
-    let query = resume
-        .map(|r| format!("?{}", r.query()))
-        .unwrap_or_default();
+    connect_with(address, token, &socket_query(resume)).await
+}
+
+async fn connect_with(
+    address: std::net::SocketAddr,
+    token: &str,
+    query: &str,
+) -> Result<Socket, tungstenite::Error> {
     let mut request = format!("ws://{address}/ws{query}")
         .into_client_request()
         .unwrap();
@@ -359,6 +366,23 @@ async fn the_socket_needs_a_session_and_starts_with_a_snapshot() {
         next(&mut socket).await,
         ServerMessage::Schedule { seq: 0, .. }
     ));
+}
+// }}}
+
+// a_client_of_another_build_is_told_it_is_outdated {{{
+#[tokio::test]
+async fn a_client_of_another_build_is_told_it_is_outdated() {
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    for query in ["", "?build=another"] {
+        let mut socket = connect_with(address, &token, query).await.unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
+        let Ok(Some(Ok(tungstenite::Message::Close(Some(close))))) = message else {
+            panic!("the socket closes at once, with a reason");
+        };
+        assert_eq!(u16::from(close.code), OUTDATED, "for {query:?}");
+    }
 }
 // }}}
 

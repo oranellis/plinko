@@ -11,6 +11,13 @@ After a client change run the script again, or just `./client/build.sh` and refr
 server reads the client's files from disk on each request. Needs the `wasm32-unknown-unknown`
 target and `wasm-bindgen-cli`.
 
+Both are stamped with `git describe` when built, and the server closes the socket of a client of
+another build, which reloads once and then says it is out of date. So after a commit, a new tag,
+or a change staged, build both again, not only the client. `PLINKO_BUILD` in the environment
+sets the stamp instead, for a build outside git.
+
+`cargo build` makes the server only: `client/dist` comes from `client/build.sh`.
+
 ## Settings
 
 The server reads the environment, and `run_debug.sh` passes these on if they are set.

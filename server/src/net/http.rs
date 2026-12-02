@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{
         Query, State, WebSocketUpgrade,
-        ws::{Message, WebSocket},
+        ws::{CloseFrame, Message, WebSocket},
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     codec,
     net::actor::{self, Command, Handle},
-    protocol::{ClientMessage, Profile, Resume},
+    protocol::{BUILD, ClientMessage, OUTDATED, Profile, Resume},
     store::{Store, auth::SESSION_LIFETIME},
 };
 // }}}
@@ -64,6 +64,7 @@ struct ChangePassword {
 /// A `Resume`, if all there
 #[derive(Deserialize)]
 struct SocketQuery {
+    build: Option<String>,
     seq: Option<u64>,
     user: Option<Uuid>,
     plans: Option<u64>,
@@ -286,11 +287,22 @@ async fn socket(
     let (Some(token), Some(user)) = (token(&headers), user_of(&state, &headers).await) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    // a page can only read the close code of a socket that opened, not the status of a refusal
+    if query.build.as_deref() != Some(BUILD) {
+        return upgrade.on_upgrade(|mut socket| async move {
+            let close = CloseFrame {
+                code: OUTDATED,
+                reason: "another build".into(),
+            };
+            let _ = socket.send(Message::Close(Some(close))).await;
+        });
+    }
     let resume = match query {
         SocketQuery {
             seq: Some(seq),
             user: Some(user),
             plans: Some(plans),
+            ..
         } => Some(Resume { seq, user, plans }),
         _ => None,
     };

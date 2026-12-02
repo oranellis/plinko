@@ -15,6 +15,13 @@ use crate::{
 };
 // }}}
 
+// constants {{{
+/// `git describe` of the source both sides were built from, which they must share
+pub const BUILD: &str = env!("PLINKO_BUILD");
+/// The close code of a socket from a client of another build, which reloads to get the server's
+pub const OUTDATED: u16 = 4000;
+// }}}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub enum ClientMessage {
     /// `request` comes back in the answer
@@ -101,6 +108,14 @@ impl Resume {
         let Self { seq, user, plans } = self;
         format!("seq={seq}&user={user}&plans={plans}")
     }
+}
+// }}}
+
+// socket_query {{{
+/// The query of `/ws`, with the client's build
+pub fn socket_query(resume: Option<Resume>) -> String {
+    let resume = resume.map(|r| format!("&{}", r.query()));
+    format!("?build={BUILD}{}", resume.unwrap_or_default())
 }
 // }}}
 

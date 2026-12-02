@@ -12,7 +12,7 @@ use futures_util::{
     SinkExt, StreamExt,
     future::{Either, select},
 };
-use gloo_net::websocket::{Message, futures::WebSocket};
+use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use leptos::{prelude::*, task::spawn_local};
 use plinko::{
     codec,
@@ -23,7 +23,10 @@ use plinko::{
         user::Role,
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
-    protocol::{ClientMessage, Created, Profile, Resume, ServerMessage, plans_digest},
+    protocol::{
+        ClientMessage, Created, OUTDATED, Profile, Resume, ServerMessage, plans_digest,
+        socket_query,
+    },
     scheduler::state::TenantVolatileState,
 };
 use uuid::Uuid;
@@ -34,7 +37,7 @@ pub enum Link {
     Connecting,
     Live,
     Down,
-    /// The server sends what this page cannot read, being from an older release
+    /// The server is of another build, or sends what this page cannot read
     Outdated,
 }
 
@@ -498,12 +501,22 @@ impl Sync {
             }
         });
         // dropping both halves closes the socket
-        while let Either::Left((Some(Ok(Message::Bytes(bytes))), _)) = select(
-            read.next(),
-            select(&mut stopped, gloo_timers::future::sleep(SILENCE)),
-        )
-        .await
-        {
+        loop {
+            let next = select(
+                read.next(),
+                select(&mut stopped, gloo_timers::future::sleep(SILENCE)),
+            )
+            .await;
+            let bytes = match next {
+                Either::Left((Some(Ok(Message::Bytes(bytes))), _)) => bytes,
+                Either::Left((Some(Err(WebSocketError::ConnectionClose(close))), _))
+                    if close.code == OUTDATED =>
+                {
+                    self.outdated();
+                    break;
+                }
+                _ => break,
+            };
             if self.epoch.get_value() != epoch {
                 break;
             }
@@ -576,9 +589,7 @@ fn socket_url(resume: Option<Resume>) -> String {
     let location = web_sys::window().expect("a browser").location();
     let secure = location.protocol().is_ok_and(|p| p == "https:");
     let host = location.host().unwrap_or_default();
-    let query = resume
-        .map(|r| format!("?{}", r.query()))
-        .unwrap_or_default();
+    let query = socket_query(resume);
     format!("{}://{host}/ws{query}", if secure { "wss" } else { "ws" })
 }
 // }}}
