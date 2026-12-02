@@ -142,6 +142,10 @@ pub fn ViewButton(
     /// Whether the plan shows as a list, for a chart that has one
     #[prop(optional)]
     list: Option<(Signal<bool>, Callback<bool>)>,
+    /// Whether every plan is folded, and folding them all or opening everything, for a chart of
+    /// all plans
+    #[prop(default = None)]
+    fold: Option<(Signal<bool>, Callback<()>)>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
     // its own, as the page's key handlers come before its own and would take its letters
@@ -150,6 +154,8 @@ pub fn ViewButton(
         move || open.get(),
         Callback::new(move |()| open.set(false)),
     );
+    // the list does not fold plans, so it has nothing to collapse
+    let listed = move || list.is_some_and(|(listed, _)| listed.get());
     let flip = move |get: fn(ViewOptions) -> bool, set: fn(&mut ViewOptions, bool)| {
         let mut o = options.get_untracked();
         let on = !get(o);
@@ -196,6 +202,13 @@ pub fn ViewButton(
                     return;
                 }
             },
+            "a" => {
+                open.set(false);
+                match fold.filter(|_| !list.is_some_and(|(l, _)| l.get_untracked())) {
+                    Some((_, fold_all)) => fold_all.run(()),
+                    None => return,
+                }
+            }
             "m" => flip(mine, set_mine),
             "s" => flip(split, set_split),
             // closed as the top scope, so nothing under it closes too
@@ -260,6 +273,24 @@ pub fn ViewButton(
                             <crate::ui::KeyLabel text="List view" key='l' scope=scope />
                         </button>
                         <hr class="viewsep" />
+                    })}
+                    {fold.map(|(folded, fold_all)| view! {
+                        <Show when=move || !listed()>
+                        <button
+                            type="button"
+                            class="viewopt"
+                            on:click=move |_| {
+                                fold_all.run(());
+                                open.set(false);
+                            }
+                        >
+                            {move || {
+                                let text = if folded.get() { "Expand All" } else { "Collapse All" };
+                                view! { <crate::ui::KeyLabel text=text key='A' scope=scope /> }
+                            }}
+                        </button>
+                        <hr class="viewsep" />
+                        </Show>
                     })}
                     {toggle("My items", 'm', mine, set_mine)}
                     {toggle("Split by person", 's', split, set_split)}

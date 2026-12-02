@@ -255,5 +255,17 @@ expect((await text(m)).includes("Join (explicit)"), "leaving by name keeps them 
 await click(g, "Take the group off"); await sleep(1000);
 expect((await tiles()).join() === `${people - 1},0`, "taking the group off takes out whoever it alone put in");
 
+// all plans: the view menu's a folds every plan, and then opens them all again
+await g.goto(`${base}/#/plans/all`); await sleep(800); await g.keyboard.press("Escape"); await sleep(400);
+const open = await g.screenshot({ encoding: "base64" });
+await g.keyboard.press("v"); await sleep(200);
+const offered = (await text(g)).includes("Collapse All");
+await g.keyboard.press("a"); await sleep(500);
+const folded = await g.screenshot({ encoding: "base64" });
+await g.keyboard.press("v"); await sleep(200);
+expect(offered && open !== folded && (await text(g)).includes("Expand All"), "v and a collapse every plan, and the menu then offers to expand them");
+await g.keyboard.press("a"); await sleep(500);
+expect(open === await g.screenshot({ encoding: "base64" }), "and a again expands them");
+
 console.log("errors:", errors);
 await browser.close();

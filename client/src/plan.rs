@@ -358,6 +358,21 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         }
     };
     let collapsed = RwSignal::new(HashSet::<Uuid>::new());
+    // all plans folds every plan, or once they all are, opens every plan and group again
+    let all_folded = Memo::new(move |_| {
+        plan_ids.with(|ids| {
+            let folded =
+                |c: &HashSet<Uuid>| ids.iter().all(|id| c.contains(&scene::plan_mark(*id)));
+            !ids.is_empty() && collapsed.with(folded)
+        })
+    });
+    let fold_all = Callback::new(move |()| match all_folded.get_untracked() {
+        true => collapsed.set(HashSet::new()),
+        false => {
+            let marks = plan_ids.get_untracked().into_iter().map(scene::plan_mark);
+            collapsed.update(|c| c.extend(marks));
+        }
+    });
     let (view, set_view) = crate::views::use_view(all);
     // each plan's rows, under its name
     let rows = Memo::new(move |_| {
@@ -1140,6 +1155,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                                     Signal::derive(move || tab.get() == PlanTab::List),
                                     Callback::new(move |list: bool| guard.then(move || go(if list { PlanTab::List } else { PlanTab::Gantt }, None))),
                                 )
+                                fold=all.then(|| (Signal::from(all_folded), fold_all))
                             />
                         {current.map(|plan| view! {
                             <Show when=move || !member.get()>
