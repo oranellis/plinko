@@ -211,8 +211,8 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
         }
         .into_any(),
         IconKind::Link => view! {
-            <rect x="1.1" y="8.2" width="9" height="4.4" rx="2.2" transform="rotate(-45 5.6 10.4)" stroke="currentColor" stroke-width="1.6" />
-            <rect x="5.9" y="3.4" width="9" height="4.4" rx="2.2" transform="rotate(-45 10.4 5.6)" stroke="currentColor" stroke-width="1.6" />
+            <rect x="1.1" y="7.2" width="9" height="6.4" rx="3.2" transform="rotate(-45 5.6 10.4)" stroke="currentColor" stroke-width="1.6" />
+            <rect x="5.9" y="2.4" width="9" height="6.4" rx="3.2" transform="rotate(-45 10.4 5.6)" stroke="currentColor" stroke-width="1.6" />
         }
         .into_any(),
         IconKind::Export => view! {
