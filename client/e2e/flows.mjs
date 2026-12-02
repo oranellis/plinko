@@ -142,6 +142,16 @@ await sleep(300);
 expect(still !== await k.screenshot({ encoding: "base64" }) && !(await k.$(".contextbar")), "the arrows scroll the chart while nothing is selected");
 await k.keyboard.press("Enter"); await sleep(300);
 expect(!!(await k.$(".contextbar")), "enter selects the first item");
+// holding ctrl on its own shows the keys of the buttons with no letter of them, ctrl+k does not
+const badges = () => k.evaluate(() => [...document.querySelectorAll(".keybadge.shown")].map((b) => b.textContent));
+await k.keyboard.down("Control"); await sleep(400);
+const held = await badges();
+await k.keyboard.up("Control"); await sleep(200);
+expect(held.includes("t") && held.includes("e") && held.includes("?"), "holding ctrl shows the keys of the buttons");
+expect((await badges()).length === 0, "letting go of ctrl hides them");
+await k.keyboard.down("Control"); await k.keyboard.press("k"); await sleep(400);
+expect((await badges()).length === 0, "ctrl+k shows no badges");
+await k.keyboard.up("Control"); await k.keyboard.press("Escape"); await sleep(200);
 
 console.log("errors:", errors);
 await browser.close();

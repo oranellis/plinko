@@ -242,6 +242,7 @@ pub fn ViewButton(
                 on:click=move |_| open.update(|o| *o = !*o)
             >
                 <Icon kind=IconKind::Eye />
+                <crate::ui::KeyBadge key="v" of=&crate::edit_keys::CHART_KEYS scope=crate::keyscope::PAGE />
             </button>
             <Show when=move || open.get()>
                 <div class="menu-backdrop" on:click=move |_| open.set(false)></div>

@@ -827,24 +827,19 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         item: bar_of,
         making,
     };
-    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        if tab.try_get_untracked() != Some(PlanTab::Gantt)
-            || can_edit.try_get_untracked() != Some(true)
-        {
-            return;
-        }
-        let Some(name) = crate::keyscope::page_key(&ev) else {
-            return;
-        };
-        if page_keys.table().run(&page_keys, &name) {
-            ev.prevent_default();
-        }
+    crate::keyscope::listen_page(page_keys, move |k| {
+        let charted = tab.try_get_untracked() == Some(PlanTab::Gantt);
+        (charted && can_edit.try_get_untracked() == Some(true)).then(|| k.table())
     });
     // the `keeps` class exempts it from asking about unsaved edits
-    let keeping_button = move |label: &'static str, kind: IconKind, on: Callback<()>| {
+    let keeping_button = move |label: &'static str,
+                               kind: IconKind,
+                               key: &'static str,
+                               on: Callback<()>| {
         view! {
             <button type="button" class="toolbar-btn keeps" title=label aria-label=label on:click=move |_| on.run(())>
                 <Icon kind=kind />
+                <crate::ui::KeyBadge key=key of=&crate::edit_keys::CHART_KEYS />
             </button>
         }
     };
@@ -881,12 +876,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         >
                             {icon_button("Back to plans", IconKind::Back, Callback::new(move |_| navigate(Route::Plans)))}
                             <Show when=move || tab.get() == PlanTab::Gantt>
-                                {keeping_button("Jump to today", IconKind::Today, Callback::new(move |_| jump.update(|n| *n += 1)))}
+                                {keeping_button("Jump to today", IconKind::Today, "t", Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
                             <Show when=move || can_edit.get()>
                                 <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu />
                             </Show>
-                            {keeping_button("Search", IconKind::Search, Callback::new(move |_| searching.set(true)))}
+                            {keeping_button("Search", IconKind::Search, "/", Callback::new(move |_| searching.set(true)))}
                         </Show>
                     </div>
                     <div class="toolbar-right">
@@ -1162,6 +1157,7 @@ fn AddMenu(
                 on:click=move |_| pinned.update(|p| *p = !*p)
             >
                 <Icon kind=IconKind::Plus />
+                <crate::ui::KeyBadge key="a" of=&PLAN_KEYS scope=crate::keyscope::PAGE />
             </button>
             <Show when=shown>
                 <div class="addpop">

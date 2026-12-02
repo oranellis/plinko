@@ -31,7 +31,14 @@ thread_local! {
     static TYPING: ArcRwSignal<bool> = ArcRwSignal::new(false);
     static NEXT: Cell<u32> = const { Cell::new(1) };
     static LISTENING: RefCell<bool> = const { RefCell::new(false) };
+    /// Whether ctrl, or cmd, has been held on its own long enough to show the key badges
+    static BADGES: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    /// Bumped by every key, so a wait for ctrl alone ends when another key comes
+    static PRESSES: Cell<u32> = const { Cell::new(0) };
 }
+
+/// How long ctrl is held alone before the badges show, so ctrl+k and the like do not flash them
+const BADGE_WAIT_MS: i32 = 250;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -92,6 +99,84 @@ pub fn listen() {
         }
     }
     follow.forget();
+    listen_ctrl();
+}
+
+/// Holding ctrl alone shows the key badges, and ctrl+enter sends the form that has focus
+fn listen_ctrl() {
+    let badges = || BADGES.with(Clone::clone);
+    let hide = move || {
+        PRESSES.with(|p| p.set(p.get().wrapping_add(1)));
+        badges().set(false);
+    };
+    let down =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+            if matches!(ev.key().as_str(), "Control" | "Meta") {
+                if ev.repeat() {
+                    return;
+                }
+                hide();
+                let press = PRESSES.with(Cell::get);
+                let show = Closure::once_into_js(move || {
+                    if PRESSES.with(Cell::get) == press {
+                        badges().set(true);
+                    }
+                });
+                let _ = web_sys::window().map(|w| {
+                    w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                        show.unchecked_ref(),
+                        BADGE_WAIT_MS,
+                    )
+                });
+                return;
+            }
+            hide();
+            if ev.key() == "Enter" && (ev.ctrl_key() || ev.meta_key()) && send_form() {
+                ev.prevent_default();
+            }
+        });
+    let up =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+            if matches!(ev.key().as_str(), "Control" | "Meta") {
+                hide();
+            }
+        });
+    let blur = Closure::<dyn FnMut(web_sys::Event)>::new(move |_: web_sys::Event| hide());
+    if let Some(window) = web_sys::window() {
+        let _ = window.add_event_listener_with_callback_and_bool(
+            "keydown",
+            down.as_ref().unchecked_ref(),
+            true,
+        );
+        let _ = window.add_event_listener_with_callback("keyup", up.as_ref().unchecked_ref());
+        let _ = window.add_event_listener_with_callback("blur", blur.as_ref().unchecked_ref());
+    }
+    down.forget();
+    up.forget();
+    blur.forget();
+}
+
+/// Sends the form focus is in, or else the one in the topmost window; returns whether there was one
+fn send_form() -> bool {
+    let within = document()
+        .active_element()
+        .and_then(|e| e.closest("form").ok().flatten());
+    let form = within.or_else(|| {
+        let windows = document().query_selector_all(".modal form").ok()?;
+        windows
+            .item(windows.length().checked_sub(1)?)?
+            .dyn_into()
+            .ok()
+    });
+    let Some(form) = form.and_then(|f| f.dyn_into::<web_sys::HtmlFormElement>().ok()) else {
+        return false;
+    };
+    form.request_submit().is_ok()
+}
+
+/// Whether the key badges show: ctrl held on its own. Tracked.
+pub fn badges_shown() -> bool {
+    BADGES.with(Clone::clone).get()
 }
 // }}}
 
@@ -225,6 +310,59 @@ pub struct Table<C: 'static = ()> {
     pub parent: Option<&'static Table<C>>,
     /// Ends its mode, before a key it inherits runs as it would in the table it comes from
     pub leave: Option<fn(&C)>,
+}
+
+/// A table of any kind, as the help and the key badges see it
+pub trait Keyed {
+    fn name(&self) -> &'static str;
+    /// Whether one of its rows, its own or one passed down to it, has `key`
+    fn knows(&'static self, key: &str) -> bool;
+    /// Its own rows: their keys, and what they do
+    fn own(&self) -> Vec<(Vec<&'static str>, &'static str)>;
+    /// The keys each table above passes down to it, nearest first
+    fn passed(&'static self) -> Vec<(&'static str, Vec<&'static str>)>;
+}
+
+impl<C> Keyed for Table<C> {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn knows(&'static self, key: &str) -> bool {
+        self.find(key).is_some()
+    }
+
+    fn own(&self) -> Vec<(Vec<&'static str>, &'static str)> {
+        self.rows
+            .iter()
+            .map(|b| (b.keys.to_vec(), b.about))
+            .collect()
+    }
+
+    fn passed(&'static self) -> Vec<(&'static str, Vec<&'static str>)> {
+        self.inherited()
+            .into_iter()
+            .map(|(from, rows)| {
+                (
+                    from,
+                    rows.iter().flat_map(|b| b.keys.iter().copied()).collect(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Gives a page's keys to `table`, the one in use now, while nothing but the page's own modes is
+/// above it
+pub fn listen_page<C: 'static>(on: C, table: impl Fn(&C) -> Option<&'static Table<C>> + 'static) {
+    crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
+        let Some(name) = page_key(&ev) else {
+            return;
+        };
+        if table(&on).is_some_and(|t| t.run(&on, &name)) {
+            ev.prevent_default();
+        }
+    });
 }
 
 /// A row a key finds, and the modes to leave before it runs, innermost first

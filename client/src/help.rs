@@ -5,12 +5,13 @@ use leptos::prelude::*;
 
 use crate::{
     edit_keys::{
-        AFFINITY_KEYS, CHART_KEYS, DAY_KEYS, EDIT_KEYS, EditKeys, PICK_KEYS, SELECTED_KEYS,
-        STATUS_EDITING, STATUS_KEYS, WORKER_KEYS,
+        AFFINITY_KEYS, CHART_KEYS, DAY_KEYS, EDIT_KEYS, PICK_KEYS, SELECTED_KEYS, STATUS_EDITING,
+        STATUS_KEYS, WORKER_KEYS,
     },
     icons::{Icon, IconKind},
-    keyscope::{Binding, Table, doc},
-    plan::{ADD_KEYS, MOVING_KEYS, PLAN_KEYS, PlanKeys},
+    keyscope::{Binding, Keyed, Table, doc},
+    nav::Route,
+    plan::{ADD_KEYS, MOVING_KEYS, PLAN_KEYS},
     ui::{Modal, window_listener},
 };
 // }}}
@@ -19,13 +20,12 @@ use crate::{
 
 /// The mode box at the top left of the chart: its icon and its tone class
 type Shown = Option<(IconKind, &'static str)>;
-/// The tables a section shows, each run by what it is for, or only shown. `Inherited` shows
-/// only what a table has from those above it, for a mode whose own keys another table shows.
+/// The rows a section shows: a table's own and those passed down to it, only those passed down
+/// (for a mode whose own keys another table shows), or rows only shown
 enum Keys {
     Doc(&'static [Binding]),
-    Edit(&'static Table<EditKeys>),
-    Plan(&'static Table<PlanKeys>),
-    Inherited(&'static Table<EditKeys>),
+    Table(&'static dyn Keyed),
+    Inherited(&'static dyn Keyed),
 }
 
 /// A row of the help: the keys, and what they do or, for those passed down, where from
@@ -33,125 +33,167 @@ type Row = (Vec<&'static str>, String);
 
 impl Keys {
     fn rows(&self) -> Vec<Row> {
-        fn own<C>(rows: &'static [Binding<C>]) -> Vec<Row> {
-            rows.iter()
-                .map(|b| (b.keys.to_vec(), b.about.to_string()))
-                .collect()
-        }
-        fn inherited<C>(table: &'static Table<C>) -> Vec<Row> {
-            table
-                .inherited()
+        let own = |t: &'static dyn Keyed| -> Vec<Row> {
+            t.own()
                 .into_iter()
-                .map(|(from, rows)| {
-                    let keys = rows.iter().flat_map(|b| b.keys.iter().copied()).collect();
-                    (keys, format!("As in {from}, ending this first"))
-                })
+                .map(|(keys, about)| (keys, about.to_string()))
                 .collect()
-        }
-        match self {
-            Keys::Doc(rows) => own(rows),
-            Keys::Edit(t) => own(t.rows).into_iter().chain(inherited(t)).collect(),
-            Keys::Plan(t) => own(t.rows).into_iter().chain(inherited(t)).collect(),
-            Keys::Inherited(t) => inherited(t),
+        };
+        let passed = |t: &'static dyn Keyed| -> Vec<Row> {
+            t.passed()
+                .into_iter()
+                .map(|(from, keys)| (keys, format!("As in {from}, ending this first")))
+                .collect()
+        };
+        match *self {
+            Keys::Doc(rows) => rows
+                .iter()
+                .map(|b| (b.keys.to_vec(), b.about.to_string()))
+                .collect(),
+            Keys::Table(t) => own(t).into_iter().chain(passed(t)).collect(),
+            Keys::Inherited(t) => passed(t),
         }
     }
 }
+
+/// The keys of every page, shown in the help and on the badges of buttons such as the help's
+pub static ANYWHERE: Table = Table {
+    name: "Anywhere",
+    rows: &[
+        doc(
+            &["ctrl", "k"],
+            "Go to a page or a plan, from anywhere, even a text box",
+        ),
+        doc(&["?"], "This help, open at the page's own keys"),
+        doc(
+            &["escape"],
+            "Close the window or menu on top, or end what is being done",
+        ),
+        doc(
+            &["ctrl"],
+            "Held on its own: show the keys of buttons with no letter of their key in their name",
+        ),
+        doc(
+            &["ctrl", "enter"],
+            "Send the form being filled in, even from a text box",
+        ),
+        doc(
+            &["↑", "↓", "←", "→"],
+            "Move between the cards or rows of a list, as k j h l do where the page has no other use for them",
+        ),
+    ],
+    parent: None,
+    leave: None,
+};
 
 type Mode = (Shown, &'static str, &'static [Keys]);
 type Heading = (&'static str, &'static [Mode]);
 type Page = (&'static str, &'static [Heading]);
 
-const PAGES: &[Page] = &[(
-    "Plan view",
-    &[(
-        "Gantt",
-        &[
-            (
-                None,
-                "Anywhere on the chart",
-                &[Keys::Plan(&PLAN_KEYS), Keys::Edit(&CHART_KEYS)],
-            ),
-            (None, "With an item selected", &[Keys::Edit(&SELECTED_KEYS)]),
-            (
-                Some((IconKind::Pencil, "")),
-                "Creating or editing",
-                &[Keys::Edit(&EDIT_KEYS)],
-            ),
-            (
-                Some((IconKind::Plus, "")),
-                "Choosing what to add",
-                &[Keys::Plan(&ADD_KEYS)],
-            ),
-            (
-                Some((IconKind::Circle, "before")),
-                "Picking what it waits for, what waits for it, or its group",
-                &[Keys::Edit(&PICK_KEYS)],
-            ),
-            (
-                Some((IconKind::Timer, "day")),
-                "With its day taken hold of",
-                &[Keys::Edit(&DAY_KEYS)],
-            ),
-            (
-                Some((IconKind::Move, "")),
-                "Moving its days",
-                &[Keys::Plan(&MOVING_KEYS)],
-            ),
-            (
-                Some((IconKind::Play, "")),
-                "With the statuses listed",
-                &[Keys::Edit(&STATUS_KEYS), Keys::Inherited(&STATUS_EDITING)],
-            ),
-            (
-                Some((IconKind::Person, "")),
-                "On the workers",
-                &[Keys::Edit(&WORKER_KEYS)],
-            ),
-            (None, "On the affinities", &[Keys::Edit(&AFFINITY_KEYS)]),
-            (
-                None,
-                "In the search",
-                &[Keys::Doc(&[
-                    doc(&["↑", "↓"], "Move down the list"),
-                    doc(
-                        &["enter"],
-                        "Select it and show it, or while picking, pick it",
-                    ),
-                    doc(&["escape"], "Close it"),
-                ])],
-            ),
-            (
-                None,
-                "Adding a collection",
-                &[Keys::Doc(&[
-                    doc(&["↑", "↓"], "Move down the groups or the tags"),
-                    doc(
-                        &["enter"],
-                        "Pick the group or the best tag; with no tag typed, use the collection",
-                    ),
-                    doc(&["tab"], "Go between the two searches"),
-                    doc(
-                        &["backspace"],
-                        "At the start of the tag search, drop the tag before it",
-                    ),
-                    doc(&["ctrl", "enter"], "Use the collection"),
-                    doc(&["escape"], "Close it"),
-                ])],
-            ),
-            (
-                None,
-                "In a question",
-                &[Keys::Doc(&[
-                    doc(&["enter"], "Yes: save, or delete"),
-                    doc(
-                        &["escape"],
-                        "Unsaved changes: discard them. Deleting: keep it",
-                    ),
-                ])],
-            ),
-        ],
-    )],
-)];
+const PAGES: &[Page] = &[
+    (
+        "Anywhere",
+        &[(
+            "Every page",
+            &[(None, "Anywhere", &[Keys::Table(&ANYWHERE)])],
+        )],
+    ),
+    (
+        "Plan view",
+        &[(
+            "Gantt",
+            &[
+                (
+                    None,
+                    "Anywhere on the chart",
+                    &[Keys::Table(&PLAN_KEYS), Keys::Table(&CHART_KEYS)],
+                ),
+                (
+                    None,
+                    "With an item selected",
+                    &[Keys::Table(&SELECTED_KEYS)],
+                ),
+                (
+                    Some((IconKind::Pencil, "")),
+                    "Creating or editing",
+                    &[Keys::Table(&EDIT_KEYS)],
+                ),
+                (
+                    Some((IconKind::Plus, "")),
+                    "Choosing what to add",
+                    &[Keys::Table(&ADD_KEYS)],
+                ),
+                (
+                    Some((IconKind::Circle, "before")),
+                    "Picking what it waits for, what waits for it, or its group",
+                    &[Keys::Table(&PICK_KEYS)],
+                ),
+                (
+                    Some((IconKind::Timer, "day")),
+                    "With its day taken hold of",
+                    &[Keys::Table(&DAY_KEYS)],
+                ),
+                (
+                    Some((IconKind::Move, "")),
+                    "Moving its days",
+                    &[Keys::Table(&MOVING_KEYS)],
+                ),
+                (
+                    Some((IconKind::Play, "")),
+                    "With the statuses listed",
+                    &[Keys::Table(&STATUS_KEYS), Keys::Inherited(&STATUS_EDITING)],
+                ),
+                (
+                    Some((IconKind::Person, "")),
+                    "On the workers",
+                    &[Keys::Table(&WORKER_KEYS)],
+                ),
+                (None, "On the affinities", &[Keys::Table(&AFFINITY_KEYS)]),
+                (
+                    None,
+                    "In the search",
+                    &[Keys::Doc(&[
+                        doc(&["↑", "↓"], "Move down the list"),
+                        doc(
+                            &["enter"],
+                            "Select it and show it, or while picking, pick it",
+                        ),
+                        doc(&["escape"], "Close it"),
+                    ])],
+                ),
+                (
+                    None,
+                    "Adding a collection",
+                    &[Keys::Doc(&[
+                        doc(&["↑", "↓"], "Move down the groups or the tags"),
+                        doc(
+                            &["enter"],
+                            "Pick the group or the best tag; with no tag typed, use the collection",
+                        ),
+                        doc(&["tab"], "Go between the two searches"),
+                        doc(
+                            &["backspace"],
+                            "At the start of the tag search, drop the tag before it",
+                        ),
+                        doc(&["ctrl", "enter"], "Use the collection"),
+                        doc(&["escape"], "Close it"),
+                    ])],
+                ),
+                (
+                    None,
+                    "In a question",
+                    &[Keys::Doc(&[
+                        doc(&["enter"], "Yes: save, or delete"),
+                        doc(
+                            &["escape"],
+                            "Unsaved changes: discard them. Deleting: keep it",
+                        ),
+                    ])],
+                ),
+            ],
+        )],
+    ),
+];
 // }}}
 
 // HelpButton {{{
@@ -174,6 +216,7 @@ pub fn HelpButton() -> impl IntoView {
             on:click=move |_| open.set(true)
         >
             <Icon kind=IconKind::Help size=24 />
+            <crate::ui::KeyBadge key="?" of=&ANYWHERE />
         </button>
         <Show when=move || open.get()>
             <HelpWindow on_close=Callback::new(move |()| open.set(false)) />
@@ -182,10 +225,20 @@ pub fn HelpButton() -> impl IntoView {
 }
 // }}}
 
+/// The tab of the page `route` is on, or the keys of every page
+fn page_of(route: Route) -> usize {
+    let title = match route {
+        Route::Plan(..) | Route::AllPlans => "Plan view",
+        _ => "Anywhere",
+    };
+    PAGES.iter().position(|(t, _)| *t == title).unwrap_or(0)
+}
+
 // HelpWindow {{{
 #[component]
 fn HelpWindow(on_close: Callback<()>) -> impl IntoView {
-    let page = RwSignal::new(0usize);
+    let route = expect_context::<RwSignal<Route>>().get_untracked();
+    let page = RwSignal::new(page_of(route));
     view! {
         <Modal title="Help" on_close=on_close wide=true>
             <div class="help">
@@ -219,6 +272,45 @@ fn HelpWindow(on_close: Callback<()>) -> impl IntoView {
                 </div>
             </div>
         </Modal>
+    }
+}
+// }}}
+
+// tests {{{
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row's keys as presses: each key on its own, or all of them as one with ctrl
+    fn presses(keys: &[&str]) -> Vec<String> {
+        match keys.first() {
+            Some(&"ctrl") if keys.len() > 1 => vec![keys.join("+")],
+            _ => keys.iter().map(|k| (*k).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn no_table_the_help_shows_gives_a_key_two_rows() {
+        for (_, headings) in PAGES {
+            for (_, modes) in *headings {
+                for (_, mode, keys) in *modes {
+                    for keys in *keys {
+                        let Keys::Table(table) = keys else { continue };
+                        let mut seen = Vec::new();
+                        for (row, _) in table.own() {
+                            for press in presses(&row) {
+                                assert!(
+                                    !seen.contains(&press),
+                                    "{mode}: {:?} has {press:?} twice",
+                                    table.name()
+                                );
+                                seen.push(press);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 // }}}

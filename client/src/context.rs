@@ -19,6 +19,7 @@ use crate::{
     card::{Card, Probe},
     data::blocks_said,
     draft::Draft,
+    edit_keys::{EDIT_KEYS, SELECTED_KEYS, STATUS_KEYS},
     format,
     gantt::shift::Held,
     icons::{Icon, IconKind},
@@ -26,7 +27,7 @@ use crate::{
     model,
     person::PersonButton,
     sync::Sync,
-    ui::use_sync,
+    ui::{KeyBadge, use_sync},
 };
 // }}}
 
@@ -152,6 +153,7 @@ pub fn ContextBar(
             {move || (!docked.get() && others.with(|o| !o.is_empty())).then_some(on_delete_all).flatten().map(|delete_all| view! {
                 <button type="button" class="ctx" title="Delete the selected items" aria-label="Delete the selected items" on:click=move |_| delete_all.run(())>
                     <Icon kind=IconKind::Bin size=20 />
+                    <KeyBadge key="delete" of=&SELECTED_KEYS />
                 </button>
             })}
             // data and editing are for one item, so they go while several are selected
@@ -165,6 +167,7 @@ pub fn ContextBar(
                 fallback=move || others.with(Vec::is_empty).then(|| view! {
                     <button type="button" class="ctx" title="Edit" aria-label="Edit" on:click=move |_| on_edit.run(())>
                         <Icon kind=IconKind::Pencil size=20 />
+                        <KeyBadge key="e" of=&SELECTED_KEYS />
                     </button>
                 })
             >
@@ -461,6 +464,7 @@ pub fn Extras(plan: ShortId, draft: RwSignal<Option<Draft>>) -> impl IntoView {
                 on:click=move |_| hold_next()
             >
                 <Icon kind=IconKind::Timer size=20 />
+                <KeyBadge key="c" of=&EDIT_KEYS />
             </button>
         })}
     }
@@ -476,9 +480,15 @@ pub fn EditSwitch(
     #[prop(optional, into)] on_delete: Option<Callback<()>>,
 ) -> impl IntoView {
     let option = |label: &'static str, class: &'static str, kind: IconKind, on: Callback<()>| {
+        let key = match kind {
+            IconKind::Tick => "enter",
+            IconKind::Bin => "delete",
+            _ => "escape",
+        };
         view! {
             <button type="button" class=format!("st {class}") title=label aria-label=label on:click=move |_| on.run(())>
                 <Icon kind=kind size=if kind == IconKind::Bin { 28 } else { 22 } />
+                <KeyBadge key=key of=&EDIT_KEYS />
             </button>
         }
     };
@@ -606,6 +616,8 @@ fn StatusSwitch(
                                 }
                             >
                                 <Icon kind=icon size=20 />
+                                <KeyBadge key=status_key(to) of=&STATUS_KEYS lit=Signal::derive(move || open.get()) />
+                                <KeyBadge key="s" of=&SELECTED_KEYS lit=Signal::derive(move || !open.get() && to == next(status.get())) />
                             </button>
                         }
                     })
@@ -615,6 +627,17 @@ fn StatusSwitch(
     }
 }
 // }}}
+
+/// The key that gives a task `status` while its statuses are listed
+fn status_key(status: Status) -> &'static str {
+    match status {
+        Status::NotStarted => "n",
+        Status::InProgress => "i",
+        Status::OnHold => "o",
+        Status::Completed => "c",
+        Status::Dropped => "d",
+    }
+}
 
 // toggle_pin {{{
 /// Pins a buffer's start to where it is scheduled, or unpins it
@@ -676,6 +699,7 @@ fn SetStart(plan: ShortId, buffer: Uuid) -> impl IntoView {
     // on hover it previews the click: an empty pin fills, a full one is struck through
     view! {
         <button type="button" class="ctx swap" title=label aria-label=label on:click=move |_| toggle()>
+            <KeyBadge key="s" of=&SELECTED_KEYS />
             {move || {
                 let (rest, over) = match pinned() {
                     true => (IconKind::Pinned, IconKind::Unpin),

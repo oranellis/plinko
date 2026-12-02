@@ -807,6 +807,11 @@ main.page:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   .keyletter { animation: none; }
 }
+/* the key of a control with no letter of it in its label, over its top right corner while ctrl
+   is held; its control is placed for it unless it is placed already */
+:where(:has(> .keybadge)) { position: relative; }
+.keybadge { position: absolute; top: -8px; right: -8px; z-index: 30; min-width: 20px; padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: #181818; font: 11px/18px ui-monospace, monospace; text-align: center; text-transform: none; letter-spacing: 0; pointer-events: none; opacity: 0; transform: scale(0.8); transition: opacity 0.12s, transform 0.12s; }
+.keybadge.shown { opacity: 1; transform: none; }
 
 /* the everyone list shows three rows of cards, then scrolls */
 .everyone .personcards { max-height: calc(3 * 149px + 2 * 10px); overflow-y: auto; }

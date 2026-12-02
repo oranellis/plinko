@@ -114,6 +114,35 @@ pub fn KeyLabel(
     }
     .into_any()
 }
+
+/// The key of a control with no letter of its key in its label, in a box on its top right
+/// corner, shown while ctrl is held on its own and its key does something, as `KeyLabel` lights
+/// its letter. `key` is its name in `of`, the table that has it.
+#[component]
+pub fn KeyBadge(
+    key: &'static str,
+    of: &'static dyn crate::keyscope::Keyed,
+    #[prop(optional, into)] lit: Option<Signal<bool>>,
+    #[prop(optional)] scope: Option<crate::keyscope::Scope>,
+) -> impl IntoView {
+    debug_assert!(of.knows(key), "{:?} has no key {key:?}", of.name());
+    let scope = scope.unwrap_or_else(crate::keyscope::current);
+    let shown =
+        move || crate::keyscope::badges_shown() && scope.lit() && lit.is_none_or(|l| l.get());
+    let shown_as = match key {
+        "enter" => "↵",
+        "escape" => "esc",
+        "delete" => "del",
+        other => other,
+    };
+    let pace = 2.5 + js_sys::Math::random() * 1.5;
+    let from = js_sys::Math::random() * pace;
+    view! {
+        <span class="keybadge" class:shown=shown aria-hidden="true">
+            <span class="keyletter" style=format!("animation-duration:{pace:.2}s;animation-delay:-{from:.2}s")>{shown_as}</span>
+        </span>
+    }
+}
 // }}}
 
 // Modal {{{
@@ -914,20 +943,25 @@ pub fn let_go_of_focus() {
 
 // window_listener {{{
 /// Removed when the current owner is cleaned up
-/// The arrow keys move focus between the elements `selector` finds, to the nearest one that way
-/// on the screen, a step across counting double; with none of them focused, to the first. Not
-/// while typing or with a window open.
+/// The arrow keys, and h j k l unless the page's own keys took them, move focus between the
+/// elements `selector` finds, to the nearest one that way on the screen, a step across counting
+/// double; with none of them focused, to the first. Not while typing or with a window open.
 pub fn arrows_between(selector: &'static str) {
     use wasm_bindgen::JsCast;
     window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         let (dx, dy) = match ev.key().as_str() {
-            "ArrowLeft" => (-1.0, 0.0),
-            "ArrowRight" => (1.0, 0.0),
-            "ArrowUp" => (0.0, -1.0),
-            "ArrowDown" => (0.0, 1.0),
+            "ArrowLeft" | "h" => (-1.0, 0.0),
+            "ArrowRight" | "l" => (1.0, 0.0),
+            "ArrowUp" | "k" => (0.0, -1.0),
+            "ArrowDown" | "j" => (0.0, 1.0),
             _ => return,
         };
-        if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+        if ev.default_prevented()
+            || ev.ctrl_key()
+            || ev.meta_key()
+            || ev.alt_key()
+            || ev.shift_key()
+        {
             return;
         }
         if !crate::keyscope::page_keys() {
