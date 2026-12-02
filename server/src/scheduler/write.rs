@@ -12,13 +12,11 @@ use crate::{
         items::{
             dependency::PlanNode,
             milestone::{self, DerivedStatus},
-            parent::Parent,
             plan_buffer, plan_delay,
             task::{self, Assignee},
             task_group,
         },
         plan::Plan,
-        plan_entity::PlanItem,
     },
     scheduler::{
         arc::{Progress, Work},
@@ -300,12 +298,7 @@ impl Writer<'_> {
 
     /// Groups cover their members, so they go last, innermost first
     fn groups(&self, out: &mut PlanVolatileState) {
-        let mut members: HashMap<Uuid, Vec<PlanNode>> = HashMap::new();
-        collect::<task::Task>(self.plan, &mut members);
-        collect::<milestone::Milestone>(self.plan, &mut members);
-        collect::<plan_buffer::PlanBuffer>(self.plan, &mut members);
-        collect::<plan_delay::PlanDelay>(self.plan, &mut members);
-        collect::<task_group::TaskGroup>(self.plan, &mut members);
+        let members = self.plan.members_by_group();
         let mut left: Vec<Uuid> = self.plan.task_groups().keys().copied().collect();
         left.sort();
         while !left.is_empty() {
@@ -365,14 +358,6 @@ impl Writer<'_> {
 // }}}
 
 // helpers {{{
-fn collect<T: PlanItem>(plan: &Plan, members: &mut HashMap<Uuid, Vec<PlanNode>>) {
-    for (id, item) in T::entities(plan) {
-        if let Parent::Node(group) = crate::planner::plan_entity::AbstractPlanNode::parent(item) {
-            members.entry(group).or_default().push(T::node(*id));
-        }
-    }
-}
-
 fn range_of(out: &PlanVolatileState, node: &PlanNode) -> Option<DateRange> {
     match node {
         PlanNode::Task(id) => Some(out.tasks.get(id)?.date_range),

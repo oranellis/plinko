@@ -22,7 +22,7 @@ use plinko::{
         parent::Parent,
         task::{Allocation, NewTask, TaskPatch, Worker},
     },
-    planner::resources::{tag::NewTag, user::NewPlanUser},
+    planner::resources::tag::NewTag,
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     protocol::{
         ClientMessage, Created, OUTDATED, Resume, ServerMessage, plans_digest, socket_query,
@@ -453,7 +453,7 @@ async fn updates_are_applied_in_order_and_shared_with_those_who_may_see_them() {
     assert!(answer(&mut other, 7).await.0.is_err());
 
     // adding the member to the plan shows it to them, as a snapshot since what they see changed
-    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: member }));
+    let update = PlanUpdate::join(member);
     let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
     send(&mut admin, 3, update).await;
     assert_eq!(answer(&mut admin, 3).await.0, Ok(3));
@@ -932,7 +932,7 @@ async fn a_client_that_missed_a_change_to_what_it_sees_gets_a_snapshot() {
         member,
         member_token,
     } = shared(&server).await;
-    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: member }));
+    let update = PlanUpdate::join(member);
     let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
     send(&mut admin, 3, update).await;
     assert_eq!(answer(&mut admin, 3).await.0, Ok(3));
@@ -1088,7 +1088,7 @@ async fn a_schedule_sent_as_changes_ends_as_the_whole_one_would() {
         .keys()
         .find(|p| **p != plan)
         .unwrap();
-    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: member }));
+    let update = PlanUpdate::join(member);
     let update = TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
     send(&mut admin, 4, update).await;
     assert_eq!(answer(&mut admin, 4).await.0, Ok(4));

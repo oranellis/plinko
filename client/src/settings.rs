@@ -765,9 +765,9 @@ fn PlanGroups(plan: ShortId) -> impl IntoView {
         sync.with_tenant_plan(plan, |t, p| {
             let mut groups: Vec<Choice> = t
                 .user_groups()
-                .keys()
-                .filter(|id| p.groups().contains(id) == inside)
-                .map(|id| Choice::new(id.to_string(), crate::forms::group_name(t, id), ""))
+                .iter()
+                .filter(|(id, _)| p.groups().contains(id) == inside)
+                .map(|(id, g)| Choice::new(id.to_string(), g.name(), ""))
                 .collect();
             groups.sort_by(|a, b| a.label.cmp(&b.label).then(a.value.cmp(&b.value)));
             Some(groups)

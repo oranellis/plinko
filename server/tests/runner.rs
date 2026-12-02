@@ -11,7 +11,6 @@ use plinko::{
         parent::Parent,
         task::{Allocation, Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
-    planner::resources::user::NewPlanUser,
     planner::{plan::NewPlan, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
@@ -77,7 +76,7 @@ fn updates_are_staged_applied_and_scheduled() {
     send(&mut tenant, TenantUpdateType::User(Crud::Add(new))).unwrap();
     let bob = *tenant.users().keys().find(|u| **u != root).unwrap();
     let in_plan = |update| TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
-    let add_bob = PlanUpdate::User(Crud::Add(NewPlanUser { id: bob }));
+    let add_bob = PlanUpdate::join(bob);
     send(&mut tenant, in_plan(add_bob)).unwrap();
 
     let new = NewTask {

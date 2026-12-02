@@ -20,7 +20,6 @@ use plinko::{
         affinity::NewAffinity,
         data_block::{BlockContent, NewDataBlock},
         target::NewTarget,
-        user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
 };
@@ -123,7 +122,7 @@ fn plan_adds_get_fresh_ids() {
 // existing_tenant_users_keep_their_ids_in_a_plan {{{
 #[test]
 fn existing_tenant_users_keep_their_ids_in_a_plan() {
-    let user = PlanUpdate::User(Crud::Add(NewPlanUser { id: CLIENT_ID }));
+    let user = PlanUpdate::join(CLIENT_ID);
     assert_eq!(plan_update_ids(user), CLIENT_ID);
 }
 // }}}

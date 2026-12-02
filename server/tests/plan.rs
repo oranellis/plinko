@@ -10,7 +10,6 @@ use plinko::{
         task::{NewTask, TaskPatch},
         task_group::{NewTaskGroup, TaskGroupPatch},
     },
-    planner::resources::user::NewPlanUser,
     planner::{plan::*, plan_update::PlanUpdate},
 };
 use uuid::Uuid;
@@ -84,7 +83,7 @@ fn add_user_to_plan() {
         name: "My Plan".to_owned(),
     });
     let user_id = Uuid::new_v4(); // Fake Uuid, would normally match Tenant user Uuid
-    let update = PlanUpdate::User(Crud::Add(NewPlanUser { id: user_id }));
+    let update = PlanUpdate::join(user_id);
     plan.apply_update(update).expect("should not error");
     assert!(plan.users().contains_key(&user_id));
 }

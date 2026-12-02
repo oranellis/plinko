@@ -219,10 +219,11 @@ impl Plan {
             .ok_or(PlinkoError::ItemDoesNotExist(*id))
     }
 
+    /// A person asked for is in the plan. What a collection asks for is the tenant's, checked
+    /// there, see `Tenant::missing_for`.
     fn ensure_worker_exists(&self, worker: &Worker) -> PlinkoResult<()> {
         let (id, exists) = match worker {
             Worker::User(id) => (id, self.users.contains_key(id)),
-            // its group and tags are the tenant's, checked there
             Worker::Placeholder | Worker::Collection(_) => return Ok(()),
         };
         exists

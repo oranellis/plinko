@@ -34,7 +34,6 @@ use plinko::{
         affinity::{BaseAffinity, ItemAffinitiesPatch, NewAffinity},
         tag::NewTag,
         target::NewTarget,
-        user::NewPlanUser,
     },
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     scheduler::{
@@ -132,7 +131,7 @@ impl World {
             role: Role::Member,
         };
         self.apply(TenantUpdateType::User(Crud::Add(new)));
-        self.plan_update(PlanUpdate::User(Crud::Add(NewPlanUser { id })));
+        self.plan_update(PlanUpdate::join(id));
         id
     }
 

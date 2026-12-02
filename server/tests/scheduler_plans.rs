@@ -13,7 +13,7 @@ use plinko::{
         parent::Parent,
         task::{Allocation, Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
-    planner::resources::{target::NewTarget, user::NewPlanUser},
+    planner::resources::target::NewTarget,
     planner::{
         plan::{NewPlan, PlanSchedulerDataPatch},
         plan_update::PlanUpdate,
@@ -111,8 +111,7 @@ impl Plans {
             name: "Plan".to_string(),
         };
         self.apply(TenantUpdateType::Plan(PlanTenantUpdate::Add(new)));
-        let new = NewPlanUser { id: self.shared };
-        self.update(plan, PlanUpdate::User(Crud::Add(new)));
+        self.update(plan, PlanUpdate::join(self.shared));
         plan
     }
 
@@ -126,7 +125,7 @@ impl Plans {
             role: Role::Member,
         };
         self.apply(TenantUpdateType::User(Crud::Add(new)));
-        self.update(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id })));
+        self.update(plan, PlanUpdate::join(id));
         id
     }
 
@@ -481,10 +480,7 @@ fn repair_moves_tag_work_off_a_bottleneck_a_bump_cannot_help() {
     let held = plans.task_for(tagged, 2, tag_worker(tag), &[]);
     fixed(&mut plans, tagged, held, day(2024, 1, 1));
     let waiting = plans.empty();
-    plans.update(
-        waiting,
-        PlanUpdate::User(Crud::Add(NewPlanUser { id: low })),
-    );
+    plans.update(waiting, PlanUpdate::join(low));
     let wait = plans.task_for(waiting, 1, Worker::User(low), &[]);
     let end = plans.milestone(waiting, PlanNode::Task(wait));
     plans.target(waiting, end);

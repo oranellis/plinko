@@ -23,7 +23,7 @@ use crate::{
         items::task::{Assignee, Collection, Status, Worker},
         plan::{DefaultWorker, Plan},
         plan_update::PlanUpdate,
-        resources::{tag::Tag, user::NewPlanUser},
+        resources::tag::Tag,
     },
     scheduler::{self, Hints, state::TenantVolatileState},
     traits::entity::Entity,
@@ -322,7 +322,7 @@ impl Tenant {
             PlanTenantUpdate::Add(new) => {
                 let mut plan = Plan::from(new);
                 plan.set_own_hours(self.default_schedule.clone());
-                plan.apply_update(PlanUpdate::User(Crud::Add(NewPlanUser { id: actor })))?;
+                plan.apply_update(PlanUpdate::join(actor))?;
                 self.insert_plan(plan)
             }
             PlanTenantUpdate::Remove(id) => {
@@ -573,15 +573,16 @@ impl Tenant {
         }
     }
 
-    /// What a worker asks for that the tenant does not have
+    /// The group or tag a collection asks for that the tenant does not have. A person is the
+    /// plan's to check, as only someone in it may be asked for, and everyone in a plan is in
+    /// the tenant.
     fn missing_for(&self, worker: &Worker) -> Option<Uuid> {
         match worker {
             Worker::Collection(c) => c
                 .group
                 .filter(|g| !self.user_groups.contains_key(g))
                 .or_else(|| c.tags.iter().find(|t| !self.tags.contains_key(t)).copied()),
-            Worker::User(id) => Some(*id).filter(|id| !self.users.contains_key(id)),
-            Worker::Placeholder => None,
+            Worker::User(_) | Worker::Placeholder => None,
         }
     }
 

@@ -22,7 +22,7 @@ use plinko::{
             Worker,
         },
     },
-    planner::resources::{tag::NewTag, user::NewPlanUser},
+    planner::resources::tag::NewTag,
     planner::{
         plan::{DefaultWorker, NewPlan, Plan, PlanSchedulerDataPatch},
         plan_update::PlanUpdate,
@@ -189,8 +189,7 @@ fn members_only_edit_their_own_plans() {
     add_task(&mut tenant, root, plan).unwrap();
 
     // bob can be added by someone in the plan, after which he can edit it
-    let new = NewPlanUser { id: bob };
-    plan_update(&mut tenant, alice, plan, PlanUpdate::User(Crud::Add(new))).unwrap();
+    plan_update(&mut tenant, alice, plan, PlanUpdate::join(bob)).unwrap();
     add_task(&mut tenant, bob, plan).unwrap();
 
     // but only an admin deletes it
@@ -199,8 +198,7 @@ fn members_only_edit_their_own_plans() {
     assert!(tenant.plans().contains_key(&plan));
 
     // only users that exist in the tenant can be added to a plan
-    let ghost = NewPlanUser { id: Uuid::new_v4() };
-    let ghost = PlanUpdate::User(Crud::Add(ghost));
+    let ghost = PlanUpdate::join(Uuid::new_v4());
     assert!(plan_update(&mut tenant, alice, plan, ghost).is_err());
 }
 // }}}
@@ -336,7 +334,7 @@ fn collections_ask_for_the_tenants_tags_and_groups() {
     let asked = Some(Worker::Collection(tagged.clone()));
     assert!(ask(&mut tenant, root, plan, task, asked.clone()).is_err());
     for user in [alice, bob] {
-        let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: user }));
+        let join = PlanUpdate::join(user);
         plan_update(&mut tenant, root, plan, join).unwrap();
     }
     assert_eq!(members(&tenant), [alice]);
@@ -379,7 +377,7 @@ fn workers_that_need_one_person_twice_are_not_saved() {
     // with someone else to have the tag, both can be filled
     let bob = add_user(&mut tenant, root, Role::Member);
     tag_user(&mut tenant, root, bob, &[tag]).unwrap();
-    let join = PlanUpdate::User(Crud::Add(NewPlanUser { id: bob }));
+    let join = PlanUpdate::join(bob);
     plan_update(&mut tenant, root, plan, join).unwrap();
     staff(&mut tenant, vec![Worker::User(alice), tagged]).unwrap();
 }
@@ -850,7 +848,7 @@ fn a_public_plan_is_seen_by_everyone_and_joined_but_only_edited_by_its_people() 
         add_user(&mut tenant, root, Role::Member),
     );
     let plan = add_plan(&mut tenant, alice).unwrap();
-    let join = |who: Uuid| PlanUpdate::User(Crud::Add(NewPlanUser { id: who }));
+    let join = |who: Uuid| PlanUpdate::join(who);
     // private: hidden from bob, who can neither join nor make it public
     assert!(!tenant.visible_plans(&bob).contains(&plan));
     assert!(plan_update(&mut tenant, bob, plan, join(bob)).is_err());
@@ -879,13 +877,7 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
     let (mut tenant, root) = new_tenant();
     let alice = add_user(&mut tenant, root, Role::Member);
     let plan = add_plan(&mut tenant, root).unwrap();
-    plan_update(
-        &mut tenant,
-        root,
-        plan,
-        PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
-    )
-    .unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::join(alice)).unwrap();
     // new tasks were hers
     let default = PlanUpdate::SchedulerData(PlanSchedulerDataPatch {
         default_worker: Some(DefaultWorker::Chosen(Worker::User(alice))),
@@ -921,13 +913,7 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
     )
     .unwrap();
     // she leaves of her own accord
-    plan_update(
-        &mut tenant,
-        alice,
-        plan,
-        PlanUpdate::User(Crud::Remove(alice)),
-    )
-    .unwrap();
+    plan_update(&mut tenant, alice, plan, PlanUpdate::leave(alice)).unwrap();
     let tasks = tenant.plans()[&plan].tasks();
     assert!(!tenant.plans()[&plan].users().contains_key(&alice));
     let handed = Allocation {
@@ -946,13 +932,7 @@ fn leaving_a_plan_hands_your_work_to_placeholders() {
     // new tasks are placeholders' too, and stay so if she comes back
     let defaults = tenant.plans()[&plan].scheduler_data();
     assert_eq!(defaults.default_worker(), &DefaultWorker::Placeholder);
-    plan_update(
-        &mut tenant,
-        root,
-        plan,
-        PlanUpdate::User(Crud::Add(NewPlanUser { id: alice })),
-    )
-    .unwrap();
+    plan_update(&mut tenant, root, plan, PlanUpdate::join(alice)).unwrap();
     let defaults = tenant.plans()[&plan].scheduler_data();
     assert_eq!(defaults.default_worker(), &DefaultWorker::Placeholder);
 }

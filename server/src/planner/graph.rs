@@ -69,15 +69,9 @@ struct Reach<'a, 'p> {
 // impl Graph{{{
 impl<'a> Graph<'a> {
     pub(crate) fn new(plan: &'a Plan) -> Self {
-        let mut members: HashMap<Uuid, Vec<PlanNode>> = HashMap::new();
-        collect_members::<Task>(plan, &mut members);
-        collect_members::<Milestone>(plan, &mut members);
-        collect_members::<PlanBuffer>(plan, &mut members);
-        collect_members::<PlanDelay>(plan, &mut members);
-        collect_members::<TaskGroup>(plan, &mut members);
         Self {
             plan,
-            members,
+            members: plan.members_by_group(),
             changed: HashMap::new(),
         }
     }
@@ -156,14 +150,6 @@ impl<'a> Graph<'a> {
             .chain([start])
             .map(|from| Edge { from })
             .collect()
-    }
-}
-
-fn collect_members<T: PlanItem>(plan: &Plan, members: &mut HashMap<Uuid, Vec<PlanNode>>) {
-    for (id, item) in T::entities(plan) {
-        if let Parent::Node(group) = item.parent() {
-            members.entry(group).or_default().push(T::node(*id));
-        }
     }
 }
 

@@ -185,6 +185,24 @@ impl Entity<Plan> for Target {
 
 // impl Plan {{{
 impl Plan {
+    /// The items directly inside each task group, by its id
+    pub(crate) fn members_by_group(&self) -> HashMap<Uuid, Vec<PlanNode>> {
+        fn collect<T: PlanItem>(plan: &Plan, members: &mut HashMap<Uuid, Vec<PlanNode>>) {
+            for (id, item) in T::entities(plan) {
+                if let Parent::Node(group) = item.parent() {
+                    members.entry(group).or_default().push(T::node(*id));
+                }
+            }
+        }
+        let mut members = HashMap::new();
+        collect::<Task>(self, &mut members);
+        collect::<Milestone>(self, &mut members);
+        collect::<PlanBuffer>(self, &mut members);
+        collect::<PlanDelay>(self, &mut members);
+        collect::<TaskGroup>(self, &mut members);
+        members
+    }
+
     pub fn node(&self, id: &Uuid) -> Option<&dyn AbstractPlanNode> {
         let node: Option<&dyn AbstractPlanNode> = self
             .tasks
