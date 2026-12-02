@@ -35,6 +35,7 @@ mod rulecalendar;
 mod searchlist;
 mod session;
 mod settings;
+mod shared;
 mod shell;
 mod sync;
 mod tenant;

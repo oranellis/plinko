@@ -53,6 +53,8 @@ pub struct Staged {
     /// How far the days it actually ran are moved, as `start -1  end +2`
     pub days: Option<String>,
     pub pin: Option<Pin>,
+    /// Whether the date constraint is set elsewhere, shown but not changed here
+    pub fixed: bool,
     /// Whether the held day is being picked
     pub daying: bool,
     /// Whether its group is being picked
@@ -432,7 +434,7 @@ pub fn Gantt(
             _ => Grips::default(),
         };
         let staged = staged_of(node);
-        let held = staged.as_ref().and_then(|s| s.pin);
+        let held = staged.as_ref().filter(|s| !s.fixed).and_then(|s| s.pin);
         if let Some(view) = held.and_then(|p| pin_view(node, p, false)) {
             // a row on the band, half way down, kept inside the chart
             let (wide, high) = size.get_untracked();

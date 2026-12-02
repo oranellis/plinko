@@ -12,7 +12,7 @@ use plinko::{
     },
     planner::items::{
         dependency::PlanNode,
-        milestone::NewMilestone,
+        milestone::{NewMilestone, SharedFrom},
         parent::Parent,
         plan_buffer::NewPlanBuffer,
         plan_delay::NewPlanDelay,
@@ -66,6 +66,8 @@ pub struct Draft {
     pub pick: Option<Pick>,
     /// While its day is picked, where it would go, if not where it is
     pub aim: Option<NaiveDate>,
+    /// A shared milestone's copy, whose name and date constraint are set in its own plan
+    pub shared_from: Option<SharedFrom>,
 }
 
 // Draft supporting types {{{
@@ -199,6 +201,10 @@ impl Draft {
             moved: (0, 0),
             pick: None,
             aim: None,
+            shared_from: match node {
+                PlanNode::Milestone(id) => plan.milestones().get(&id)?.shared_from(),
+                _ => None,
+            },
         })
     }
 
@@ -223,6 +229,7 @@ impl Draft {
             moved: (0, 0),
             pick: None,
             aim: None,
+            shared_from: None,
         };
         if parent == defaults.default_parent() {
             for other in defaults.default_dependencies() {
@@ -402,6 +409,9 @@ impl Draft {
 
     /// `None` also ends any day picking
     pub fn hold(&mut self, pin: Option<Pin>) {
+        if self.shared_from.is_some() {
+            return;
+        }
         if pin.is_none() {
             self.pick = self.pick.filter(|p| *p != Pick::Day);
         }

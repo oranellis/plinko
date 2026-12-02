@@ -215,6 +215,12 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
             <rect x="5.9" y="3.4" width="9" height="4.4" rx="2.2" transform="rotate(-45 10.4 5.6)" stroke="currentColor" stroke-width="1.6" />
         }
         .into_any(),
+        IconKind::Export => view! {
+            <path d="M9.5 2.5H13.5V6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M13.5 2.5L7.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M11.5 9.5V13.5H2.5V4.5H6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        }
+        .into_any(),
         IconKind::Alert => view! {
             <path d="M8 2L14.5 13.5H1.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
             <line x1="8" y1="6.3" x2="8" y2="9.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
@@ -251,8 +257,8 @@ pub enum IconKind {
     Alert,
     Leaf,
     Menu,
-    #[allow(dead_code, reason = "linked milestones will show it")]
     Link,
+    Export,
     Person,
     Tick,
     Placeholder,

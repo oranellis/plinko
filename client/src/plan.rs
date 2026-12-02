@@ -1549,6 +1549,7 @@ pub fn staged_of(d: &Draft) -> Staged {
         item: Some(d.node),
         days,
         pin: d.pin(),
+        fixed: d.shared_from.is_some(),
         daying: d.pick == Some(Pick::Day),
         grouping: d.pick == Some(Pick::Group),
         aim: d.aim,

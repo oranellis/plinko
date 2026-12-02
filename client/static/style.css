@@ -882,3 +882,7 @@ html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 0; }
 @media (hover: none) {
   .box > header .actions-right, .facetile .untie, html.touching .box:hover > header .actions-right:not(.revealed):not(:focus-within), html.touching .facetile:hover .untie:not(.revealed):not(:focus) { opacity: 1; }
 }
+.sharemenu { position: relative; display: flex; }
+.sharemenu .menu-backdrop { z-index: 41; }
+.sharepop { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 42; min-width: 200px; }
+.sharepop p { margin: 2px 8px; color: var(--muted); }

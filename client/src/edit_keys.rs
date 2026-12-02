@@ -392,7 +392,10 @@ impl EditKeys {
         let editing = self
             .draft
             .with_untracked(|d| d.as_ref().map(|d| (d.node, d.pin().is_some())));
-        let Some((node, held)) = editing.filter(|(node, _)| node.can_hold()) else {
+        let copy = self
+            .draft
+            .with_untracked(|d| d.as_ref().is_some_and(|d| d.shared_from.is_some()));
+        let Some((node, held)) = editing.filter(|(node, _)| node.can_hold() && !copy) else {
             return false;
         };
         if !held && let Some(plan) = self.plan.get_untracked() {

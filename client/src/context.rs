@@ -94,6 +94,17 @@ pub fn ContextBar(
     #[prop(optional)] on_delete_all: Option<Callback<()>>,
 ) -> impl IntoView {
     let others = others.unwrap_or_else(|| Signal::stored(Vec::new()));
+    let sync = use_sync();
+    let shared = Signal::derive(move || {
+        sync.tenant
+            .with(|t| t.as_ref().and_then(|t| crate::shared::note(t, plan, node?)))
+    });
+    let copy_of = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            t.as_ref()
+                .and_then(|t| crate::shared::shared_from(t, plan, node?))
+        })
+    });
     let task_of = |n: PlanNode| match n {
         PlanNode::Task(id) => Some(id),
         _ => None,
@@ -134,7 +145,7 @@ pub fn ContextBar(
         >
             // docked, the bar is the right of the card the item's panel makes with it
             <Show when=move || docked.get()>
-                <Marks leaf=Signal::derive(move || draft.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) />
+                <Marks leaf=Signal::derive(move || draft.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) shared=shared />
             </Show>
             <Show when=move || docked.get()>
                 <Card plan=plan draft=draft probe=probe spot=spot typing=typing on_change=on_change />
@@ -156,8 +167,16 @@ pub fn ContextBar(
                     <KeyBadge key="delete" of=&SELECTED_KEYS />
                 </button>
             })}
-            // data and editing are for one item, so they go while several are selected
-            {move || (node.is_some_and(NodeKind::has_data) && others.with(Vec::is_empty)).then(|| view! {
+            {move || match (node, copy_of.get()) {
+                (_, Some(from)) => view! { <crate::shared::OriginalButton from=from /> }.into_any(),
+                (Some(PlanNode::Milestone(id)), None) if others.with(Vec::is_empty) => {
+                    view! { <crate::shared::ShareButton plan=plan milestone=id /> }.into_any()
+                }
+                _ => ().into_any(),
+            }}
+            // data and editing are for one item, so they go while several are selected; a copy's
+            // data is its original's
+            {move || (node.is_some_and(NodeKind::has_data) && copy_of.get().is_none() && others.with(Vec::is_empty)).then(|| view! {
                 <button type="button" class="ctx" title="Data" aria-label="Data" on:click=move |_| on_data.run(())>
                     <Icon kind=IconKind::Data size=20 />
                 </button>
@@ -199,6 +218,11 @@ pub fn InfoPanel(
         sync.with_plan(plan, |p| Draft::of(p, node))
     });
     let shown = Signal::derive(move || draft.get().or_else(|| seen.get()));
+    let shared = Signal::derive(move || {
+        let node = shown.with(|d| d.as_ref().map(|d| d.node))?;
+        sync.tenant
+            .with(|t| t.as_ref().and_then(|t| crate::shared::note(t, plan, node)))
+    });
     let name = move || {
         seen.with(|d| {
             d.as_ref().map(|d| match (d.name.is_empty(), d.node) {
@@ -216,7 +240,7 @@ pub fn InfoPanel(
             on:click=|ev| ev.stop_propagation()
         >
             <Show when=move || edited.get().is_none()>
-                <Marks leaf=Signal::derive(move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) />
+                <Marks leaf=Signal::derive(move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) shared=shared />
             </Show>
             // rebuilt for each item edited, so a new one's name is selected to type over
             {move || match edited.get() {
@@ -232,12 +256,15 @@ pub fn InfoPanel(
 // Marks {{{
 /// What is worth knowing at a glance about an item, a column of icons in the top right corner
 #[component]
-fn Marks(#[prop(into)] leaf: Signal<bool>) -> impl IntoView {
+fn Marks(#[prop(into)] leaf: Signal<bool>, shared: Signal<Option<String>>) -> impl IntoView {
     view! {
         <div class="marks">
             <Show when=move || leaf.get()>
                 <span class="mark" title="Nothing waits for it"><Icon kind=IconKind::Leaf size=20 /></span>
             </Show>
+            {move || shared.get().map(|said| view! {
+                <span class="mark shared" title=said.clone() aria-label=said><Icon kind=IconKind::Link size=20 /></span>
+            })}
         </div>
     }
 }
@@ -247,10 +274,11 @@ fn Marks(#[prop(into)] leaf: Signal<bool>) -> impl IntoView {
 /// Edited in place, growing upwards to as many lines as it needs. A buffer has no name.
 #[component]
 pub fn NameBox(draft: RwSignal<Option<Draft>>) -> impl IntoView {
-    let (node, new) = draft.with_untracked(|d| {
+    let (node, new, copy) = draft.with_untracked(|d| {
         (
             d.as_ref().map(|d| d.node),
             d.as_ref().is_some_and(|d| d.new),
+            d.as_ref().is_some_and(|d| d.shared_from.is_some()),
         )
     });
     let input = NodeRef::<html::Textarea>::new();
@@ -283,6 +311,13 @@ pub fn NameBox(draft: RwSignal<Option<Draft>>) -> impl IntoView {
     });
     match node {
         None => view! { <span class="namebox fadein">"Buffer"</span> }.into_any(),
+        // a copy is named in the plan it is shared from
+        Some(_) if copy => view! {
+            <span class="namebox fadein" title="Named in the plan it is shared from">
+                {move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default())}
+            </span>
+        }
+        .into_any(),
         Some(node) => view! {
             <textarea
                 class="namebox fadein"
@@ -440,11 +475,15 @@ pub fn hold_next(sync: Sync, plan: ShortId, draft: RwSignal<Option<Draft>>) {
 #[component]
 pub fn Extras(plan: ShortId, draft: RwSignal<Option<Draft>>) -> impl IntoView {
     let sync = use_sync();
+    // a copy's date constraint is its original's
     let holds = draft.with_untracked(|d| {
-        matches!(
-            d.as_ref().map(|d| d.node),
-            Some(PlanNode::Task(_) | PlanNode::TaskGroup(_) | PlanNode::Milestone(_))
-        )
+        d.as_ref().is_some_and(|d| {
+            d.shared_from.is_none()
+                && matches!(
+                    d.node,
+                    PlanNode::Task(_) | PlanNode::TaskGroup(_) | PlanNode::Milestone(_)
+                )
+        })
     });
     // a milestone only has its last day
     let held = move || draft.with(|d| d.as_ref().and_then(Draft::pin).map(|p| p.end));
