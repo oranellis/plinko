@@ -32,7 +32,7 @@ use crate::{
             ConstraintViolation, PlanVolatileState, TargetForecast, TenantVolatileState,
             UnscheduledReason,
         },
-        status::milestone_statuses,
+        status::statuses_across,
     },
 };
 // }}}
@@ -40,9 +40,10 @@ use crate::{
 // write {{{
 pub fn write(ctx: &Context, tenant: &Tenant, earliest: &Pass, pass: &Pass) -> TenantVolatileState {
     let mut plans = HashMap::new();
+    let mut all_statuses = statuses_across(tenant);
     for (index, info) in ctx.net.plans.iter().enumerate() {
         let plan = &tenant.plans()[&info.id];
-        let statuses = milestone_statuses(plan);
+        let statuses = all_statuses.remove(&info.id).unwrap_or_default();
         let open = statuses
             .iter()
             .filter(|(_, s)| **s != DerivedStatus::Completed);

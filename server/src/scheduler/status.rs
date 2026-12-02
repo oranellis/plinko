@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::{
+    common::short_id::ShortId,
+    multitenancy::tenant::Tenant,
     planner::items::{
         dependency::PlanNode, milestone::DerivedStatus, parent::Parent, task::Status,
     },
@@ -34,6 +36,36 @@ pub fn milestone_statuses(plan: &Plan) -> HashMap<Uuid, DerivedStatus> {
             (*id, status)
         })
         .collect()
+}
+// }}}
+
+// statuses_across {{{
+/// A shared milestone has happened once what it waits for in every plan has, and has started once
+/// any of that has
+pub fn statuses_across(tenant: &Tenant) -> HashMap<ShortId, HashMap<Uuid, DerivedStatus>> {
+    let mut all: HashMap<ShortId, HashMap<Uuid, DerivedStatus>> = tenant
+        .plans()
+        .iter()
+        .map(|(id, plan)| (*id, milestone_statuses(plan)))
+        .collect();
+    for (original, copies) in tenant.shared_copies() {
+        let shared: Vec<_> = [original].into_iter().chain(copies).collect();
+        let of = |(plan, id): &(ShortId, Uuid)| all.get(plan).and_then(|s| s.get(id)).copied();
+        let each: Vec<DerivedStatus> = shared.iter().filter_map(of).collect();
+        let status = if each.iter().all(|s| *s == DerivedStatus::Completed) {
+            DerivedStatus::Completed
+        } else if each.iter().all(|s| *s == DerivedStatus::NotStarted) {
+            DerivedStatus::NotStarted
+        } else {
+            DerivedStatus::InProgress
+        };
+        for (plan, id) in shared {
+            if let Some(s) = all.get_mut(&plan).and_then(|s| s.get_mut(&id)) {
+                *s = status;
+            }
+        }
+    }
+    all
 }
 // }}}
 

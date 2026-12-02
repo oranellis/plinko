@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     common::dates::NodeEnd,
     common::matching::distinct,
+    common::short_id::ShortId,
     multitenancy::tenant::Tenant,
     planner::{
         items::{
@@ -27,7 +28,7 @@ use crate::{
         network::{Lowered, Network, PlanInfo, Target, Vertex, VertexId},
         table::{RowId, RowKey, Table},
     },
-    scheduler::{state::UnscheduledReason, status::milestone_statuses},
+    scheduler::{state::UnscheduledReason, status::statuses_across},
 };
 // }}}
 
@@ -42,6 +43,14 @@ pub fn lower(tenant: &Tenant, table: &mut Table) -> Network {
     let mut plans: Vec<&Plan> = tenant.plans().values().collect();
     plans.sort_by_key(|p| *p.id());
     let mut joins = HashMap::new();
+    let mut statuses = statuses_across(tenant);
+    // a shared milestone is one vertex, which its original and every copy end on
+    let mut originals: Vec<(ShortId, Uuid)> = tenant.shared_copies().into_keys().collect();
+    originals.sort();
+    let shared: HashMap<(ShortId, Uuid), VertexId> = originals
+        .into_iter()
+        .map(|original| (original, net.add_vertex(Vertex::default())))
+        .collect();
     for (index, plan) in plans.into_iter().enumerate() {
         let mut lowering = Lowering {
             tenant,
@@ -50,7 +59,8 @@ pub fn lower(tenant: &Tenant, table: &mut Table) -> Network {
             table: &mut *table,
             net: &mut net,
             joins: &mut joins,
-            statuses: milestone_statuses(plan),
+            shared: &shared,
+            statuses: statuses.remove(plan.id()).unwrap_or_default(),
             items: HashMap::new(),
             starts: HashMap::new(),
             ends: HashMap::new(),
@@ -71,6 +81,7 @@ struct Lowering<'a> {
     net: &'a mut Network,
     /// Keyed by group anchor and the vertices waited on together
     joins: &'a mut HashMap<(Option<VertexId>, Vec<VertexId>), VertexId>,
+    shared: &'a HashMap<(ShortId, Uuid), VertexId>,
     statuses: HashMap<Uuid, DerivedStatus>,
     items: HashMap<PlanNode, Item>,
     starts: HashMap<PlanNode, VertexId>,
@@ -108,7 +119,10 @@ impl Lowering<'_> {
         // everything but a dropped task ends on a vertex of its own, a dropped task where it starts
         for node in &nodes {
             if !self.items[node].dropped {
-                let end = self.net.add_vertex(Vertex::default());
+                let end = match self.shared_end(*node) {
+                    Some(end) => end,
+                    None => self.net.add_vertex(Vertex::default()),
+                };
                 self.ends.insert(*node, end);
             }
         }
@@ -151,6 +165,17 @@ impl Lowering<'_> {
             priority: i64::from(plan.scheduler_data().priority()),
             targets,
         });
+    }
+
+    fn shared_end(&self, node: PlanNode) -> Option<VertexId> {
+        let PlanNode::Milestone(id) = node else {
+            return None;
+        };
+        let key = match self.plan.milestones()[&id].shared_from() {
+            Some(from) => (from.plan, from.milestone),
+            None => (*self.plan.id(), id),
+        };
+        self.shared.get(&key).copied()
     }
 
     fn day(&self, date: NaiveDate) -> Day {
@@ -286,9 +311,12 @@ impl Lowering<'_> {
         let on = |date: Option<NaiveDate>| date.map(|d| self.after(d));
         let (earliest, deadline) = (on(earliest), on(latest));
         let vertex = self.net.vertex_mut(end);
-        vertex.after = vec![start];
-        vertex.earliest = now.max(earliest);
-        vertex.deadline = deadline;
+        // shared, it waits on what it waits for in every plan
+        vertex.after.push(start);
+        vertex.after.sort();
+        vertex.after.dedup();
+        vertex.earliest = vertex.earliest.max(now.max(earliest));
+        vertex.deadline = [vertex.deadline, deadline].into_iter().flatten().min();
     }
 
     /// With no members it lasts `EMPTY_DAYS`; with only dropped ones it has nothing to end on, so

@@ -10,7 +10,7 @@ use plinko::{
     },
     planner::items::{
         dependency::PlanNode,
-        milestone::{MilestonePatch, NewMilestone, SharedFrom},
+        milestone::{DerivedStatus, MilestonePatch, NewMilestone, SharedFrom},
         parent::Parent,
         task::{Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
@@ -581,5 +581,42 @@ fn a_loop_through_shared_milestones_is_refused() {
             .dependencies()
             .is_empty()
     );
+}
+
+#[test]
+fn a_shared_milestone_is_one_day_that_waits_on_every_plan() {
+    let mut plans = Plans::new();
+    let (a, short) = plans.plan(1);
+    let original = plans.milestone(a, PlanNode::Task(short));
+    let then = plans.task(a, 1, &[original]);
+    let b = plans.empty();
+    let other = plans.person(b);
+    let long = plans.task_for(b, 3, Worker::User(other), &[]);
+    let copy = plans.share(a, original, b);
+    assert!(plans.wait(b, copy, &[PlanNode::Task(long)]));
+    let state = plans.solve();
+    let on = |plan: ShortId, m: PlanNode| state.plans[&plan].milestones[&m.id()].date;
+    // b's three days hold it back in a too
+    assert_eq!(on(a, original), day(2024, 1, 3));
+    assert_eq!(on(b, copy), day(2024, 1, 3));
+    assert_eq!(first_day(&state, a, then), day(2024, 1, 4));
+    let status = |plan: ShortId, m: PlanNode| state.plans[&plan].milestones[&m.id()].derived_status;
+    assert_eq!(status(a, original), status(b, copy));
+    // it happens once the work in every plan has
+    let done = PersistentState {
+        status: Status::Completed,
+        actual_start_date: Some(day(2024, 1, 1)),
+        actual_end_date: Some(day(2024, 1, 1)),
+    };
+    plans.patch(a, short, |p| p.persistent_state = Some(done));
+    let state = plans.solve();
+    let status = |plan: ShortId, m: PlanNode| state.plans[&plan].milestones[&m.id()].derived_status;
+    assert_eq!(status(a, original), DerivedStatus::InProgress);
+    assert_eq!(status(b, copy), DerivedStatus::InProgress);
+    plans.patch(b, long, |p| p.persistent_state = Some(done));
+    let state = plans.solve();
+    let status = |plan: ShortId, m: PlanNode| state.plans[&plan].milestones[&m.id()].derived_status;
+    assert_eq!(status(a, original), DerivedStatus::Completed);
+    assert_eq!(status(b, copy), DerivedStatus::Completed);
 }
 // }}}

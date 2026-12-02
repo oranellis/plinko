@@ -69,6 +69,9 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
 - **Recorded workers** (`Task.actual_workers`) replace the worker they are recorded for. They are
   filled in from the last schedule when a task starts (`Tenant::fill_defaults`).
 - **Milestones** take no time. Their status is derived (`scheduler/status.rs`).
+- **Shared milestones** (`multitenancy/shared.rs`): a milestone and its copies in other plans are
+  one vertex, waiting on what each waits for in its own plan, so every plan's links and the
+  original's date constraint hold together. It has happened once all of that has.
 - **Task groups** start when their own dependencies are done, which their members wait for, and
   cover their first member's start to their last member's end. With no members they last 3
   calendar days. A group with members none of which is scheduled is unscheduled.
