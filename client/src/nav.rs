@@ -1,4 +1,5 @@
-//! Routes, kept in the URL hash (`#/plans/AbCdEfGh`) so links and the back button work.
+//! Routes, kept in the URL hash (`#/plans/AbCdEfGh`) so links and the back button work. `#/plans`
+//! alone is the chart as last shown.
 
 // modules {{{
 use leptos::prelude::*;
@@ -125,7 +126,47 @@ impl Route {
 }
 // }}}
 
+// the chart's place {{{
+/// Whether the plan switcher is open over the chart
+#[derive(Clone, Copy)]
+pub struct Switcher(pub RwSignal<bool>);
+
+/// The day at the chart's left edge and how wide a day is, kept as the chart goes from plan to
+/// plan so the view stays where it was
+#[derive(Clone, Copy)]
+pub struct ChartPlace(pub StoredValue<Option<(chrono::NaiveDate, f64)>>);
+
+const VIEWED: &str = "plinko.viewed";
+
+/// What the chart showed last in this browser, if it has shown anything
+pub fn last_viewed() -> Option<Viewed> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    match storage.get_item(VIEWED).ok()??.as_str() {
+        "all" => Some(Viewed::All),
+        id => ShortId::from_str_checked(id).ok().map(Viewed::One),
+    }
+}
+
+pub fn remember_viewed(viewed: Viewed) {
+    let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+    if let Some(storage) = storage {
+        let text = match viewed {
+            Viewed::One(plan) => plan.to_string(),
+            Viewed::All => "all".to_string(),
+        };
+        let _ = storage.set_item(VIEWED, &text);
+    }
+}
+// }}}
+
 // helpers {{{
+/// In place of the address, so the back button skips it
+pub fn replace(route: Route) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().replace(&route.path());
+    }
+}
+
 pub fn navigate(route: Route) {
     if let Some(window) = web_sys::window() {
         let _ = window.location().set_hash(&route.path());

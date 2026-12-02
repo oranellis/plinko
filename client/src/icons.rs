@@ -199,6 +199,12 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
             <path d="M3.6 12.6C4.6 10.7 6.1 9.9 8 9.9S11.4 10.7 12.4 12.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
         }
         .into_any(),
+        IconKind::Menu => view! {
+            <line x1="2.5" y1="4" x2="13.5" y2="4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <line x1="2.5" y1="8" x2="13.5" y2="8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <line x1="2.5" y1="12" x2="13.5" y2="12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        }
+        .into_any(),
         IconKind::Leaf => view! {
             <path d="M3 13C3 7.5 7 3 13 3C13 8.5 8.5 13 3 13Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
             <path d="M3 13L9.5 6.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -244,6 +250,7 @@ pub enum IconKind {
     AddDelay,
     Alert,
     Leaf,
+    Menu,
     #[allow(dead_code, reason = "linked milestones will show it")]
     Link,
     Person,

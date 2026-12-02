@@ -74,12 +74,21 @@ pub const fn card_join<C>() -> Binding<C> {
 #[derive(Clone, Copy)]
 pub struct PlansKeys {
     creating: RwSignal<bool>,
+    search: NodeRef<leptos::html::Input>,
+    close: Callback<()>,
 }
 
 pub static PLANS_KEYS: Table<PlansKeys> = Table {
-    name: "Plans",
+    name: "The plans",
     rows: &[
-        doc(&["enter"], "Open the plan whose card has focus"),
+        doc(&["enter"], "Show the plan whose card has focus"),
+        Binding {
+            keys: &["/"],
+            also: &[],
+            about: "Find a plan by name",
+            action: Action::Run(|k, _| k.search.get_untracked().is_some_and(|s| s.focus().is_ok())),
+            inherit: false,
+        },
         Binding {
             keys: &["n"],
             also: &[],
@@ -93,19 +102,21 @@ pub static PLANS_KEYS: Table<PlansKeys> = Table {
         Binding {
             keys: &["a"],
             also: &[],
-            about: "All plans on one chart",
-            action: Action::Run(|_, _| {
+            about: "Show all plans",
+            action: Action::Run(|k, _| {
                 crate::nav::navigate(Route::Plan(
                     crate::nav::Viewed::All,
                     crate::nav::PlanTab::Gantt,
                     None,
                 ));
+                k.close.run(());
                 true
             }),
             inherit: false,
         },
         card_star(),
         card_join(),
+        doc(&["escape"], "Close the plans"),
     ],
     parent: None,
     leave: None,
@@ -188,7 +199,15 @@ pub fn PlanCards(
     #[prop(optional, into)] all: Option<Signal<Vec<Card>>>,
     /// The page's keys, which have a card's star and joining
     keys: &'static dyn Keyed,
+    /// After a card's plan is opened
+    #[prop(optional)]
+    on_open: Option<Callback<()>>,
 ) -> impl IntoView {
+    let opened = move |_| {
+        if let Some(on_open) = on_open {
+            on_open.run(());
+        }
+    };
     let sync = use_sync();
     view! {
         <ul class="cards">
@@ -196,7 +215,7 @@ pub fn PlanCards(
                 let items: usize = all.iter().map(|c| c.items).sum();
                 view! {
                     <li>
-                        <a class="card allcard" href=Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None).path()>
+                        <a class="card allcard" href=Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None).path() on:click=opened>
                             <strong><KeyLabel text="All plans" key='A' /></strong>
                             <span>{format!("{items} items in {} plans", all.len())}</span>
 
@@ -211,7 +230,7 @@ pub fn PlanCards(
                 let here = RwSignal::new(false);
                 view! {
                     <li on:focusin=move |_| here.set(true) on:focusout=move |_| here.set(false)>
-                        <a class="card" href=Route::Plan(crate::nav::Viewed::One(id), crate::nav::PlanTab::Gantt, None).path()>
+                        <a class="card" href=Route::Plan(crate::nav::Viewed::One(id), crate::nav::PlanTab::Gantt, None).path() on:click=opened>
                             <strong>{card.name.clone()}</strong>
                             <span>{match card.items {
                                 1 => "1 item".to_string(),
@@ -255,50 +274,112 @@ pub fn join(sync: crate::sync::Sync, plan: ShortId) {
     sync.plan(plan, PlanUpdate::User(Crud::Add(NewPlanUser { id: me })));
 }
 
-// Plans {{{
+// PlanSwitcher {{{
+/// The plans over the left of the chart, with the rest of it greyed: a card shows its plan, and
+/// all plans shows every plan you are in. What is typed in its search narrows every list.
 #[component]
-pub fn Plans() -> impl IntoView {
+pub fn PlanSwitcher(on_close: Callback<()>) -> impl IntoView {
+    let scope = crate::keyscope::Scope::new(crate::keyscope::Kind::Own, || true, on_close);
+    crate::keyscope::provide(scope);
     let cards = use_cards();
+    let typed = RwSignal::new(String::new());
+    let search = NodeRef::<leptos::html::Input>::new();
     let pick = move |keep: fn(&Card) -> bool| {
         Memo::new(move |_| {
-            cards.with(|c| c.iter().filter(|c| keep(c)).cloned().collect::<Vec<_>>())
+            let kept: Vec<Card> = cards.with(|c| c.iter().filter(|c| keep(c)).cloned().collect());
+            typed.with(|t| crate::fuzzy::ranked(t, &kept, |c| &c.name))
         })
     };
-    let mine = pick(|c| c.member);
+    let mine = Memo::new(move |_| {
+        cards.with(|c| c.iter().filter(|c| c.member).cloned().collect::<Vec<_>>())
+    });
     let favourites = pick(|c| c.member && c.favourite);
     let others = pick(|c| c.member && !c.favourite);
     // public plans to join, and for an admin every plan they are not in
     let joinable = pick(|c| !c.member);
     let creating = RwSignal::new(false);
-    crate::ui::arrows_between(".page a.card");
-    crate::keyscope::listen_page(PlansKeys { creating }, |_| Some(&PLANS_KEYS));
+    crate::ui::arrows_between(".switcher a.card");
+    crate::keyscope::listen_page(
+        PlansKeys {
+            creating,
+            search,
+            close: on_close,
+        },
+        |_| Some(&PLANS_KEYS),
+    );
+    // from the search, down goes to the cards and enter opens the first
+    let first_card = move || {
+        use wasm_bindgen::JsCast;
+        document()
+            .query_selector(".switcher a.card")
+            .ok()
+            .flatten()
+            .and_then(|a| a.dyn_into::<web_sys::HtmlElement>().ok())
+    };
     view! {
-        <div class="bar">
-            <h1>"Plans"</h1>
-            <button type="button" class="primary" on:click=move |_| creating.set(true)>
-                <KeyLabel text="New Plan" key='N' />
-            </button>
-        </div>
-        <Show when=move || mine.with(Vec::is_empty)>
-            <div class="empty">
-                <img src="plinko_logo.svg" alt="" />
-                <p class="title">"Plinko"</p>
-                <p>"You are not in any plans yet. Make one to get started."</p>
+        <div class="switcher">
+            <div class="switcherpanel">
+                <div class="bar">
+                    <h1>"Plans"</h1>
+                    <button type="button" class="primary" on:click=move |_| creating.set(true)>
+                        <KeyLabel text="New Plan" key='N' />
+                    </button>
+                </div>
+                <div class="switchersearch">
+                    <KeyBadge key="/" of=&PLANS_KEYS />
+                    <input
+                        type="text"
+                        class="search"
+                        placeholder="Find a plan…"
+                        node_ref=search
+                        prop:value=move || typed.get()
+                        on:input=move |ev| typed.set(event_target_value(&ev))
+                        on:keydown=move |ev| match ev.key().as_str() {
+                            "ArrowDown" => {
+                                ev.prevent_default();
+                                if let Some(card) = first_card() {
+                                    let _ = card.focus();
+                                }
+                            }
+                            "Enter" => {
+                                ev.prevent_default();
+                                if let Some(card) = first_card() {
+                                    card.click();
+                                }
+                            }
+                            _ => {}
+                        }
+                    />
+                </div>
+                <Show when=move || mine.with(Vec::is_empty)>
+                    <div class="empty">
+                        <img src="plinko_logo.svg" alt="" />
+                        <p class="title">"Plinko"</p>
+                        <p>"You are not in any plans yet. Make one to get started."</p>
+                    </div>
+                </Show>
+                <Show when=move || favourites.with(|f| !f.is_empty())>
+                    <h2 class="section">"Favourites"</h2>
+                    <PlanCards cards=favourites keys=&PLANS_KEYS on_open=on_close />
+                    <h2 class="section">"Other Plans"</h2>
+                </Show>
+                // while a name is being found, the plans that match it alone
+                <PlanCards
+                    cards=others
+                    all=Signal::derive(move || if typed.with(String::is_empty) { mine.get() } else { Vec::new() })
+                    keys=&PLANS_KEYS
+                    on_open=on_close
+                />
+                <Show when=move || joinable.with(|j| !j.is_empty())>
+                    <h2 class="section">"Plans You Can Join"</h2>
+                    <PlanCards cards=joinable keys=&PLANS_KEYS on_open=on_close />
+                </Show>
             </div>
-        </Show>
-        <Show when=move || favourites.with(|f| !f.is_empty())>
-            <h2 class="section">"Favourites"</h2>
-            <PlanCards cards=favourites keys=&PLANS_KEYS />
-            <h2 class="section">"Other Plans"</h2>
-        </Show>
-        <PlanCards cards=others all=mine keys=&PLANS_KEYS />
-        <Show when=move || joinable.with(|j| !j.is_empty())>
-            <h2 class="section">"Plans You Can Join"</h2>
-            <PlanCards cards=joinable keys=&PLANS_KEYS />
-        </Show>
-        <Show when=move || creating.get()>
-            <NewPlanForm on_close=Callback::new(move |_| creating.set(false)) />
-        </Show>
+            <div class="switcherrest" on:click=move |_| on_close.run(())></div>
+            <Show when=move || creating.get()>
+                <NewPlanForm on_close=Callback::new(move |_| creating.set(false)) />
+            </Show>
+        </div>
     }
 }
 // }}}

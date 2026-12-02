@@ -120,6 +120,18 @@ h2.section { margin: 16px 0 8px; color: var(--muted); font-size: 13px; text-tran
 
 /* the plan page: a toolbar of icons over the chart, as in Plinko 1 */
 .plan { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }
+/* the plans over the left of the chart, the rest of it greyed and closing them when clicked; a
+   narrow screen gives them all of it */
+.switcher { position: absolute; inset: 0; z-index: 60; display: flex; }
+.switcherpanel { width: min(760px, calc(100% - 96px)); overflow-y: auto; padding: 16px 20px 24px; background: var(--bg); border-right: 1px solid var(--line); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.35); }
+.switcherrest { flex: 1; background: rgba(0, 0, 0, 0.45); cursor: pointer; }
+.switchersearch { margin-bottom: 4px; }
+.switchersearch .search { width: 100%; }
+@media (max-width: 700px) {
+  .switcherpanel { width: 100%; }
+  .switcherrest { display: none; }
+}
+h3.listplan { margin: 12px 12px 0; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
 .workspace { display: flex; flex: 1; min-height: 0; }
 /* a page's buttons stand over the ends of the chart's header, leaving the chart all the height */
 .toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 22; display: flex; align-items: center; height: 56px; padding: 0; pointer-events: none; }

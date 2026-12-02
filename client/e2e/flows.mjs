@@ -39,6 +39,7 @@ const expect = (cond, what) => { console.log(cond ? "ok  " : "FAIL", what); if (
 
 const a = await session();
 await login(a, "admin@example.com", "password123");
+expect(await a.evaluate(() => location.hash === "#/plans/all" && !!document.querySelector(".switcher")), "the plans first open over all plans, with the plans to pick from");
 await click(a, "New Plan"); await sleep(200);
 await a.type(".modal input[type=text]", "Collab plan");
 await a.click(".modal button[type=submit]");
@@ -125,7 +126,9 @@ expect(overflow[0] <= overflow[1] && overflow[2] === 0, "the home page fits the 
 await phone.goto(`${base}/#/people`); await sleep(800);
 await click(phone, "My Tasks ›"); await sleep(800);
 expect(await phone.evaluate(() => location.hash === "#/plans/all" && document.querySelector("button[aria-label='View options']").classList.contains("lit")), "My Tasks opens every plan with only your items");
+// the plans open over the chart from its burger
 await phone.goto(`${base}/#/plans`); await sleep(500);
+await phone.tap(".toolbar button[aria-label=Plans]"); await sleep(300);
 await phone.evaluate(() => document.querySelector("a.card:not(.allcard)").click()); await phone.waitForSelector(".plan");
 await phone.tap("button[aria-label=Add]"); await sleep(300);
 expect(!!(await phone.$(".addpop")), "the add menu opens on a tap");
@@ -153,13 +156,13 @@ await k.keyboard.down("Control"); await k.keyboard.press("k"); await sleep(400);
 expect((await badges()).length === 0, "ctrl+k shows no badges");
 await k.keyboard.up("Control"); await k.keyboard.press("Escape"); await sleep(200);
 // plans: n makes one, ctrl+enter sends it from its name box, and f stars the card with focus
-await k.goto(`${base}/#/plans`); await sleep(600);
+await k.goto(`${base}/#/plans`); await sleep(600); await k.keyboard.press("p"); await sleep(300);
 await k.keyboard.press("n"); await sleep(300);
 await k.keyboard.type("Keyed plan");
 await k.keyboard.down("Control"); await k.keyboard.press("Enter"); await k.keyboard.up("Control");
 await k.waitForSelector(".plan", { timeout: 3000 }).catch(() => {});
 expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash)), "n and ctrl+enter make a plan and open it");
-await k.goto(`${base}/#/plans`); await sleep(600);
+await k.goto(`${base}/#/plans`); await sleep(600); await k.keyboard.press("p"); await sleep(300);
 const stars = () => k.evaluate(() => document.querySelectorAll(".star.on").length);
 const starred = await stars();
 await k.keyboard.press("j"); await k.keyboard.press("l"); await k.keyboard.press("f"); await sleep(600);
@@ -190,15 +193,17 @@ await k.keyboard.press("n"); await sleep(200);
 const inName = await k.evaluate(() => document.activeElement.matches(".field input"));
 await k.keyboard.press("Escape"); await sleep(200);
 expect(inName && await k.evaluate(() => document.activeElement === document.body), "n goes into the display name, and escape back out");
-await k.goto(`${base}/#/plans`); await sleep(500);
-await k.evaluate(() => [...document.querySelectorAll("a.card")].find((a) => a.textContent.includes("Collab plan")).click());
+// the plans find one by name
+await k.goto(`${base}/#/plans`); await sleep(500); await k.keyboard.press("p"); await sleep(300);
+await k.keyboard.press("/"); await k.keyboard.type("collab"); await k.keyboard.press("Enter"); await sleep(600);
+expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash) && !document.querySelector(".switcher") && document.body.innerText.includes("Collab plan")), "p, / and a name show that plan, closing the plans");
 await k.waitForSelector(".plan"); await sleep(600);
 await k.keyboard.press("3"); await sleep(600);
-const isPublic = () => k.evaluate(() => document.querySelector(".toggle[data-key=p]")?.getAttribute("aria-checked"));
+const isPublic = () => k.evaluate(() => document.querySelector(".toggle[data-key=u]")?.getAttribute("aria-checked"));
 const was = await isPublic();
-await k.keyboard.press("p"); await sleep(600);
-expect(was !== null && await isPublic() !== was, "p makes the plan public, or private");
-await k.keyboard.press("p"); await sleep(400);
+await k.keyboard.press("u"); await sleep(600);
+expect(was !== null && await isPublic() !== was, "u makes the plan public, or private");
+await k.keyboard.press("u"); await sleep(400);
 
 console.log("errors:", errors);
 await browser.close();

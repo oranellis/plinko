@@ -127,26 +127,39 @@ impl PlanKeys {
 pub struct TabKeys {
     to: Callback<PlanTab>,
     can_edit: Memo<bool>,
+    switcher: RwSignal<bool>,
 }
 
 pub static TAB_KEYS: Table<TabKeys> = Table {
     name: "On any tab",
-    rows: &[Binding {
-        keys: &["1", "2", "3"],
-        also: &[],
-        inherit: false,
-        about: "The chart, the list, or the plan's settings",
-        action: Action::Run(|k, key| {
-            let tab = match key {
-                "1" => PlanTab::Gantt,
-                "2" => PlanTab::List,
-                _ if k.can_edit.get_untracked() => PlanTab::Settings,
-                _ => return false,
-            };
-            k.to.run(tab);
-            true
-        }),
-    }],
+    rows: &[
+        Binding {
+            keys: &["p"],
+            also: &[],
+            inherit: false,
+            about: "The plans, to show another, or all of them",
+            action: Action::Run(|k, _| {
+                k.switcher.set(true);
+                true
+            }),
+        },
+        Binding {
+            keys: &["1", "2", "3"],
+            also: &[],
+            inherit: false,
+            about: "The chart, the list, or the plan's settings",
+            action: Action::Run(|k, key| {
+                let tab = match key {
+                    "1" => PlanTab::Gantt,
+                    "2" => PlanTab::List,
+                    _ if k.can_edit.get_untracked() => PlanTab::Settings,
+                    _ => return false,
+                };
+                k.to.run(tab);
+                true
+            }),
+        },
+    ],
     parent: None,
     leave: None,
 };
@@ -449,6 +462,30 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
     let unplaced = Memo::new(move |_| scene.with(|s| s.unplaced.len()));
 
     let viewport = RwSignal::new(None::<Viewport>);
+    // the chart opens where the one before it was, a day for a day, and is remembered as what the
+    // plans show next
+    let place = expect_context::<crate::nav::ChartPlace>().0;
+    if let Some((left, width)) = place.get_value() {
+        let origin = scene.with_untracked(|s| s.origin);
+        viewport.set(Some(Viewport {
+            scroll_x: (left - origin).num_days() as f64 * width,
+            scroll_y: 0.0,
+            day_width: width,
+        }));
+    }
+    Effect::new(move |_| {
+        let Some(vp) = viewport.get() else {
+            return;
+        };
+        let origin = scene.with_untracked(|s| s.origin);
+        let left = origin + chrono::Duration::days((vp.scroll_x / vp.day_width).round() as i64);
+        place.set_value(Some((left, vp.day_width)));
+    });
+    Effect::new(move |_| {
+        if exists.get() {
+            crate::nav::remember_viewed(viewed);
+        }
+    });
     let jump = RwSignal::new(0u32);
     let focus = RwSignal::new(None::<Mark>);
     // an item asked for from another page is centred on the chart
@@ -1009,10 +1046,14 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
     let to = Callback::new(move |tab: PlanTab| guard.then(move || go(tab, None)));
     // all the plans have no settings of their own
     let settable = Memo::new(move |_| !all && can_edit.get());
+    // a plan picked, or made, is shown with the plans closed; `#/plans` opens them after this
+    let switcher = expect_context::<crate::nav::Switcher>().0;
+    switcher.set(false);
     crate::keyscope::listen_page(
         TabKeys {
             to,
             can_edit: settable,
+            switcher,
         },
         |_| Some(&TAB_KEYS),
     );
@@ -1059,7 +1100,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
     };
     view! {
         <Show when=move || exists.get() fallback=move || view! {
-            <p class="empty">"This plan is not here, it may have been deleted. "<a href=Route::Plans.path()>"Back to plans"</a></p>
+            <p class="empty">"This plan is not here, it may have been deleted. "<a href=Route::Plan(Viewed::All, PlanTab::Gantt, None).path()>"Show all plans"</a></p>
         }>
             <div class="plan" class:charted=move || tab.get() == PlanTab::Gantt>
                 <div class="toolbar">
@@ -1069,7 +1110,10 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             when=move || tab.get() != PlanTab::Settings
                             fallback=move || icon_button("Back", IconKind::Back, Some("1"), Callback::new(move |_| go(PlanTab::Gantt, None)))
                         >
-                            {icon_button("Back to plans", IconKind::Back, None, Callback::new(move |_| navigate(Route::Plans)))}
+                            <button type="button" class="toolbar-btn" class:active=move || switcher.get() title="Plans" aria-label="Plans" on:click=move |_| switcher.update(|s| *s = !*s)>
+                                <Icon kind=IconKind::Menu />
+                                <crate::ui::KeyBadge key="p" of=&TAB_KEYS />
+                            </button>
                             <Show when=move || tab.get() == PlanTab::Gantt>
                                 {keeping_button("Jump to today", IconKind::Today, "t", Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
@@ -1255,6 +1299,9 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                 })}
                 </div>
                 <ConfirmLeave guard=guard on_save=Callback::new(move |()| save()) />
+                <Show when=move || switcher.get()>
+                    <crate::plans::PlanSwitcher on_close=Callback::new(move |()| switcher.set(false)) />
+                </Show>
                 {move || deleting.get().map(|nodes| {
                     let name = match nodes.as_slice() {
                         [node] => owner(*node)

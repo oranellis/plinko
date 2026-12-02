@@ -13,7 +13,6 @@ use crate::{
     people::People,
     person::{PersonWindowView, provide_person_window},
     plan::PlanPage,
-    plans::Plans,
     preferences::Preferences,
     ui::{Status, use_sync},
 };
@@ -22,7 +21,6 @@ use crate::{
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Home,
-    Plans,
     Plan(crate::nav::Viewed),
     People,
     Preferences,
@@ -62,15 +60,30 @@ pub fn Shell() -> impl IntoView {
     let page_title = RwSignal::new(None::<String>);
     provide_context(PageTitle(page_title));
     provide_context(crate::views::AskedView(RwSignal::new(None)));
+    let switcher = RwSignal::new(false);
+    provide_context(crate::nav::Switcher(switcher));
+    provide_context(crate::nav::ChartPlace(StoredValue::new(None)));
     Effect::new(move |_| {
         route.track();
         person.set(None);
         popup.set(None);
     });
+    // the plans are the chart as last shown, or all of them with the plans to pick from
+    Effect::new(move |_| {
+        if route.get() == Route::Plans {
+            let last = crate::nav::last_viewed();
+            if last.is_none() {
+                switcher.set(true);
+            }
+            let viewed = last.unwrap_or(crate::nav::Viewed::All);
+            crate::nav::replace(Route::Plan(viewed, crate::nav::PlanTab::Gantt, None));
+        }
+    });
     // a tab change or opening an item keeps the same page, so its state survives
     let page = Memo::new(move |_| match route.get() {
         Route::Home => Page::Home,
-        Route::Plans => Page::Plans,
+        // as it goes on to, so nothing is made twice
+        Route::Plans => Page::Plan(crate::nav::last_viewed().unwrap_or(crate::nav::Viewed::All)),
         Route::Plan(viewed, _, _) => Page::Plan(viewed),
         Route::People => Page::People,
         Route::Preferences => Page::Preferences,
@@ -164,7 +177,6 @@ pub fn Shell() -> impl IntoView {
             <main class="page" node_ref=page_box tabindex="-1">
                 {move || match page.get() {
                     Page::Home => view! { <Home /> }.into_any(),
-                    Page::Plans => view! { <Plans /> }.into_any(),
                     Page::Plan(viewed) => view! { <PlanPage viewed=viewed /> }.into_any(),
                     Page::People => view! { <People /> }.into_any(),
                     Page::Preferences => view! { <Preferences /> }.into_any(),

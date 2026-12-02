@@ -983,9 +983,11 @@ pub fn let_go_of_focus() {
 /// Removed when the current owner is cleaned up
 /// The arrow keys, and h j k l unless the page's own keys took them, move focus between the
 /// elements `selector` finds, to the nearest one that way on the screen, a step across counting
-/// double; with none of them focused, to the first. Not while typing or with a window open.
+/// double; with none of them focused, to the first. Only while the scope this is made in is on
+/// top, so not while typing or with a window over it.
 pub fn arrows_between(selector: &'static str) {
     use wasm_bindgen::JsCast;
+    let scope = crate::keyscope::current();
     window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
         let (dx, dy) = match ev.key().as_str() {
             "ArrowLeft" | "h" => (-1.0, 0.0),
@@ -1002,7 +1004,7 @@ pub fn arrows_between(selector: &'static str) {
         {
             return;
         }
-        if !crate::keyscope::page_keys() {
+        if !scope.on_top() {
             return;
         }
         let Ok(found) = document().query_selector_all(selector) else {

@@ -111,13 +111,6 @@ const PAGES: &[Page] = &[
         &[("Home", &[(None, "On the page", &[Keys::Table(&HOME_KEYS)])])],
     ),
     (
-        "Plans",
-        &[(
-            "Plans",
-            &[(None, "On the page", &[Keys::Table(&PLANS_KEYS)])],
-        )],
-    ),
-    (
         "People",
         &[(
             "People",
@@ -135,6 +128,14 @@ const PAGES: &[Page] = &[
         "Plan view",
         &[
             ("Tabs", &[(None, "On any tab", &[Keys::Table(&TAB_KEYS)])]),
+            (
+                "The plans",
+                &[(
+                    Some((IconKind::Menu, "")),
+                    "With the plans open",
+                    &[Keys::Table(&PLANS_KEYS)],
+                )],
+            ),
             (
                 "Gantt",
                 &[
@@ -308,10 +309,9 @@ pub fn HelpButton() -> impl IntoView {
 fn page_of(route: Route) -> usize {
     let title = match route {
         Route::Home => "Home",
-        Route::Plans => "Plans",
         Route::People => "People",
         Route::Preferences | Route::Tenant => "Settings",
-        Route::Plan(..) => "Plan view",
+        Route::Plans | Route::Plan(..) => "Plan view",
     };
     PAGES.iter().position(|(t, _)| *t == title).unwrap_or(0)
 }
@@ -368,6 +368,30 @@ mod tests {
         match keys.first() {
             Some(&"ctrl") if keys.len() > 1 => vec![keys.join("+")],
             _ => keys.iter().map(|k| (*k).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_keys_of_any_tab_are_no_tab_s_own() {
+        let tables: [&'static dyn Keyed; 6] = [
+            &CHART_KEYS,
+            &SELECTED_KEYS,
+            &EDIT_KEYS,
+            &PLAN_KEYS,
+            &LIST_KEYS,
+            &SETTINGS_KEYS,
+        ];
+        for (keys, _) in TAB_KEYS.own() {
+            for key in keys {
+                for table in tables {
+                    let theirs = table.own().into_iter().flat_map(|(keys, _)| keys);
+                    assert!(
+                        !theirs.into_iter().any(|k| k == key),
+                        "{key:?} is {:?}'s too",
+                        table.name()
+                    );
+                }
+            }
         }
     }
 

@@ -29,7 +29,7 @@ use crate::{
 pub static SETTINGS_KEYS: Table = Table {
     name: "A plan's settings",
     rows: &[
-        marked(&["p"], "Make the plan public, or private"),
+        marked(&["u"], "Make the plan public, or private"),
         marked(&["j"], "Join the plan"),
         marked(
             &["o"],
@@ -180,7 +180,7 @@ fn Membership(plan: ShortId) -> impl IntoView {
                     on=public
                     on_change=Callback::new(move |on: bool| sync.plan(plan, PlanUpdate::Public(on)))
                     label="Public"
-                    key=("p", &SETTINGS_KEYS)
+                    key=("u", &SETTINGS_KEYS)
                 />
                 {move || match public.get() {
                     true => "Public: everyone can see this plan and join it",
