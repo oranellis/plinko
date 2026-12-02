@@ -823,9 +823,16 @@ main.page:focus { outline: none; }
   33% { color: #7fb8f0; }
   66% { color: #2f6fb5; }
 }
+/* on a blue background the letter goes yellow, which stands out from it */
+:is(button.primary, .segmented button.on, .calendar .day.on) .keyletter:not(.idle) { color: #f5c542; animation-name: keyyellows; }
+@keyframes keyyellows {
+  0%, 100% { color: #f5c542; }
+  33% { color: #ffe08a; }
+  66% { color: #e8b020; }
+}
 .keyletter.idle { color: inherit; font-weight: inherit; animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .keyletter { animation: none; }
+  .keyletter, :is(button.primary, .segmented button.on, .calendar .day.on) .keyletter:not(.idle) { animation: none; }
 }
 /* the key of a control with no letter of it in its label, over its top right corner while ctrl
    is held; its control is placed for it unless it is placed already */
