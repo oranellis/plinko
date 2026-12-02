@@ -7,7 +7,6 @@ use leptos::prelude::*;
 use plinko::{
     common::short_id::ShortId,
     planner::items::{dependency::PlanNode, parent::Parent},
-    scheduler::state::PlanVolatileState,
 };
 use uuid::Uuid;
 
@@ -30,7 +29,7 @@ use crate::{
     icons::{Icon, IconKind},
     keyscope::{Action, Binding, Table, doc},
     model::{self, Look, Row},
-    nav::{PlanTab, Route, navigate},
+    nav::{PlanTab, Route, Viewed, navigate},
     session::EditSession,
     settings::PlanSettings,
     ui::{Modal, use_sync},
@@ -102,6 +101,8 @@ pub struct PlanKeys {
     item: Memo<Option<PlanNode>>,
     /// While a new item is made, `item` is the one selected under it, which keys leave alone
     making: Memo<bool>,
+    /// Whether items can be made, as they can while one plan is shown
+    can_add: bool,
 }
 
 impl PlanKeys {
@@ -177,10 +178,10 @@ const PLAN_ROWS: &[Binding<PlanKeys>] = &[
         keys: &["a"],
         also: &[],
         inherit: false,
-        about: "Add an item: then t task, m milestone, g group, b buffer, d delay",
+        about: "Add an item: then t task, m milestone, g group, b buffer, d delay (one plan)",
         action: Action::Run(|k, _| {
-            k.menu.set(true);
-            true
+            k.menu.set(k.can_add);
+            k.can_add
         }),
     },
     Binding {
@@ -275,11 +276,17 @@ enum Kind {
 // }}}
 
 // PlanPage {{{
+/// The chart, list or settings of one plan, or the chart and list of every plan you are in.
+/// Each item's edits go to its own plan; items are made only while one plan is shown.
 #[component]
-pub fn PlanPage(plan: ShortId) -> impl IntoView {
+pub fn PlanPage(viewed: Viewed) -> impl IntoView {
     let sync = use_sync();
     let route = expect_context::<RwSignal<Route>>();
+    // the plan, while one is shown
+    let current = viewed.one();
+    let all = current.is_none();
     let tab = Memo::new(move |_| match route.get() {
+        Route::Plan(_, PlanTab::Settings, _) if all => PlanTab::Gantt,
         Route::Plan(_, tab, _) => tab,
         _ => PlanTab::Gantt,
     });
@@ -287,50 +294,82 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         Route::Plan(_, _, open) => open,
         _ => None,
     });
-    // someone not in the plan, looking at it as it is public, changes nothing in it; an admin can
+    let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| m.id)));
+    let admin = Memo::new(move |_| sync.me.with(|m| m.as_ref().is_some_and(|m| m.admin)));
+    // someone not in the plan, looking at it as it is public, changes nothing in it; an admin can.
+    // Every plan of all of them is one you are in, or as an admin may change.
     let me_in = Memo::new(move |_| {
         let me = sync.me.with(|m| m.as_ref().map(|m| (m.id, m.admin)));
-        let member = me.is_some_and(|(me, _)| {
-            sync.tenant
-                .with(|t| t.as_ref().is_some_and(|t| t.member_of(&plan, &me)))
+        let member = me.is_some_and(|(me, _)| match current {
+            Some(plan) => sync
+                .tenant
+                .with(|t| t.as_ref().is_some_and(|t| t.member_of(&plan, &me))),
+            None => true,
         });
         (member, me.is_some_and(|(_, admin)| admin))
     });
     let member = Memo::new(move |_| me_in.get().0);
     let can_edit = Memo::new(move |_| me_in.with(|(member, admin)| *member || *admin));
     let exists = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| t.as_ref().is_some_and(|t| t.plans().contains_key(&plan)))
+        current.is_none_or(|plan| {
+            sync.tenant
+                .with(|t| t.as_ref().is_some_and(|t| t.plans().contains_key(&plan)))
+        })
     });
-    let collapsed = RwSignal::new(HashSet::<Uuid>::new());
-    // borrows the plan's schedule in place rather than cloning it
-    let with_state = move |f: &mut dyn FnMut(Option<&PlanVolatileState>)| {
-        sync.schedule
-            .with(|s| f(s.as_ref().and_then(|(_, s)| s.plans.get(&plan))))
+    // the plans shown: the one, or by name every plan you are in, or for an admin every plan
+    let plan_ids = Memo::new(move |_| match current {
+        Some(plan) => vec![plan],
+        None => sync.tenant.with(|t| {
+            let Some(t) = t.as_ref() else {
+                return Vec::new();
+            };
+            let (me, admin) = (me.get(), admin.get());
+            let mut ids: Vec<(&str, ShortId)> = t
+                .plans()
+                .iter()
+                .filter(|(id, _)| admin || me.is_some_and(|me| t.member_of(id, &me)))
+                .map(|(id, plan)| (plan.name(), *id))
+                .collect();
+            ids.sort();
+            ids.into_iter().map(|(_, id)| id).collect()
+        }),
+    });
+    // one plan follows only its own changes and the tenant's, not other plans'
+    let track = move || match current {
+        Some(plan) => sync.track_plan(plan),
+        None => {
+            sync.tenant.track();
+            sync.schedule.track();
+        }
     };
-    let (view, set_view) = crate::views::use_view(false);
-    let me = Memo::new(move |_| sync.me.with(|m| m.as_ref().map(|m| m.id)));
-    // the rows and the chart follow this plan's changes and the tenant's, not other plans'
+    let collapsed = RwSignal::new(HashSet::<Uuid>::new());
+    let (view, set_view) = crate::views::use_view(all);
+    // each plan's rows, under its name
     let rows = Memo::new(move |_| {
-        sync.track_plan(plan);
+        let ids = plan_ids.get();
+        track();
         let only = me.get().filter(|_| view.get().mine);
         collapsed.with(|collapsed| {
             sync.schedule.with_untracked(|s| {
-                let state = s.as_ref().and_then(|(_, s)| s.plans.get(&plan));
-                sync.with_plan_untracked(plan, |p| {
-                    let mut rows = model::rows(p, state, collapsed);
-                    if let Some(who) = only {
-                        let keep = scene::related(p, state, who);
-                        rows.retain(|r| keep.contains(&r.node));
-                    }
-                    Some(rows)
-                })
-                .unwrap_or_default()
+                ids.iter()
+                    .filter_map(|id| {
+                        let state = s.as_ref().and_then(|(_, s)| s.plans.get(id));
+                        sync.with_plan_untracked(*id, |p| {
+                            let mut rows = model::rows(p, state, collapsed);
+                            if let Some(who) = only {
+                                let keep = scene::related(p, state, who);
+                                rows.retain(|r| keep.contains(&r.node));
+                            }
+                            Some((p.name().to_string(), rows))
+                        })
+                    })
+                    .collect::<Vec<_>>()
             })
         })
     });
     let scene = Memo::new(move |_| {
-        sync.track_plan(plan);
+        let ids = plan_ids.get();
+        track();
         let options = view.get();
         let only = me.get().filter(|_| options.mine);
         sync.schedule
@@ -339,17 +378,22 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 collapsed.with(|collapsed| {
                     sync.tenant.with_untracked(|t| {
                         let t = t.as_ref()?;
-                        let this = t.plans().get(&plan)?;
-                        let shown = [scene::Shown {
-                            id: plan,
-                            plan: this,
-                            state: schedule.and_then(|s| s.plans.get(&plan)),
-                            hours: t.plan_hours(this),
-                        }];
-                        let split = crate::views::bands(t, &shown, me.get(), options, false);
+                        let shown: Vec<scene::Shown> = ids
+                            .iter()
+                            .filter_map(|id| {
+                                let plan = t.plans().get(id)?;
+                                Some(scene::Shown {
+                                    id: *id,
+                                    plan,
+                                    state: schedule.and_then(|s| s.plans.get(id)),
+                                    hours: t.plan_hours(plan),
+                                })
+                            })
+                            .collect();
+                        let split = crate::views::bands(t, &shown, me.get(), options, all);
                         let load = crate::views::load_of(t, schedule);
                         let options = scene::Options {
-                            boxed: false,
+                            boxed: all,
                             only,
                             split,
                             faces: options.split,
@@ -366,10 +410,20 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 )
             })
     });
-    let name = Memo::new(move |_| {
-        sync.with_plan(plan, |p| Some(p.name().to_string()))
-            .unwrap_or_default()
+    let name = Memo::new(move |_| match current {
+        Some(plan) => sync
+            .with_plan(plan, |p| Some(p.name().to_string()))
+            .unwrap_or_default(),
+        None => "All plans".to_string(),
     });
+    // the plan an item is in; while one plan is shown, that plan, even for one not made yet
+    let owner = move |node: PlanNode| -> Option<ShortId> {
+        current.or_else(|| scene.with_untracked(|s| s.owners.get(&node.id()).copied()))
+    };
+    let plan_of: chart_edit::PlanOf = Callback::new(owner);
+    // a plan's own row, which leads every plan's items while they are all shown
+    let plan_row =
+        move |node: PlanNode| owner(node).filter(|plan| node.id() == scene::plan_mark(*plan));
     // a new item, not in the plan until saved, and the group it goes in
     let adding = RwSignal::new(None::<(PlanNode, Parent)>);
     // bumped on each add, so adding the same kind again restarts the draft
@@ -379,6 +433,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return Some(node);
         }
         let id = open.get()?;
+        let plan = current.or_else(|| scene.with(|s| s.owners.get(&id).copied()))?;
         sync.track_plan(plan);
         sync.with_plan_untracked(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id))
     });
@@ -399,9 +454,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     // an item asked for from another page is centred on the chart
     let reveal = RwSignal::new(None::<Mark>);
     let asked = expect_context::<crate::nav::Reveal>().0;
-    if let Some((_, id)) = asked.get_untracked().filter(|(of, _)| *of == plan) {
+    if let Some((of, id)) = asked
+        .get_untracked()
+        .filter(|(of, _)| current.is_none_or(|plan| plan == *of))
+    {
         let node =
-            sync.with_plan_untracked(plan, |p| model::nodes(p).into_iter().find(|n| n.id() == id));
+            sync.with_plan_untracked(of, |p| model::nodes(p).into_iter().find(|n| n.id() == id));
         reveal.set(node);
         asked.set(None);
     }
@@ -409,14 +467,19 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let searching = RwSignal::new(false);
     let listing = RwSignal::new(false);
 
+    // tracked, so the lines follow a change to the links
     let links = Callback::new(move |mark: Mark| {
-        sync.with_plan(plan, |p| Some(gantt::links::links(p, mark)))
+        owner(mark)
+            .and_then(|plan| sync.with_plan(plan, |p| Some(gantt::links::links(p, mark))))
             .unwrap_or_default()
     });
     let violation = Callback::new(move |mark: Mark| {
-        let mut messages = Vec::new();
-        with_state(&mut |state| messages = gantt::info::violation(state, mark));
-        messages
+        let Some(plan) = owner(mark) else {
+            return Vec::new();
+        };
+        sync.schedule.with(|s| {
+            gantt::info::violation(s.as_ref().and_then(|(_, s)| s.plans.get(&plan)), mark)
+        })
     });
 
     let selected = RwSignal::new(revealed);
@@ -431,10 +494,13 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let mut all = also.get_untracked();
         all.extend(selected.get_untracked());
         // others may have deleted some since
-        let there: HashSet<PlanNode> = sync
-            .with_plan_untracked(plan, |p| Some(model::nodes(p).into_iter().collect()))
-            .unwrap_or_default();
-        all.retain(|n| there.contains(n));
+        all.retain(|n| {
+            owner(*n)
+                .and_then(|plan| {
+                    sync.with_plan_untracked(plan, |p| Some(model::nodes(p).contains(n)))
+                })
+                .unwrap_or(false)
+        });
         all
     };
     let any_selected = Memo::new(move |_| selected.get().is_some());
@@ -485,7 +551,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     });
     let go = move |tab: PlanTab, open: Option<Uuid>| {
         adding.set(None);
-        navigate(Route::Plan(plan, tab, open))
+        navigate(Route::Plan(viewed, tab, open))
     };
     // an edited item's bar docks at the bottom, even when the item is not on the chart
     let edited = Memo::new(move |_| draft.with(|d| d.as_ref().filter(|d| !d.new).map(|d| d.node)));
@@ -502,7 +568,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                 let mut staged = staged_of(d);
                 staged.preview = pristine.with_value(|was| {
                     let span = scene.with(|s| s.placed(d.node).map(|p| p.span))?;
-                    sync.with_tenant_plan(plan, |t, p| {
+                    sync.with_tenant_plan(owner(d.node)?, |t, p| {
                         preview_of(t.plan_hours(p), span, was.as_ref()?, d)
                     })
                 });
@@ -511,15 +577,52 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         })
     });
     let guard = session.guard;
-    let card_click = move |clicked: Option<PlanNode>| session.card_click(clicked);
-    let at_once = chart_edit::editing(plan);
+    // the item the panel is for: what is hovered, or what is selected; while editing with every
+    // plan shown, only what is in the edited item's plan
+    let looked = Signal::derive(move || {
+        let editing = draft
+            .with(Option::is_some)
+            .then(|| session.plan())
+            .flatten();
+        let hovered = hovered
+            .get()
+            .filter(|h| plan_row(*h).is_none())
+            .filter(|h| current.is_some() || editing.is_none() || owner(*h) == editing);
+        hovered.or_else(|| chosen.get())
+    });
+    // its plan, and whether that plan's item is being edited
+    let panel_plan = Memo::new(move |_| {
+        let editing = draft
+            .with(Option::is_some)
+            .then(|| session.plan())
+            .flatten();
+        let plan = current
+            .or(editing)
+            .or_else(|| looked.get().and_then(owner))?;
+        // with one plan the panel always has the edit, so it stays and slides as it docks
+        Some((plan, current.is_some() || editing == Some(plan)))
+    });
+    // a pick links only within the edited item's plan
+    let card_click = move |clicked: Option<PlanNode>| {
+        if session.picking() && clicked.is_some_and(|c| owner(c) != session.plan()) {
+            sync.notice
+                .set(Some("Links can only be made within a plan".to_string()));
+            return true;
+        }
+        session.card_click(clicked)
+    };
+    let at_once = chart_edit::editing(plan_of);
     // chart edits are staged for the edited item and applied at once to others
-    let staged_edits = chart_edit::staging(at_once, plan, draft, guard);
-    // a selected item dragged into a group takes the rest of the selection with it
+    let staged_edits = chart_edit::staging(at_once, plan_of, draft, guard);
+    // a selected item dragged into a group takes the rest of the selection in its plan with it
     let edits = gantt::shift::Editing {
         moved: Callback::new(move |(node, over): (PlanNode, Option<PlanNode>)| {
-            let all = selection();
-            if all.len() > 1 && all.contains(&node) && draft.with_untracked(Option::is_none) {
+            let plan = owner(node);
+            let mut all = selection();
+            all.retain(|n| owner(*n) == plan);
+            if let Some(plan) = plan.filter(|_| {
+                all.len() > 1 && all.contains(&node) && draft.with_untracked(Option::is_none)
+            }) {
                 chart_edit::move_all(sync, plan, &all, over);
             } else {
                 staged_edits.moved.run((node, over));
@@ -527,8 +630,15 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         }),
         ..staged_edits
     };
+    // a plan's own row shows that plan alone
+    let to_plan = move |plan: ShortId| {
+        guard.then(move || navigate(Route::Plan(Viewed::One(plan), PlanTab::Gantt, None)));
+    };
     // asks about unsaved changes before switching item
     let on_open = Callback::new(move |node: PlanNode| {
+        if let Some(plan) = plan_row(node) {
+            return to_plan(plan);
+        }
         if !can_edit.get_untracked() {
             selected.set(Some(node));
             return;
@@ -540,6 +650,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     });
     // a tap selects, and while editing switches the editor to the tapped item
     let on_tap = Callback::new(move |node: PlanNode| {
+        if let Some(plan) = plan_row(node) {
+            return to_plan(plan);
+        }
         if card_click(Some(node)) {
             return;
         }
@@ -580,11 +693,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             .get()
             .filter(|_| tab.get() != PlanTab::Settings && can_edit.get());
         let new = adding.get_untracked().map(|(_, parent)| parent);
-        let next = open.and_then(|node| Draft::open(sync, plan, node, new));
+        let plan = open.and_then(owner);
+        let next = open
+            .zip(plan)
+            .and_then(|(node, plan)| Draft::open(sync, plan, node, new));
         if let Some(next) = next.as_ref().filter(|d| !d.new) {
             selected.set(Some(next.node));
         }
-        session.open(Some(plan), next);
+        session.open(plan.or(current), next);
     });
     let leave = Callback::new(move |()| {
         guard.clean();
@@ -636,7 +752,17 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             return;
         };
         deleting.set(None);
-        editor::remove_items(sync, plan, &nodes);
+        // each plan's own
+        let mut plans: Vec<ShortId> = nodes.iter().filter_map(|n| owner(*n)).collect();
+        plans.dedup();
+        for plan in plans {
+            let its: Vec<PlanNode> = nodes
+                .iter()
+                .copied()
+                .filter(|n| owner(*n) == Some(plan))
+                .collect();
+            editor::remove_items(sync, plan, &its);
+        }
         selected.set(None);
         if draft.with_untracked(|d| d.as_ref().is_some_and(|d| nodes.contains(&d.node))) {
             leave.run(());
@@ -656,7 +782,13 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     let affine = crate::editor::AffinityKeys::new(mode);
     let keys = EditKeys {
         sync,
-        plan: Signal::stored(Some(plan)),
+        plan: Signal::derive(move || {
+            let editing = draft.with(Option::is_some);
+            match editing {
+                true => session.plan(),
+                false => bar_of.get().and_then(owner),
+            }
+        }),
         draft,
         item: bar_of.into(),
         also: also.into(),
@@ -751,8 +883,13 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         let placed = scene.with_untracked(|s| s.arrangement.placed.iter().any(|p| p.mark == node));
         if tab.get_untracked() == PlanTab::Gantt && placed {
             focus.set(Some(node));
-        } else if tab.get_untracked() == PlanTab::Gantt {
-            // inside collapsed groups: expand them
+        } else if tab.get_untracked() == PlanTab::Gantt
+            && let Some(plan) = owner(node)
+        {
+            // inside collapsed groups, or a folded plan: open them
+            collapsed.update(|c| {
+                c.remove(&scene::plan_mark(plan));
+            });
             let mut inside = model::parent_of_in(sync, plan, node);
             while let Some(group) = inside {
                 collapsed.update(|c| {
@@ -775,6 +912,9 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
 
     // a new item is a draft beside the open item, added to the plan only when saved
     let add = move |kind: Kind| {
+        let Some(plan) = current else {
+            return;
+        };
         guard.then(move || {
             // with nothing open, a single selected group takes it, as does the group of a single
             // selected item in one
@@ -864,9 +1004,18 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         move_by,
         item: bar_of,
         making,
+        can_add: !all,
     };
     let to = Callback::new(move |tab: PlanTab| guard.then(move || go(tab, None)));
-    crate::keyscope::listen_page(TabKeys { to, can_edit }, |_| Some(&TAB_KEYS));
+    // all the plans have no settings of their own
+    let settable = Memo::new(move |_| !all && can_edit.get());
+    crate::keyscope::listen_page(
+        TabKeys {
+            to,
+            can_edit: settable,
+        },
+        |_| Some(&TAB_KEYS),
+    );
     crate::keyscope::listen_page(page_keys, move |k| {
         let charted = tab.try_get_untracked() == Some(PlanTab::Gantt);
         (charted && can_edit.try_get_untracked() == Some(true)).then(|| k.table())
@@ -924,8 +1073,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             <Show when=move || tab.get() == PlanTab::Gantt>
                                 {keeping_button("Jump to today", IconKind::Today, "t", Callback::new(move |_| jump.update(|n| *n += 1)))}
                             </Show>
-                            <Show when=move || can_edit.get()>
+                            <Show when=move || can_edit.get() && !all>
                                 <AddMenu on_add=Callback::new(move |kind: Kind| add(kind)) pinned=menu charted=charted />
+                            </Show>
+                            // items are made in one plan, so not while all of them are shown
+                            <Show when=move || all>
+                                <button type="button" class="toolbar-btn" disabled title="Show one plan to add to it" aria-label="Add, with one plan shown">
+                                    <Icon kind=IconKind::Plus />
+                                </button>
                             </Show>
                             {keeping_button("Search", IconKind::Search, "/", Callback::new(move |_| searching.set(true)))}
                         </Show>
@@ -953,10 +1108,12 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 )
                             />
                         </Show>
-                        <Show when=move || !member.get()>
-                            <button type="button" class="primary joinplan" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
-                        </Show>
-                        <Show when=move || can_edit.get()>
+                        {current.map(|plan| view! {
+                            <Show when=move || !member.get()>
+                                <button type="button" class="primary joinplan" on:click=move |_| crate::plans::join(sync, plan)>"Join Plan"</button>
+                            </Show>
+                        })}
+                        <Show when=move || settable.get()>
                             <button
                                 type="button"
                                 class="toolbar-btn"
@@ -1016,23 +1173,23 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                             />
                         }.into_any(),
                         PlanTab::List => view! { <List rows=rows on_open=on_open on_toggle=on_toggle /> }.into_any(),
-                        PlanTab::Settings => view! { <PlanSettings plan=plan /> }.into_any(),
+                        PlanTab::Settings => current.map(|plan| view! { <PlanSettings plan=plan /> }).into_any(),
                     }}
                     // the editor's parts, which become one sheet at the bottom when there is no
                     // room for them apart
                     <div class="editsheet">
-                    <Show when=move || tab.get() == PlanTab::Gantt>
-                        <InfoPanel
-                            plan=plan
-                            draft=draft
-                            looked=Signal::derive(move || hovered.get().or_else(|| chosen.get()))
-                        />
-                    </Show>
+                    // made again only for another plan; the edit shows in its own plan's panel
+                    {move || panel_plan.get().filter(|_| tab.get() == PlanTab::Gantt).map(|(plan, edited)| {
+                        let panel_draft = if edited { draft } else { RwSignal::new(None::<Draft>) };
+                        view! { <InfoPanel plan=plan draft=panel_draft looked=looked /> }
+                    })}
                     {move || {
                         // rebuilt only for another item, so it slides when docked
                         let plan_node = bar_of.get().filter(|_| !making.get());
                         let shown = making.get() || plan_node.is_some() && bar_shown.get();
-                        (tab.get() == PlanTab::Gantt && shown && can_edit.get()).then(|| view! {
+                        let plan = plan_node.and_then(owner).or(current);
+                        let plan = plan.filter(|_| tab.get() == PlanTab::Gantt && shown && can_edit.get());
+                        plan.map(|plan| view! {
                             <ContextBar
                                 plan=plan
                                 node=plan_node
@@ -1057,7 +1214,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     // rebuilt per task, as it starts from the task's workers
                     {move || {
                         let task = workers_card.get().filter(|_| tab.get() == PlanTab::Gantt);
-                        task.map(|_| view! { <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine /> })
+                        task.and_then(|_| session.plan()).map(|plan| view! { <WorkersWindow plan=plan draft=draft mode=mode open_row=open_row collect=collect affine=affine /> })
                     }}
                     </div>
                     <Show when=move || tab.get() == PlanTab::Gantt>
@@ -1093,15 +1250,15 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                         />
                     </Show>
                 </div>
-                {move || data_of.get().map(|data_node| view! {
+                {move || data_of.get().and_then(|data_node| Some((owner(data_node)?, data_node))).map(|(plan, data_node)| view! {
                     <DataWindow plan=plan node=data_node on_close=Callback::new(move |()| data_of.set(None)) />
                 })}
                 </div>
                 <ConfirmLeave guard=guard on_save=Callback::new(move |()| save()) />
                 {move || deleting.get().map(|nodes| {
                     let name = match nodes.as_slice() {
-                        [node] => sync
-                            .with_plan_untracked(plan, |p| Some(model::node_name(p, *node)))
+                        [node] => owner(*node)
+                            .and_then(|plan| sync.with_plan_untracked(plan, |p| Some(model::node_name(p, *node))))
                             .unwrap_or_default(),
                         many => format!("{} items", many.len()),
                     };
@@ -1110,7 +1267,17 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                     }
                 })}
                 <Show when=move || searching.get()>
-                    <SearchWindow plans=vec![plan] on_found=on_found picked=picked on_close=Callback::new(move |_| searching.set(false)) />
+                    // while picking links, only the edited item's plan
+                    <SearchWindow
+                        plans=match (current, session.picking()) {
+                            (Some(plan), _) => vec![plan],
+                            (None, true) => session.plan().into_iter().collect(),
+                            (None, false) => plan_ids.get_untracked(),
+                        }
+                        on_found=on_found
+                        picked=picked
+                        on_close=Callback::new(move |_| searching.set(false))
+                    />
                 </Show>
                 <Show when=move || listing.get()>
                     <UnplacedWindow
@@ -1651,15 +1818,34 @@ fn list_keys() {
 
 // List {{{
 #[component]
+/// Each plan's rows, under its name while there are several
 fn List(
-    rows: Memo<Vec<Row>>,
+    rows: Memo<Vec<(String, Vec<Row>)>>,
     on_open: Callback<PlanNode>,
     on_toggle: Callback<PlanNode>,
 ) -> impl IntoView {
     list_keys();
+    let several = move || rows.with(|r| r.len() > 1);
+    view! {
+        <For each=move || rows.get() key=|(name, rows)| crate::ui::hashed(&(name, rows)) children=move |(name, rows)| view! {
+            <Show when=several>
+                <h3 class="listplan">{name.clone()}</h3>
+            </Show>
+            <PlanRows rows=rows on_open=on_open on_toggle=on_toggle />
+        } />
+    }
+}
+
+/// A plan's rows
+#[component]
+fn PlanRows(
+    rows: Vec<Row>,
+    on_open: Callback<PlanNode>,
+    on_toggle: Callback<PlanNode>,
+) -> impl IntoView {
     view! {
         <ul class="items">
-            <For each=move || rows.get() key=|r| crate::ui::hashed(r) children=move |row| {
+            <For each=move || rows.clone() key=|r| crate::ui::hashed(r) children=move |row| {
                 let node = row.node;
                 let look = match row.look {
                     Look::NotStarted => "not-started",

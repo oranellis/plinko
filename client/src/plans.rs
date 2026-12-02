@@ -95,7 +95,11 @@ pub static PLANS_KEYS: Table<PlansKeys> = Table {
             also: &[],
             about: "All plans on one chart",
             action: Action::Run(|_, _| {
-                crate::nav::navigate(Route::AllPlans);
+                crate::nav::navigate(Route::Plan(
+                    crate::nav::Viewed::All,
+                    crate::nav::PlanTab::Gantt,
+                    None,
+                ));
                 true
             }),
             inherit: false,
@@ -192,7 +196,7 @@ pub fn PlanCards(
                 let items: usize = all.iter().map(|c| c.items).sum();
                 view! {
                     <li>
-                        <a class="card allcard" href=Route::AllPlans.path()>
+                        <a class="card allcard" href=Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None).path()>
                             <strong><KeyLabel text="All plans" key='A' /></strong>
                             <span>{format!("{items} items in {} plans", all.len())}</span>
 
@@ -207,7 +211,7 @@ pub fn PlanCards(
                 let here = RwSignal::new(false);
                 view! {
                     <li on:focusin=move |_| here.set(true) on:focusout=move |_| here.set(false)>
-                        <a class="card" href=Route::Plan(id, crate::nav::PlanTab::Gantt, None).path()>
+                        <a class="card" href=Route::Plan(crate::nav::Viewed::One(id), crate::nav::PlanTab::Gantt, None).path()>
                             <strong>{card.name.clone()}</strong>
                             <span>{match card.items {
                                 1 => "1 item".to_string(),

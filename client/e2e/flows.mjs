@@ -158,7 +158,7 @@ await k.keyboard.press("n"); await sleep(300);
 await k.keyboard.type("Keyed plan");
 await k.keyboard.down("Control"); await k.keyboard.press("Enter"); await k.keyboard.up("Control");
 await k.waitForSelector(".plan", { timeout: 3000 }).catch(() => {});
-expect(await k.evaluate(() => location.hash.startsWith("#/plan/")), "n and ctrl+enter make a plan and open it");
+expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash)), "n and ctrl+enter make a plan and open it");
 await k.goto(`${base}/#/plans`); await sleep(600);
 const stars = () => k.evaluate(() => document.querySelectorAll(".star.on").length);
 const starred = await stars();
@@ -173,7 +173,7 @@ expect(await k.evaluate(() => location.hash.endsWith("/list") && document.active
 await k.keyboard.press("3"); await sleep(500);
 expect(await k.evaluate(() => location.hash.endsWith("/settings")), "3 shows the plan's settings");
 await k.keyboard.press("1"); await sleep(500);
-expect(await k.evaluate(() => location.hash.endsWith("/gantt")), "1 goes back to the chart");
+expect(await k.evaluate(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash)), "1 goes back to the chart");
 // people: u makes a user, and in someone's window h opens their hours
 const windows = () => k.evaluate(() => [...document.querySelectorAll(".modal")].map((m) => m.getAttribute("aria-label")));
 await k.goto(`${base}/#/people`); await sleep(800);

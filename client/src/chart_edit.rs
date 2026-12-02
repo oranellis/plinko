@@ -121,29 +121,55 @@ pub fn move_all(
 }
 // }}}
 
+/// The plan an item on the chart is in
+pub type PlanOf = Callback<PlanNode, Option<ShortId>>;
+
+/// Whether two items are in one plan, saying so when they are not, as only then can they link
+pub fn one_plan(sync: crate::sync::Sync, plan_of: PlanOf, a: PlanNode, b: PlanNode) -> bool {
+    let same = plan_of.run(a).is_some() && plan_of.run(a) == plan_of.run(b);
+    if !same {
+        sync.notice
+            .set(Some("Links can only be made within a plan".to_string()));
+    }
+    same
+}
+
 // editing {{{
-pub fn editing(plan: ShortId) -> Editing {
+pub fn editing(plan_of: PlanOf) -> Editing {
     let sync = use_sync();
-    let read = move |f: &dyn Fn(&Plan) -> Option<Vec<PlanUpdate>>| {
-        sync.with_plan_untracked(plan, |p| f(p)).unwrap_or_default()
+    // what to send to the plan of `node`
+    let read = move |node: PlanNode, f: &dyn Fn(&Plan) -> Option<Vec<PlanUpdate>>| {
+        plan_of.run(node).map(|plan| {
+            (
+                plan,
+                sync.with_plan_untracked(plan, |p| f(p)).unwrap_or_default(),
+            )
+        })
     };
-    let read_one =
-        move |f: &dyn Fn(&Plan) -> Option<bool>| sync.with_plan_untracked(plan, |p| f(p));
-    let send = move |updates: Vec<PlanUpdate>| {
-        for update in updates {
+    let read_one = move |node: PlanNode, f: &dyn Fn(&Plan) -> Option<bool>| {
+        sync.with_plan_untracked(plan_of.run(node)?, |p| f(p))
+    };
+    let send = move |updates: Option<(ShortId, Vec<PlanUpdate>)>| {
+        for (plan, update) in updates
+            .into_iter()
+            .flat_map(|(p, u)| u.into_iter().map(move |u| (p, u)))
+        {
             sync.plan(plan, update);
         }
     };
     let link = Callback::new(move |(node, other, right): (PlanNode, PlanNode, bool)| {
+        if !one_plan(sync, plan_of, node, other) {
+            return;
+        }
         // the right edge: the other waits on this item, the left: this item waits on the other
         let (waiting, before) = if right { (other, node) } else { (node, other) };
-        send(read(&|p| {
+        send(read(node, &|p| {
             let deps = with_dependency(model::dependencies(p, waiting), before);
             Some(vec![PlanUpdate::set_dependencies(waiting, deps)])
         }));
     });
     let unlink = Callback::new(move |(selected, other): (PlanNode, PlanNode)| {
-        send(read(&|p| {
+        send(read(selected, &|p| {
             let (waiting, before) = if model::dependencies(p, selected)
                 .iter()
                 .any(|d| *d == on(other))
@@ -157,9 +183,15 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let moved = Callback::new(move |(node, over): (PlanNode, Option<PlanNode>)| {
+        let Some(plan) = plan_of.run(node) else {
+            return;
+        };
+        if over.is_some_and(|over| !one_plan(sync, plan_of, node, over)) {
+            return;
+        }
         let result = sync.with_plan_untracked(plan, |p| Some(p.moving(node, parent_for(p, over))));
         match result {
-            Some(Ok(updates)) => send(updates),
+            Some(Ok(updates)) => send(Some((plan, updates))),
             Some(Err(why)) => sync.notice.set(Some(why)),
             None => {}
         }
@@ -168,13 +200,13 @@ pub fn editing(plan: ShortId) -> Editing {
         let PlanNode::Task(id) = node else {
             return false;
         };
-        sync.with_plan_untracked(plan, |p| {
+        read_one(node, &|p| {
             Some(p.tasks().get(&id)?.persistent_state().status != Status::NotStarted)
         })
         .unwrap_or(false)
     });
     let shift_dates = Callback::new(move |(node, days): (PlanNode, i32)| {
-        send(read(&|p| {
+        send(read(node, &|p| {
             let PlanNode::Task(id) = node else {
                 return None;
             };
@@ -191,7 +223,7 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let restart = Callback::new(move |(node, days): (PlanNode, i32)| {
-        send(read(&|p| {
+        send(read(node, &|p| {
             let PlanNode::Task(id) = node else {
                 return None;
             };
@@ -209,7 +241,7 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let resize = Callback::new(move |(node, days): (PlanNode, i32)| {
-        send(read(&|p| {
+        send(read(node, &|p| {
             // an ended task moves its actual end; anything else changes its duration
             if let PlanNode::Task(id) = node {
                 let state = p.tasks().get(&id)?.persistent_state();
@@ -249,16 +281,20 @@ pub fn editing(plan: ShortId) -> Editing {
         }));
     });
     let duration = Callback::new(move |node: PlanNode| {
-        sync.with_plan_untracked(plan, |p| duration_of(p, node))
+        plan_of
+            .run(node)
+            .and_then(|plan| sync.with_plan_untracked(plan, |p| duration_of(p, node)))
             .unwrap_or(1)
     });
+    // the chain of links between two items, which only one plan has
     let chain = Callback::new(move |(a, b): (PlanNode, PlanNode)| {
-        sync.with_plan_untracked(plan, |p| Some(links::chain(p, a, b)))
+        let plan = plan_of.run(a).filter(|plan| plan_of.run(b) == Some(*plan));
+        plan.and_then(|plan| sync.with_plan_untracked(plan, |p| Some(links::chain(p, a, b))))
             .unwrap_or_default()
     });
     // tracked, so the pin follows the plan without holding or releasing redrawing the chart
     let pin = Callback::new(move |node: PlanNode| {
-        sync.with_plan(plan, |p| {
+        sync.with_plan(plan_of.run(node)?, |p| {
             let held = match node {
                 PlanNode::Task(id) => p.tasks().get(&id)?.time_constraint(),
                 PlanNode::TaskGroup(id) => p.task_groups().get(&id)?.time_constraint(),
@@ -274,7 +310,7 @@ pub fn editing(plan: ShortId) -> Editing {
     });
     // an ended task drags its actual end; a buffer with a set start drags its days
     let ended_at = Callback::new(move |node: PlanNode| {
-        read_one(&|p| match node {
+        read_one(node, &|p| match node {
             PlanNode::Task(id) => {
                 let task = p.tasks().get(&id)?;
                 Some(ended(task.persistent_state()).is_some())
@@ -310,14 +346,19 @@ pub fn editing(plan: ShortId) -> Editing {
 /// Like `live`, but changes to the item being edited go into its draft instead of the plan
 pub fn staging(
     live: Editing,
-    plan: ShortId,
+    plan_of: PlanOf,
     draft: RwSignal<Option<Draft>>,
     guard: Guard,
 ) -> Editing {
     let sync = use_sync();
     let ours =
         move |node: PlanNode| draft.with_untracked(|d| d.as_ref().is_some_and(|d| d.node == node));
+    // the plan of the item being edited
+    let plan = move || plan_of.run(draft.with_untracked(|d| d.as_ref().map(|d| d.node))?);
     let stage = move |f: &dyn Fn(&Plan, &mut Draft) -> Result<(), String>| {
+        let Some(plan) = plan() else {
+            return;
+        };
         let mut refusal = None;
         sync.with_plan_untracked(plan, |p| {
             draft.update(|d| refusal = d.as_mut().and_then(|d| f(p, d).err()));
@@ -331,6 +372,9 @@ pub fn staging(
     let link = Callback::new(move |(node, other, right): (PlanNode, PlanNode, bool)| {
         // the right edge: the other waits on this item, the left: this item waits on the other
         let side = |after: bool| if after { Pick::After } else { Pick::Before };
+        if (ours(node) || ours(other)) && !one_plan(sync, plan_of, node, other) {
+            return;
+        }
         if ours(node) {
             stage(&|p, d| d.link(p, side(right), other));
         } else if ours(other) {
@@ -397,8 +441,8 @@ pub fn staging(
         let Some(d) = draft.get_untracked().filter(|_| ours(node)) else {
             return saved;
         };
-        let ended = sync
-            .with_plan_untracked(plan, |p| Some(finished(p, node)))
+        let ended = plan()
+            .and_then(|plan| sync.with_plan_untracked(plan, |p| Some(finished(p, node))))
             .unwrap_or(false);
         match ended {
             true => (i64::from(saved) + i64::from(d.moved.1 - d.moved.0)).max(1) as u32,

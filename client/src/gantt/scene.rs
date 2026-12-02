@@ -30,7 +30,7 @@ pub struct Scene {
     pub sections: Vec<Section>,
     /// Each plan's own lanes, when plans are shown as sections
     pub plan_bands: Vec<PlanBand>,
-    /// Filled only when plans are shown as sections
+    /// The plan of each item, and of each plan's own row
     pub owners: HashMap<Uuid, ShortId>,
     /// The first copy, as split views can place an item more than once
     index: HashMap<Mark, usize>,
@@ -309,12 +309,10 @@ pub fn compose(
         index.entry(p.mark).or_insert(i);
     }
     let mut owners = HashMap::new();
-    if options.boxed {
-        for shown in plans {
-            owners.insert(plan_mark(shown.id), shown.id);
-            for node in model::nodes(shown.plan) {
-                owners.insert(node.id(), shown.id);
-            }
+    for shown in plans {
+        owners.insert(plan_mark(shown.id), shown.id);
+        for node in model::nodes(shown.plan) {
+            owners.insert(node.id(), shown.id);
         }
     }
     Scene {

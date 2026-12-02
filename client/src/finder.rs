@@ -73,12 +73,16 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
         let mut places = vec![
             page("Home", IconKind::Home, Route::Home),
             page("Plans", IconKind::Gantt, Route::Plans),
-            page("All Plans", IconKind::Gantt, Route::AllPlans),
+            page(
+                "All Plans",
+                IconKind::Gantt,
+                Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None),
+            ),
             page("People", IconKind::Users, Route::People),
             Place {
                 name: "My Tasks".to_string(),
                 icon: IconKind::Allocation,
-                to: Route::AllPlans,
+                to: Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None),
                 popup: None,
                 mine: true,
             },
@@ -97,7 +101,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                     page(
                         p.name(),
                         IconKind::List,
-                        Route::Plan(*id, PlanTab::Gantt, None),
+                        Route::Plan(crate::nav::Viewed::One(*id), PlanTab::Gantt, None),
                     )
                 })
                 .collect()
@@ -142,7 +146,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                     let plan = matches!(place.to, Route::Plan(..));
                     let popup = place.popup;
                     let mine = place.mine;
-                    let all = place.to == Route::AllPlans;
+                    let all = place.to == Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None);
                     view! {
                         <li>
                             <a

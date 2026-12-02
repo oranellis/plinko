@@ -311,7 +311,7 @@ fn page_of(route: Route) -> usize {
         Route::Plans => "Plans",
         Route::People => "People",
         Route::Preferences | Route::Tenant => "Settings",
-        Route::Plan(..) | Route::AllPlans => "Plan view",
+        Route::Plan(..) => "Plan view",
     };
     PAGES.iter().position(|(t, _)| *t == title).unwrap_or(0)
 }

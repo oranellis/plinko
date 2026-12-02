@@ -748,7 +748,7 @@ fn Booked(who: Uuid) -> impl IntoView {
                         let (plan, id) = (task.plan, task.task);
                         let go = move |_| {
                             reveal.set(Some((plan, id)));
-                            navigate(Route::Plan(plan, PlanTab::Gantt, None));
+                            navigate(Route::Plan(crate::nav::Viewed::One(plan), PlanTab::Gantt, None));
                         };
                         lane.push(view! {
                             <button
@@ -785,7 +785,7 @@ fn Booked(who: Uuid) -> impl IntoView {
             <button type="button" class="quiet more-link" on:click=move |_| {
                 let mine = yours();
                 open_view(ViewOptions { mine, split: !mine });
-                navigate(Route::AllPlans);
+                navigate(Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None));
             }>{move || if yours() { "My Tasks ›" } else { "Their Tasks ›" }}</button>
         </section>
     }

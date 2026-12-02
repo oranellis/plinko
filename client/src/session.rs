@@ -95,6 +95,11 @@ impl EditSession {
 
     /// Shows `next`, an item of `plan` or nothing, in place of what was open. It starts typing
     /// its days or picking if a key asked for that before it opened.
+    /// The plan of the item open
+    pub fn plan(self) -> Option<ShortId> {
+        self.plan.get_value()
+    }
+
     pub fn open(self, plan: Option<ShortId>, next: Option<Draft>) {
         match next {
             Some(_) => self.guard.opened(),

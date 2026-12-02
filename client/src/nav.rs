@@ -1,10 +1,27 @@
-//! Routes, kept in the URL hash (`#/plan/AbCdEfGh/gantt`) so links and the back button work.
+//! Routes, kept in the URL hash (`#/plans/AbCdEfGh`) so links and the back button work.
 
 // modules {{{
 use leptos::prelude::*;
 use plinko::common::short_id::ShortId;
 use uuid::Uuid;
 // }}}
+
+/// What the chart shows: one plan, or every plan you are in
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Viewed {
+    One(ShortId),
+    All,
+}
+
+impl Viewed {
+    /// The plan, while one plan is shown
+    pub fn one(self) -> Option<ShortId> {
+        match self {
+            Viewed::One(plan) => Some(plan),
+            Viewed::All => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanTab {
@@ -36,9 +53,8 @@ impl PlanTab {
 pub enum Route {
     Home,
     Plans,
-    AllPlans,
     /// The `Uuid` is the item open in the editor
-    Plan(ShortId, PlanTab, Option<Uuid>),
+    Plan(Viewed, PlanTab, Option<Uuid>),
     People,
     Preferences,
     /// The tenant's own settings, for admins
@@ -64,10 +80,17 @@ impl Route {
         match self {
             Route::Home => "#/".to_string(),
             Route::Plans => "#/plans".to_string(),
-            Route::AllPlans => "#/plans/all".to_string(),
-            Route::Plan(plan, tab, open) => {
+            Route::Plan(viewed, tab, open) => {
+                let viewed = match viewed {
+                    Viewed::One(plan) => plan.to_string(),
+                    Viewed::All => "all".to_string(),
+                };
+                let tab = match tab {
+                    PlanTab::Gantt => String::new(),
+                    other => format!("/{}", other.name()),
+                };
                 let open = open.map(|id| format!("/{id}")).unwrap_or_default();
-                format!("#/plan/{plan}/{}{open}", tab.name())
+                format!("#/plans/{viewed}{tab}{open}")
             }
             Route::People => "#/people".to_string(),
             Route::Preferences => "#/preferences".to_string(),
@@ -78,17 +101,21 @@ impl Route {
     pub fn parse(hash: &str) -> Self {
         let path = hash.trim_start_matches('#').trim_matches('/');
         let parts: Vec<&str> = path.split('/').collect();
+        // the tab, which the chart leaves out, then the item open
+        let plan = |viewed: Viewed, rest: &[&str]| {
+            let tab = rest.first().and_then(|t| PlanTab::parse(t));
+            let rest = if tab.is_some() { &rest[1..] } else { rest };
+            let open = rest.first().and_then(|id| Uuid::parse_str(id).ok());
+            Route::Plan(viewed, tab.unwrap_or(PlanTab::Gantt), open)
+        };
         match parts.as_slice() {
-            ["plan", plan, rest @ ..] => {
-                let Ok(plan) = ShortId::from_str_checked(plan) else {
-                    return Route::Home;
-                };
-                let tab = rest.first().and_then(|t| PlanTab::parse(t));
-                let open = rest.get(1).and_then(|id| Uuid::parse_str(id).ok());
-                Route::Plan(plan, tab.unwrap_or(PlanTab::Gantt), open)
-            }
             ["plans"] => Route::Plans,
-            ["plans", "all"] => Route::AllPlans,
+            ["plans", "all", rest @ ..] => plan(Viewed::All, rest),
+            // `plan` is how a plan's address began before
+            ["plans" | "plan", id, rest @ ..] => match ShortId::from_str_checked(id) {
+                Ok(id) => plan(Viewed::One(id), rest),
+                Err(_) => Route::Home,
+            },
             ["people"] => Route::People,
             ["preferences"] => Route::Preferences,
             ["tenant"] => Route::Tenant,
@@ -128,15 +155,31 @@ mod tests {
         for route in [
             Route::Home,
             Route::Plans,
-            Route::AllPlans,
-            Route::Plan(plan, PlanTab::List, None),
-            Route::Plan(plan, PlanTab::Gantt, Some(item)),
+            Route::Plan(Viewed::All, PlanTab::Gantt, None),
+            Route::Plan(Viewed::All, PlanTab::Gantt, Some(item)),
+            Route::Plan(Viewed::One(plan), PlanTab::List, None),
+            Route::Plan(Viewed::One(plan), PlanTab::Gantt, Some(item)),
+            Route::Plan(Viewed::One(plan), PlanTab::Settings, None),
             Route::People,
             Route::Preferences,
             Route::Tenant,
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
+    }
+
+    #[test]
+    fn an_address_from_before_finds_the_same_plan() {
+        let plan = ShortId::from_str_checked("AbCdEfGh").unwrap();
+        let item = Uuid::from_u128(7);
+        assert_eq!(
+            Route::parse(&format!("#/plan/{plan}/gantt/{item}")),
+            Route::Plan(Viewed::One(plan), PlanTab::Gantt, Some(item))
+        );
+        assert_eq!(
+            Route::parse(&format!("#/plan/{plan}/settings")),
+            Route::Plan(Viewed::One(plan), PlanTab::Settings, None)
+        );
     }
 
     #[test]

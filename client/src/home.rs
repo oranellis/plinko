@@ -22,7 +22,11 @@ fn all_my_work() {
         mine: true,
         split: false,
     });
-    crate::nav::navigate(Route::AllPlans);
+    crate::nav::navigate(Route::Plan(
+        crate::nav::Viewed::All,
+        crate::nav::PlanTab::Gantt,
+        None,
+    ));
 }
 
 pub static HOME_KEYS: Table = Table {
@@ -226,7 +230,7 @@ fn Row(
     };
     let (plan, id) = (task.plan, task.task);
     let reveal = expect_context::<Reveal>().0;
-    let href = Route::Plan(plan, PlanTab::Gantt, None).path();
+    let href = Route::Plan(crate::nav::Viewed::One(plan), PlanTab::Gantt, None).path();
     let (title, next, icon, class) = if running {
         (
             "Mark complete",

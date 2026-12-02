@@ -1,4 +1,3 @@
-mod allplans;
 mod api;
 mod availability;
 mod card;

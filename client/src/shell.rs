@@ -23,8 +23,7 @@ use crate::{
 enum Page {
     Home,
     Plans,
-    AllPlans,
-    Plan(plinko::common::short_id::ShortId),
+    Plan(crate::nav::Viewed),
     People,
     Preferences,
     Tenant,
@@ -72,8 +71,7 @@ pub fn Shell() -> impl IntoView {
     let page = Memo::new(move |_| match route.get() {
         Route::Home => Page::Home,
         Route::Plans => Page::Plans,
-        Route::AllPlans => Page::AllPlans,
-        Route::Plan(plan, _, _) => Page::Plan(plan),
+        Route::Plan(viewed, _, _) => Page::Plan(viewed),
         Route::People => Page::People,
         Route::Preferences => Page::Preferences,
         Route::Tenant => Page::Tenant,
@@ -126,12 +124,7 @@ pub fn Shell() -> impl IntoView {
             </a>
         }
     };
-    let on_plans = Signal::derive(move || {
-        matches!(
-            route.get(),
-            Route::Plans | Route::AllPlans | Route::Plan(..)
-        )
-    });
+    let on_plans = Signal::derive(move || matches!(route.get(), Route::Plans | Route::Plan(..)));
     let (plans, people) = (Signal::stored(Route::Plans), Signal::stored(Route::People));
     // allocations and hours are reached from the people page, so that tab stays lit
     let on_people = Signal::derive(move || matches!(route.get(), Route::People));
@@ -172,8 +165,7 @@ pub fn Shell() -> impl IntoView {
                 {move || match page.get() {
                     Page::Home => view! { <Home /> }.into_any(),
                     Page::Plans => view! { <Plans /> }.into_any(),
-                    Page::AllPlans => view! { <crate::allplans::AllPlans /> }.into_any(),
-                    Page::Plan(plan) => view! { <PlanPage plan=plan /> }.into_any(),
+                    Page::Plan(viewed) => view! { <PlanPage viewed=viewed /> }.into_any(),
                     Page::People => view! { <People /> }.into_any(),
                     Page::Preferences => view! { <Preferences /> }.into_any(),
                     Page::Tenant => view! { <crate::tenant::TenantSettings /> }.into_any(),
@@ -258,7 +250,11 @@ fn account_names(sync: crate::sync::Sync) -> (Signal<String>, Signal<String>) {
 
 // open_plan {{{
 pub fn open_plan(plan: plinko::common::short_id::ShortId) {
-    navigate(Route::Plan(plan, crate::nav::PlanTab::Gantt, None));
+    navigate(Route::Plan(
+        crate::nav::Viewed::One(plan),
+        crate::nav::PlanTab::Gantt,
+        None,
+    ));
 }
 // }}}
 
