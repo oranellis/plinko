@@ -704,6 +704,7 @@ mod tests {
         };
         for n in [20, 21, 22, 23] {
             let new = NewMilestone {
+                shared_from: None,
                 id: id(n),
                 name: format!("M{n}"),
                 parent: Parent::Plan,

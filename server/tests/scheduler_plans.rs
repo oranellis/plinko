@@ -10,7 +10,7 @@ use plinko::{
     },
     planner::items::{
         dependency::PlanNode,
-        milestone::NewMilestone,
+        milestone::{MilestonePatch, NewMilestone, SharedFrom},
         parent::Parent,
         task::{Assignee, NewTask, PersistentState, Status, TaskPatch, Worker},
     },
@@ -67,6 +67,40 @@ impl Plans {
     fn update(&mut self, plan: ShortId, update: PlanUpdate) {
         let update = PlanTenantUpdate::Update(plan, Box::new(update));
         self.apply(TenantUpdateType::Plan(update));
+    }
+
+    fn try_update(&mut self, plan: ShortId, update: PlanUpdate) -> bool {
+        let update = TenantUpdate {
+            time: DateTime::from_timestamp(978307200, 0).unwrap(),
+            actor: self.root,
+            update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update))),
+        };
+        self.tenant.apply_update(update).is_ok()
+    }
+
+    /// A copy in `into` of a milestone in `from`
+    fn share(&mut self, from: ShortId, milestone: PlanNode, into: ShortId) -> PlanNode {
+        let id = Uuid::new_v4();
+        let new = NewMilestone {
+            id,
+            name: String::new(),
+            parent: Parent::Plan,
+            shared_from: Some(SharedFrom {
+                plan: from,
+                milestone: milestone.id(),
+            }),
+        };
+        self.update(into, PlanUpdate::Milestone(Crud::Add(new)));
+        PlanNode::Milestone(id)
+    }
+
+    fn wait(&mut self, plan: ShortId, milestone: PlanNode, after: &[PlanNode]) -> bool {
+        let patch = MilestonePatch {
+            id: milestone.id(),
+            dependencies: Some(after.to_vec()),
+            ..Default::default()
+        };
+        self.try_update(plan, PlanUpdate::Milestone(Crud::Update(patch)))
     }
 
     /// A plan with no tasks
@@ -152,12 +186,13 @@ impl Plans {
     fn milestone(&mut self, plan: ShortId, after: PlanNode) -> PlanNode {
         let id = Uuid::new_v4();
         let new = NewMilestone {
+            shared_from: None,
             id,
             name: "Milestone".to_string(),
             parent: Parent::Plan,
         };
         self.update(plan, PlanUpdate::Milestone(Crud::Add(new)));
-        let patch = plinko::planner::items::milestone::MilestonePatch {
+        let patch = MilestonePatch {
             id,
             dependencies: Some(vec![after]),
             ..Default::default()
@@ -464,3 +499,87 @@ fn repair_moves_tag_work_off_a_bottleneck_a_bump_cannot_help() {
 fn tag_worker(tag: Uuid) -> Worker {
     Worker::Collection(plinko::planner::items::task::Collection::new(None, [tag]))
 }
+
+// shared milestones {{{
+#[test]
+fn a_copy_shows_its_original_and_keeps_its_own_links() {
+    let mut plans = Plans::new();
+    let (a, first) = plans.plan(1);
+    let original = plans.milestone(a, PlanNode::Task(first));
+    let (b, other) = plans.plan(2);
+    let copy = plans.share(a, original, b);
+    let patch = MilestonePatch {
+        id: original.id(),
+        name: Some("Launch".to_string()),
+        time_constraint: Some(TimeConstraint::Latest(day(2024, 2, 1))),
+        ..Default::default()
+    };
+    plans.update(a, PlanUpdate::Milestone(Crud::Update(patch)));
+    let shown = &plans.tenant.plans()[&b].milestones()[&copy.id()];
+    assert_eq!(shown.name(), "Launch");
+    assert_eq!(
+        shown.time_constraint(),
+        TimeConstraint::Latest(day(2024, 2, 1))
+    );
+    let rename = MilestonePatch {
+        id: copy.id(),
+        name: Some("Mine".to_string()),
+        ..Default::default()
+    };
+    assert!(!plans.try_update(b, PlanUpdate::Milestone(Crud::Update(rename))));
+    assert!(plans.wait(b, copy, &[PlanNode::Task(other)]));
+    // once per plan
+    let again = NewMilestone {
+        id: Uuid::new_v4(),
+        name: String::new(),
+        parent: Parent::Plan,
+        shared_from: Some(SharedFrom {
+            plan: a,
+            milestone: original.id(),
+        }),
+    };
+    assert!(!plans.try_update(b, PlanUpdate::Milestone(Crud::Add(again))));
+}
+
+#[test]
+fn removing_the_original_removes_its_copies_as_a_removal_does() {
+    let mut plans = Plans::new();
+    let (a, first) = plans.plan(1);
+    let original = plans.milestone(a, PlanNode::Task(first));
+    let (b, before) = plans.plan(1);
+    let copy = plans.share(a, original, b);
+    assert!(plans.wait(b, copy, &[PlanNode::Task(before)]));
+    let after = plans.task(b, 1, &[copy]);
+    let removal = plans.tenant.plans()[&a].removal(original);
+    for update in removal {
+        plans.update(a, update);
+    }
+    let plan = &plans.tenant.plans()[&b];
+    assert!(!plan.milestones().contains_key(&copy.id()));
+    assert_eq!(
+        *plan.tasks()[&after].dependencies(),
+        [PlanNode::Task(before)]
+    );
+}
+
+#[test]
+fn a_loop_through_shared_milestones_is_refused() {
+    let mut plans = Plans::new();
+    let (a, first) = plans.plan(1);
+    let early = plans.milestone(a, PlanNode::Task(first));
+    let late = plans.milestone(a, PlanNode::Task(first));
+    let between = plans.task(a, 1, &[early]);
+    assert!(plans.wait(a, late, &[PlanNode::Task(between)]));
+    let b = plans.empty();
+    let early_copy = plans.share(a, early, b);
+    let late_copy = plans.share(a, late, b);
+    // late comes after early in a, so early waiting on late through b is a loop
+    let middle = plans.task(b, 1, &[late_copy]);
+    assert!(!plans.wait(b, early_copy, &[PlanNode::Task(middle)]));
+    assert!(
+        plans.tenant.plans()[&b].milestones()[&early_copy.id()]
+            .dependencies()
+            .is_empty()
+    );
+}
+// }}}

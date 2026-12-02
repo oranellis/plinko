@@ -97,7 +97,7 @@ impl<'a> Graph<'a> {
         graph
     }
 
-    fn waits_on(&self, v: Vertex) -> Vec<Vertex> {
+    pub(crate) fn waits_on(&self, v: Vertex) -> Vec<Vertex> {
         self.edges(v).into_iter().filter_map(|e| e.from).collect()
     }
 

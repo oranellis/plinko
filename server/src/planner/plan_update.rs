@@ -135,6 +135,18 @@ impl PlanUpdate {
         }
     }
 
+    /// The item an update adds
+    pub fn added(&self) -> Option<PlanNode> {
+        match self {
+            PlanUpdate::Task(Crud::Add(new)) => Some(PlanNode::Task(new.id)),
+            PlanUpdate::TaskGroup(Crud::Add(new)) => Some(PlanNode::TaskGroup(new.id)),
+            PlanUpdate::Milestone(Crud::Add(new)) => Some(PlanNode::Milestone(new.id)),
+            PlanUpdate::PlanBuffer(Crud::Add(new)) => Some(PlanNode::PlanBuffer(new.id)),
+            PlanUpdate::PlanDelay(Crud::Add(new)) => Some(PlanNode::PlanDelay(new.id)),
+            _ => None,
+        }
+    }
+
     /// Users keep their ids, as they are existing tenant ones
     pub fn assign_ids(&mut self) {
         match self {

@@ -27,6 +27,8 @@ pub enum PlinkoError {
     NotEnoughPeople(Uuid),
     InvalidDuration,
     Forbidden(Uuid),
+    /// A shared milestone's copy, whose name and date constraint are its original's
+    SharedCopy(Uuid),
     ItemExists(Uuid),
     ItemDoesNotExist(Uuid),
     IdMismatch(String, String),
@@ -55,6 +57,13 @@ impl std::fmt::Display for PlinkoError {
             ),
             PlinkoError::DependencyCycle(id) => {
                 write!(f, "item {} would create a dependency cycle", id)
+            }
+            PlinkoError::SharedCopy(id) => {
+                write!(
+                    f,
+                    "milestone {} is a shared copy, changed in its own plan",
+                    id
+                )
             }
             PlinkoError::Forbidden(id) => {
                 write!(f, "user {} is not allowed to make this change", id)

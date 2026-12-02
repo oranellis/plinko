@@ -256,6 +256,7 @@ fn targets_must_name_existing_nodes_and_block_their_removal() {
     let task = add_task(&mut plan, Parent::Plan);
     let milestone = Uuid::new_v4();
     let new = NewMilestone {
+        shared_from: None,
         id: milestone,
         name: "Done".to_string(),
         parent: Parent::Plan,
@@ -521,6 +522,7 @@ fn tasks_milestones_and_groups_have_a_description_and_data_buffers_have_neither(
     let task = add_task(&mut plan, Parent::Plan);
     let milestone = Uuid::new_v4();
     let new = NewMilestone {
+        shared_from: None,
         id: milestone,
         name: "M".to_string(),
         parent: Parent::Plan,

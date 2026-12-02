@@ -235,6 +235,7 @@ impl World {
     fn milestone_in(&mut self, parent: Parent, on: &[Dep]) -> Uuid {
         let id = self.id();
         let new = NewMilestone {
+            shared_from: None,
             id,
             name: "Milestone".to_string(),
             parent,

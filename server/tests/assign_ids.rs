@@ -83,6 +83,7 @@ fn plan_adds_get_fresh_ids() {
             parent,
         })),
         PlanUpdate::Milestone(Crud::Add(NewMilestone {
+            shared_from: None,
             id: CLIENT_ID,
             name: name(),
             parent,

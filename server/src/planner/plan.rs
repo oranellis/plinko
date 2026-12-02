@@ -447,6 +447,7 @@ impl Plan {
         let id = Uuid::new_v4();
         let node = PlanNode::Milestone(id);
         let new = NewMilestone {
+            shared_from: None,
             id,
             name: String::new(),
             parent: data.default_parent(),

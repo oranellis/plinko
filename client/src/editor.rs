@@ -103,7 +103,12 @@ fn patch(plan: &Plan, draft: &Draft) -> Option<PlanUpdate> {
         }
         PlanNode::Milestone(_) => {
             let old = match draft.new {
-                true => Milestone::from(NewMilestone { id, name, parent }),
+                true => Milestone::from(NewMilestone {
+                    id,
+                    name,
+                    parent,
+                    shared_from: None,
+                }),
                 false => plan.milestones().get(&id)?.clone(),
             };
             PlanUpdate::Milestone(Crud::Update(MilestonePatch {

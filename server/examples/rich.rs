@@ -394,6 +394,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
             if i % 40 == 39 {
                 let milestone = id();
                 let new = NewMilestone {
+                    shared_from: None,
                     id: milestone,
                     name: "Gate".to_string(),
                     parent: Parent::Plan,
@@ -412,6 +413,7 @@ fn make(opts: &Opts, dates: &HashMap<Uuid, TimeConstraint>, pins: &HashMap<Uuid,
         }
         let end = id();
         let new = NewMilestone {
+            shared_from: None,
             id: end,
             name: "End".to_string(),
             parent: Parent::Plan,

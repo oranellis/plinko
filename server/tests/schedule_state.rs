@@ -135,6 +135,7 @@ fn milestones_have_a_time_constraint() {
     });
     let id = Uuid::new_v4();
     let new = NewMilestone {
+        shared_from: None,
         id,
         name: "Launch".to_string(),
         parent: Parent::Plan,

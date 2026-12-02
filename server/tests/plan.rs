@@ -62,6 +62,7 @@ fn add_milestone_to_plan() {
         name: "My Plan".to_owned(),
     });
     let milestone = NewMilestone {
+        shared_from: None,
         id: Uuid::new_v4(),
         name: "Milestone Name".to_string(),
         parent: Parent::Plan,
@@ -164,6 +165,7 @@ fn nodes_are_found_by_id_whatever_their_kind() {
             parent: Parent::Node(group),
         })),
         PlanUpdate::Milestone(Crud::Add(NewMilestone {
+            shared_from: None,
             id: ids[1],
             name: "Milestone".to_string(),
             parent: Parent::Plan,

@@ -189,6 +189,7 @@ fn main() {
         }
         let end = ids.next();
         let new = NewMilestone {
+            shared_from: None,
             id: end,
             name: "End".to_string(),
             parent: Parent::Plan,

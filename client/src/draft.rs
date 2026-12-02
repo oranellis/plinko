@@ -435,9 +435,12 @@ impl Draft {
         let (id, parent) = (self.node.id(), self.parent);
         match self.node {
             PlanNode::Task(_) => PlanUpdate::Task(Crud::Add(NewTask { id, name, parent })),
-            PlanNode::Milestone(_) => {
-                PlanUpdate::Milestone(Crud::Add(NewMilestone { id, name, parent }))
-            }
+            PlanNode::Milestone(_) => PlanUpdate::Milestone(Crud::Add(NewMilestone {
+                id,
+                name,
+                parent,
+                shared_from: None,
+            })),
             PlanNode::TaskGroup(_) => {
                 PlanUpdate::TaskGroup(Crud::Add(NewTaskGroup { id, name, parent }))
             }

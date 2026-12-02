@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    common::{dates::TimeConstraint, error::PlinkoResult},
+    common::{dates::TimeConstraint, error::PlinkoResult, short_id::ShortId},
     helpers::functions::check_id_match,
     planner::items::core::{ItemCore, core_accessors},
     planner::items::{dependency::PlanNode, parent::Parent},
@@ -21,6 +21,7 @@ pub struct Milestone {
     description: Option<String>,
     data: DataBlocks,
     persistent_state: PersistentState,
+    shared_from: Option<SharedFrom>,
 }
 
 // impl Milestone{{{
@@ -54,6 +55,19 @@ impl Milestone {
     pub fn time_constraint(&self) -> TimeConstraint {
         self.time_constraint
     }
+
+    /// The milestone this is a copy of, in another plan
+    pub fn shared_from(&self) -> Option<SharedFrom> {
+        self.shared_from
+    }
+
+    /// Takes on what a copy shows of its original
+    pub(crate) fn follow(&mut self, original: &Milestone) {
+        self.name = original.name.clone();
+        self.time_constraint = original.time_constraint;
+        self.description = original.description.clone();
+        self.persistent_state = original.persistent_state.clone();
+    }
 }
 
 impl From<NewMilestone> for Milestone {
@@ -65,6 +79,7 @@ impl From<NewMilestone> for Milestone {
             description: None,
             data: DataBlocks::default(),
             persistent_state: PersistentState::default(),
+            shared_from: new.shared_from,
         }
     }
 }
@@ -101,11 +116,20 @@ pub enum DerivedStatus {
     Completed,
 }
 
+/// Shared into another plan, a milestone is one point in time in both
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SharedFrom {
+    pub plan: ShortId,
+    pub milestone: Uuid,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NewMilestone {
     pub id: Uuid,
     pub name: String,
     pub parent: Parent,
+    /// Makes it a copy of a milestone in another plan, which its name and date constraint follow
+    pub shared_from: Option<SharedFrom>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]

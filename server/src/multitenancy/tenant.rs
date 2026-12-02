@@ -326,10 +326,11 @@ impl Tenant {
                 self.users
                     .values_mut()
                     .for_each(|u| u.favourites.retain(|p| *p != id));
+                let originals = self.originals_in(&id);
                 self.plans
                     .remove(&id)
-                    .map(drop)
-                    .ok_or(PlinkoError::PlanDoesNotExist(id))
+                    .ok_or(PlinkoError::PlanDoesNotExist(id))?;
+                self.drop_copies(&originals)
             }
             PlanTenantUpdate::Update(id, update) => {
                 // anyone may join a plan shown to everyone, which is all they may do to it
@@ -341,6 +342,7 @@ impl Tenant {
                 self.ensure_plan_refs_exist(&update)?;
                 self.ensure_staffable(&id, &update)?;
                 let mut update = *update;
+                self.check_shared(actor, &id, &mut update)?;
                 self.set_status_dates(&id, &mut update);
                 self.check_ranges(&update)?;
                 let changes_availability = matches!(
@@ -356,10 +358,26 @@ impl Tenant {
                     self.plan_calendars.remove(&id);
                     return Ok(());
                 }
+                // a loop through a shared milestone is only seen across the plans, once applied
+                let before = self
+                    .may_loop_across(&id, &update)
+                    .then(|| self.plans.get(&id).cloned())
+                    .flatten();
+                let applied = update.clone();
                 self.plans
                     .get_mut(&id)
                     .ok_or(PlinkoError::PlanDoesNotExist(id))?
                     .apply_update(update)?;
+                if let Some(before) = before
+                    && self.loops_across()
+                {
+                    let node = applied.rewires().or_else(|| applied.added());
+                    self.plans.insert(id, before);
+                    return Err(PlinkoError::DependencyCycle(
+                        node.map_or(Uuid::nil(), |n| n.id()),
+                    ));
+                }
+                self.follow_shared(&id, &applied)?;
                 if changes_availability {
                     self.plan_calendars.remove(&id);
                 }
