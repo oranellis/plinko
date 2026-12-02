@@ -131,5 +131,17 @@ await phone.tap("button[aria-label=Add]"); await sleep(300);
 expect(!!(await phone.$(".addpop")), "the add menu opens on a tap");
 await phone.touchscreen.tap(200, 500); await sleep(300);
 expect(!(await phone.$(".addpop")), "the add menu closes when tapped off");
+// the keys: with nothing selected the arrows scroll the chart, and enter selects the first item
+const k = await session();
+await login(k, "admin@example.com", "password123");
+await k.evaluate(() => document.querySelector("a.card:not(.allcard)").click()); await k.waitForSelector(".plan");
+await sleep(800);
+const still = await k.screenshot({ encoding: "base64" });
+for (let i = 0; i < 4; i++) await k.keyboard.press("ArrowRight");
+await sleep(300);
+expect(still !== await k.screenshot({ encoding: "base64" }) && !(await k.$(".contextbar")), "the arrows scroll the chart while nothing is selected");
+await k.keyboard.press("Enter"); await sleep(300);
+expect(!!(await k.$(".contextbar")), "enter selects the first item");
+
 console.log("errors:", errors);
 await browser.close();

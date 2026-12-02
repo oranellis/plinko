@@ -21,7 +21,7 @@ use crate::{
     editor::{self, WorkersWindow},
     gantt::{
         self, Gantt,
-        arrange::{Mark, Step},
+        arrange::Mark,
         layout::Viewport,
         scene::{self, Scene, Shown},
         shift::Editing,
@@ -278,25 +278,24 @@ pub fn AllPlans() -> impl IntoView {
         paused: Signal::stored(false),
     };
     keys.listen();
-    // the arrows go from item to item while nothing is being edited
+    // the arrows, and h j k l where the chart's own keys leave them, go from item to item while
+    // nothing is being edited, and scroll the chart while nothing is selected
     let keep_in_view = RwSignal::new(None::<Mark>);
+    let nudge = RwSignal::new(None::<(f64, f64)>);
     let browsing = move || {
         target.try_with_untracked(Option::is_none).unwrap_or(false)
             && !statuses.get_untracked()
             && !window_open()
     };
-    for (key, step) in [
-        ("ArrowUp", Step::Up),
-        ("ArrowDown", Step::Down),
-        ("ArrowLeft", Step::Left),
-        ("ArrowRight", Step::Right),
-    ] {
+    let ours = move |mark: Mark| owner(mark).is_some();
+    for (key, step) in crate::plan::ARROWS {
         let go = Callback::new(move |()| {
-            let from = selected.get_untracked().map(|(_, node)| node);
-            let ours = |mark: Mark| owner(mark).is_some();
-            let to = scene.with_untracked(|s| match from {
-                Some(from) => gantt::arrange::neighbour(&s.arrangement.placed, from, step, ours),
-                None => gantt::arrange::first(&s.arrangement.placed, ours),
+            let Some((_, from)) = selected.get_untracked() else {
+                nudge.set(Some(crate::plan::step_of(step)));
+                return;
+            };
+            let to = scene.with_untracked(|s| {
+                gantt::arrange::neighbour(&s.arrangement.placed, from, step, ours)
             });
             if let Some((to, plan)) = to.and_then(|to| Some((to, owner(to)?))) {
                 selected.set(Some((plan, to)));
@@ -305,6 +304,15 @@ pub fn AllPlans() -> impl IntoView {
         });
         on_key(key, browsing, go);
     }
+    let unselected = move || browsing() && selected.with_untracked(Option::is_none);
+    let first = Callback::new(move |()| {
+        let to = scene.with_untracked(|s| gantt::arrange::first(&s.arrangement.placed, ours));
+        if let Some((to, plan)) = to.and_then(|to| Some((to, owner(to)?))) {
+            selected.set(Some((plan, to)));
+            keep_in_view.set(Some(to));
+        }
+    });
+    on_key("Enter", unselected, first);
     let workers_card =
         Memo::new(move |_| draft.with(|d| d.as_ref().map(|d| d.node).filter(|n| n.has_card())));
     // the bar is the edited item's, docked once its draft is there as parts of it are chosen
@@ -472,6 +480,7 @@ pub fn AllPlans() -> impl IntoView {
                         jump=jump
                         focus=focus
                         keep_in_view=keep_in_view
+                        nudge=nudge
                         hovered=hovered
                         readonly=true
                     />

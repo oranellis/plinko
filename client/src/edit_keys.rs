@@ -503,8 +503,10 @@ const CHART_ROWS: &[Binding<EditKeys>] = &[
     },
     doc(
         &["↑", "↓", "←", "→"],
-        "Select the nearest item that way, or with nothing selected the first",
+        "Select the nearest item that way, or with nothing selected scroll the chart; k j h l \
+         too, where nothing else takes them",
     ),
+    doc(&["enter"], "With nothing selected, select the first item"),
     Binding {
         keys: &["t"],
         also: &[],

@@ -119,6 +119,9 @@ pub fn Gantt(
     /// An item to scroll to only if it is off the chart, along whichever way it is off
     #[prop(optional)]
     keep_in_view: Option<RwSignal<Option<Mark>>>,
+    /// Scrolls by this many days across and lanes down, then is cleared
+    #[prop(optional)]
+    nudge: Option<RwSignal<Option<(f64, f64)>>>,
     #[prop(optional, into)] staged: Option<Signal<Option<Staged>>>,
     /// Outlined as if hovered, for a drag that began off the chart
     #[prop(optional, into)]
@@ -250,6 +253,49 @@ pub fn Gantt(
         vp.centre_on_lane(found.1, b);
         viewport.set(Some(vp));
     });
+
+    // scrolled by the page's keys: days across and lanes down
+    if let Some(nudge) = nudge {
+        Effect::new(move |_| {
+            let Some((days, lanes)) = nudge.get() else {
+                return;
+            };
+            nudge.set(None);
+            let mut vp = current();
+            let dx = days * vp.day_width;
+            vp.scroll(dx, lanes * layout::ROW_HEIGHT, bounds.get_untracked());
+            viewport.set(Some(vp));
+        });
+    }
+
+    // the day picked for a date constraint stays on the chart as the keys move it; the pointer
+    // only aims at days already on it
+    let pointer_aim = StoredValue::new_local(None::<NaiveDate>);
+    if let Some(staged) = staged {
+        Effect::new(move |_| {
+            let Some(aim) = staged.with(|s| s.as_ref().filter(|s| s.daying).and_then(|s| s.aim))
+            else {
+                return;
+            };
+            if pointer_aim.get_value() == Some(aim) {
+                return;
+            }
+            let day = scene.with_untracked(|s| (aim - s.origin).num_days() as f64);
+            let mut vp = current();
+            let b = bounds.get_untracked();
+            const MARGIN: f64 = 40.0;
+            let (left, right) = (vp.x(day), vp.x(day + 1.0));
+            let dx = if left < MARGIN {
+                left - MARGIN
+            } else if right > b.width - MARGIN {
+                right - (b.width - MARGIN)
+            } else {
+                return;
+            };
+            vp.scroll(dx, 0.0, b);
+            viewport.set(Some(vp));
+        });
+    }
 
     if let Some(show) = keep_in_view {
         Effect::new(move |_| {
@@ -1095,7 +1141,9 @@ pub fn Gantt(
             Some((node, staged.pin?))
         });
         if let Some((node, pin)) = aiming.filter(|_| ev.pointer_type() == "mouse") {
-            editing.aim.run((node, flagged(node, pin.end, x).day));
+            let day = flagged(node, pin.end, x).day;
+            pointer_aim.set_value(Some(day));
+            editing.aim.run((node, day));
         }
         let on_band = ev.pointer_type() == "mouse" && band_at(x, y).is_some();
         if banded.get_untracked() != on_band {

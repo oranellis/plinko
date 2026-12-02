@@ -773,8 +773,10 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
     };
 
     // letter shortcuts, whose meaning depends on the current mode
-    // the arrows go from item to item while nothing is being edited, moved or picked
+    // the arrows, and h j k l where the chart's own keys leave them, go from item to item while
+    // nothing is being edited, moved or picked, and scroll the chart while nothing is selected
     let keep_in_view = RwSignal::new(None::<PlanNode>);
+    let nudge = RwSignal::new(None::<(f64, f64)>);
     let browsing = move || {
         tab.try_get_untracked() == Some(PlanTab::Gantt)
             && draft.try_with_untracked(Option::is_none).unwrap_or(false)
@@ -783,19 +785,14 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
             && !menu.get_untracked()
             && !window_open()
     };
-    for (key, step) in [
-        ("ArrowUp", Step::Up),
-        ("ArrowDown", Step::Down),
-        ("ArrowLeft", Step::Left),
-        ("ArrowRight", Step::Right),
-    ] {
+    for (key, step) in ARROWS {
         let go = Callback::new(move |()| {
-            let from = chosen.get_untracked();
-            let to = scene.with_untracked(|s| match from {
-                Some(from) => {
-                    gantt::arrange::neighbour(&s.arrangement.placed, from, step, |_| true)
-                }
-                None => gantt::arrange::first(&s.arrangement.placed, |_| true),
+            let Some(from) = chosen.get_untracked() else {
+                nudge.set(Some(step_of(step)));
+                return;
+            };
+            let to = scene.with_untracked(|s| {
+                gantt::arrange::neighbour(&s.arrangement.placed, from, step, |_| true)
             });
             if let Some(to) = to {
                 also.set(Vec::new());
@@ -805,6 +802,23 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
         });
         on_key(key, browsing, go);
     }
+    let unselected = move || browsing() && chosen.get_untracked().is_none();
+    let first = Callback::new(move |()| {
+        let to = scene.with_untracked(|s| gantt::arrange::first(&s.arrangement.placed, |_| true));
+        if let Some(to) = to {
+            selected.set(Some(to));
+            keep_in_view.set(Some(to));
+        }
+    });
+    on_key("Enter", unselected, first);
+    // what the keys move stays on the chart as the schedule moves it
+    Effect::new(move |_| {
+        let Some((node, _)) = moving.get() else {
+            return;
+        };
+        scene.track();
+        keep_in_view.set(Some(node));
+    });
     let page_keys = PlanKeys {
         moving,
         menu,
@@ -941,6 +955,7 @@ pub fn PlanPage(plan: ShortId) -> impl IntoView {
                                 jump=jump
                                 focus=focus
                                 keep_in_view=keep_in_view
+                                nudge=nudge
                                 staged=staged
                                 spot=spot
                                 probe=probe
@@ -1343,6 +1358,28 @@ pub fn window_open() -> bool {
 }
 
 /// Ignored while typing in a field or focused on a button outside the context bar
+/// The arrows and the letters that go with them
+pub const ARROWS: [(&str, Step); 8] = [
+    ("ArrowUp", Step::Up),
+    ("ArrowDown", Step::Down),
+    ("ArrowLeft", Step::Left),
+    ("ArrowRight", Step::Right),
+    ("k", Step::Up),
+    ("j", Step::Down),
+    ("h", Step::Left),
+    ("l", Step::Right),
+];
+
+/// How far a step scrolls the chart: days across and lanes down
+pub fn step_of(step: Step) -> (f64, f64) {
+    match step {
+        Step::Up => (0.0, -1.0),
+        Step::Down => (0.0, 1.0),
+        Step::Left => (-1.0, 0.0),
+        Step::Right => (1.0, 0.0),
+    }
+}
+
 pub fn on_key(key: &'static str, active: impl Fn() -> bool + 'static, run: Callback<()>) {
     use wasm_bindgen::JsCast;
     crate::ui::window_listener("keydown", move |ev: web_sys::KeyboardEvent| {
