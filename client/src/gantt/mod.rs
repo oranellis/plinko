@@ -148,6 +148,11 @@ pub fn Gantt(
 ) -> impl IntoView {
     let open_person = crate::person::use_open_person();
     let canvas = NodeRef::<html::Canvas>::new();
+    // the page scrolls this over `spacer`, the size of the whole chart, and the canvas stays put
+    // inside it, so trackpads and wheels scroll it as the page's own scrolling does, momentum and
+    // all; the viewport follows where it is (see `follow_native`)
+    let scroller = NodeRef::<html::Div>::new();
+    let spacer = NodeRef::<html::Div>::new();
     let gripped_by_page = gripped;
     let size = RwSignal::new((800.0, 600.0));
     let hover = RwSignal::new(None::<Mark>);
@@ -179,8 +184,8 @@ pub fn Gantt(
 
     // also runs from a timer and a window listener, after the chart may be gone
     let measure = move || {
-        if let Some(Some(canvas)) = canvas.try_get_untracked() {
-            let element: &web_sys::Element = canvas.as_ref();
+        if let Some(Some(scroller)) = scroller.try_get_untracked() {
+            let element: &web_sys::Element = scroller.as_ref();
             let (w, h) = (
                 f64::from(element.client_width()),
                 f64::from(element.client_height()),
@@ -206,7 +211,7 @@ pub fn Gantt(
         drag.try_set(None);
     });
     Effect::new(move |_| {
-        if let Some(element) = canvas.get() {
+        if let Some(element) = scroller.get() {
             // the chart changes size when the pane beside it opens or closes
             let watch = Closure::<dyn FnMut()>::new(measure);
             if let Ok(observer) = web_sys::ResizeObserver::new(watch.as_ref().unchecked_ref()) {
@@ -256,6 +261,42 @@ pub fn Gantt(
         vp.centre_on_lane(found.1, b);
         viewport.set(Some(vp));
     });
+
+    // the page's scrolling covers the whole chart and stands where the viewport does; it is only
+    // moved when it differs, as moving it ends the momentum of a trackpad's scrolling
+    Effect::new(move |_| {
+        let (Some(vp), b) = (viewport.get(), bounds.get()) else {
+            return;
+        };
+        let (Some(scroller), Some(spacer)) = (scroller.get(), spacer.get()) else {
+            return;
+        };
+        let (wide, tall) = vp.extent(b);
+        let style = web_sys::HtmlElement::style(&spacer);
+        let _ = style.set_property("width", &format!("{wide}px"));
+        let _ = style.set_property("height", &format!("{tall}px"));
+        let (left, top) = vp.native(b);
+        if f64::from(scroller.scroll_left()) != left {
+            scroller.set_scroll_left(left as i32);
+        }
+        if f64::from(scroller.scroll_top()) != top {
+            scroller.set_scroll_top(top as i32);
+        }
+    });
+    // and the viewport follows the page's scrolling, by trackpad or wheel
+    let follow_native = move |_| {
+        let (Some(Some(vp)), Some(Some(scroller))) =
+            (viewport.try_get_untracked(), scroller.try_get_untracked())
+        else {
+            return;
+        };
+        let mut next = vp;
+        let (left, top) = (scroller.scroll_left(), scroller.scroll_top());
+        next.take_native(f64::from(left), f64::from(top), bounds.get_untracked());
+        if next != vp {
+            viewport.set(Some(next));
+        }
+    };
 
     // scrolled by the page's keys: each press aims `pan::STEP` days across or lanes down, further
     // on from the aim under way, and the chart eases there
@@ -1416,18 +1457,8 @@ pub fn Gantt(
         hover.set(None);
     };
 
-    let slide = StoredValue::new_local(crate::glide::Glide::new(move |dx| {
-        let (Some(current), Some(b)) = (viewport.try_get_untracked(), bounds.try_get_untracked())
-        else {
-            return false;
-        };
-        let mut vp = current.unwrap_or_default();
-        vp.scroll(dx, 0.0, b);
-        viewport.try_set(Some(vp));
-        true
-    }));
+    // zooms with shift or ctrl; otherwise the page scrolls the chart itself
     let wheel = move |ev: WheelEvent| {
-        ev.prevent_default();
         let b = bounds.get_untracked();
         let x = f64::from(ev.offset_x());
         let zoom = if ev.shift_key() {
@@ -1444,22 +1475,21 @@ pub fn Gantt(
             None
         };
         if let Some(factor) = zoom {
+            ev.prevent_default();
             let mut vp = viewport.get_untracked().unwrap_or_default();
             vp.zoom(x, factor, b);
             viewport.set(Some(vp));
-            return;
         }
-        // the glide scrolls sideways itself, so read the viewport again after it
-        slide.with_value(|s| s.push(ev.delta_x()));
-        let mut vp = viewport.get_untracked().unwrap_or_default();
-        vp.scroll(0.0, ev.delta_y(), b);
-        viewport.set(Some(vp));
     };
 
     view! {
+        <div class="ganttscroll" node_ref=scroller on:scroll=follow_native>
+        <div class="ganttspan" node_ref=spacer>
         <canvas
             class="gantt"
             node_ref=canvas
+            style:width=move || format!("{}px", size.get().0)
+            style:height=move || format!("{}px", size.get().1)
             style:cursor=move || match (banded.get(), hover.get()) {
                 (true, _) => "ew-resize",
                 (false, Some(_)) => "pointer",
@@ -1483,6 +1513,8 @@ pub fn Gantt(
             }
             on:wheel=wheel
         ></canvas>
+        </div>
+        </div>
     }
 }
 // }}}

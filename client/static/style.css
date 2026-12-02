@@ -171,7 +171,12 @@ h3.listplan { margin: 12px 12px 0; color: var(--muted); font-size: 13px; text-tr
 .modestack .mode.before { color: #fc1ef1; }
 .modestack .mode.after { color: #07fcd7; }
 .modestack .mode.day { color: #c8e63c; }
-canvas.gantt { width: 100%; height: 100%; display: block; touch-action: none; background: var(--bg); }
+/* the page scrolls the chart: the spacer is as big as all of it, and the canvas stays in view
+   inside it, so trackpads keep their own momentum; no scrollbars, and no swiping back a page */
+.ganttscroll { width: 100%; height: 100%; overflow: auto; overscroll-behavior: none; scrollbar-width: none; }
+.ganttscroll::-webkit-scrollbar { display: none; }
+.ganttspan { position: relative; }
+canvas.gantt { position: sticky; left: 0; top: 0; display: block; touch-action: none; background: var(--bg); }
 
 /* floating windows and the pane beside the chart */
 .pane { width: 440px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }

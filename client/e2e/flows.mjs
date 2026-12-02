@@ -76,6 +76,13 @@ await a.evaluate(() => document.querySelector("canvas.gantt").dispatchEvent(new 
 await sleep(200);
 const zoomed = await a.screenshot({ encoding: "base64" });
 expect(panned !== zoomed, "ctrl and the wheel zoom");
+// a plain wheel or trackpad is the page's own scrolling, which the chart follows
+const across = () => a.evaluate(() => document.querySelector(".ganttscroll").scrollLeft);
+const wasAcross = await across();
+const unwheeled = await a.screenshot({ encoding: "base64" });
+await a.mouse.move(box.x + 400, box.y + 200);
+await a.mouse.wheel({ deltaX: 300 }); await sleep(400);
+expect(await across() > wasAcross && unwheeled !== await a.screenshot({ encoding: "base64" }), "a sideways wheel scrolls the page, and the chart with it");
 
 // a second window of the same person sees changes live
 const b = await session();

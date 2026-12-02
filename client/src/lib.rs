@@ -15,7 +15,6 @@ mod format;
 mod forms;
 mod fuzzy;
 mod gantt;
-mod glide;
 mod guard;
 mod help;
 mod home;

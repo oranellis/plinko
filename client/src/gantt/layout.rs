@@ -60,6 +60,13 @@ impl Default for Viewport {
     }
 }
 
+/// The furthest the chart scrolls each way, in pixels
+struct Range {
+    left: f64,
+    right: f64,
+    down: f64,
+}
+
 impl Viewport {
     /// The left edge of a day
     pub fn x(&self, day: f64) -> f64 {
@@ -80,17 +87,46 @@ impl Viewport {
         (first, last)
     }
 
-    /// Allows half a screen before day 0 and after the last day, and no further than the last lane
-    pub fn clamp(&mut self, b: Bounds) {
-        let right = (b.last_day * self.day_width + b.width / 2.0).max(0.0);
-        self.scroll_x = self
-            .scroll_x
-            .clamp(-b.width / 2.0, right.max(-b.width / 2.0));
+    /// How far it scrolls: from half a screen before day 0 to half a screen after the last day,
+    /// and down to the last lane. Whole pixels, as the page's own scrolling is.
+    fn range(&self, b: Bounds) -> Range {
+        let left = (-b.width / 2.0).round();
+        let right = (b.last_day * self.day_width + b.width / 2.0)
+            .max(0.0)
+            .round();
         let down = (b.lanes as f64 * ROW_HEIGHT - (b.height - LANES_TOP)).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, down);
+        Range {
+            left,
+            right: right.max(left),
+            down: down.round(),
+        }
+    }
+
+    pub fn clamp(&mut self, b: Bounds) {
+        let range = self.range(b);
+        self.scroll_x = self.scroll_x.clamp(range.left, range.right);
+        self.scroll_y = self.scroll_y.clamp(0.0, range.down);
         // whole pixels, so cached layers line up exactly
         self.scroll_x = self.scroll_x.round();
         self.scroll_y = self.scroll_y.round();
+    }
+
+    /// The size of what the page scrolls over, so it scrolls exactly as far as the chart does
+    pub fn extent(&self, b: Bounds) -> (f64, f64) {
+        let range = self.range(b);
+        (range.right - range.left + b.width, range.down + b.height)
+    }
+
+    /// Where the page's scrolling stands for this viewport
+    pub fn native(&self, b: Bounds) -> (f64, f64) {
+        (self.scroll_x - self.range(b).left, self.scroll_y)
+    }
+
+    /// Takes the page's scrolling, from `native`
+    pub fn take_native(&mut self, left: f64, top: f64, b: Bounds) {
+        self.scroll_x = self.range(b).left + left;
+        self.scroll_y = top;
+        self.clamp(b);
     }
 
     /// By pointer movement, which runs opposite to scrolling
@@ -163,6 +199,28 @@ mod tests {
             height: 400.0,
             lanes: 20,
             last_day: 60.0,
+        }
+    }
+
+    #[test]
+    fn the_pages_scrolling_covers_the_chart_and_maps_to_it_both_ways() {
+        // an odd width, whose half is not a whole pixel
+        let b = Bounds {
+            width: 801.0,
+            ..bounds()
+        };
+        let mut view = Viewport::default();
+        view.drag(10_000.0, 10_000.0, b);
+        assert_eq!(view.native(b), (0.0, 0.0));
+        let (wide, tall) = view.extent(b);
+        // as far as the page scrolls: the extent less what one screen shows
+        view.drag(-100_000.0, -100_000.0, b);
+        assert_eq!(view.native(b), (wide - b.width, tall - b.height));
+        for (left, top) in [(0.0, 0.0), (137.0, 21.0), (wide - b.width, tall - b.height)] {
+            let mut mapped = Viewport::default();
+            mapped.take_native(left, top, b);
+            assert_eq!(mapped.native(b), (left, top));
+            assert_eq!(mapped.scroll_x.fract(), 0.0);
         }
     }
 
