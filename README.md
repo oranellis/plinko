@@ -34,7 +34,7 @@ This is the second version of the plinko project, the original repository is sti
 ## Development ToDo's
 
 - [ ] Add groups to plans for automatic user plan enrollment
-- [ ] Keybinds on all pages (entirely keyboard interaction)
+- [x] Keybinds on all pages (entirely keyboard interaction)
 - [x] Organisation default calendar, plan default override, per task affinity chain
 - [ ] Allow workers to be swapped between individuals, collections, and placeholders
-- [ ] Shared milestones between plans
+- [x] Shared milestones between plans
