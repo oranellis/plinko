@@ -498,8 +498,6 @@ pub struct PlanSchedulerData {
     /// Where items added at the top level go
     default_group: Option<Uuid>,
     /// Who a new task asks for
-    // TODO(migrate): drop the default once the stored data is saved with it
-    #[serde(default)]
     default_worker: DefaultWorker,
 }
 

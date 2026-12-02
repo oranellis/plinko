@@ -29,14 +29,12 @@ pub struct Task {
     duration: u32,
     time_constraint: NodeConstraint,
     /// The workers it asks for, in the order they were added
-    #[serde(deserialize_with = "old::allocations")]
     allocations: Vec<Allocation>,
     /// Only worked on days every one of them allows
     affinities: ItemAffinities,
     /// Who worked each allocation, by its id. Filled in when the task starts, by default with
     /// whoever was last scheduled. Allocations without an entry fall back to the scheduler's
     /// choice, or the named user.
-    #[serde(deserialize_with = "old::recorded")]
     actual_workers: HashMap<Uuid, Assignee>,
     description: Option<String>,
     data: DataBlocks,
@@ -275,96 +273,9 @@ pub struct TaskPatch {
     pub duration: Option<u32>,
     pub time_constraint: Option<NodeConstraint>,
     pub dependencies: Option<Vec<PlanNode>>,
-    #[serde(default, deserialize_with = "old::some_allocations")]
     pub allocations: Option<Vec<Allocation>>,
     pub affinities: Option<ItemAffinitiesPatch>,
-    #[serde(default, deserialize_with = "old::some_recorded")]
     pub actual_workers: Option<HashMap<Uuid, Assignee>>,
     pub persistent_state: Option<PersistentState>,
-}
-// }}}
-
-// TODO(migrate): remove once the stored data is saved with allocation ids
-// old {{{
-/// Reads workers saved by worker rather than by allocation. An allocation's id comes from its
-/// worker, so a record finds the allocation it was for.
-mod old {
-    use std::collections::HashMap;
-
-    use serde::{Deserialize, Deserializer};
-    use uuid::Uuid;
-
-    use super::{Allocation, Assignee, Worker};
-    use crate::availability::workload::Workload;
-
-    fn id_of(worker: &Worker) -> Uuid {
-        let bytes = crate::codec::encode(worker).unwrap_or_default();
-        let fnv = |seed: u64| {
-            bytes.iter().fold(seed, |h, b| {
-                (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
-            })
-        };
-        let (high, low) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x6c62_272e_07bb_0142));
-        Uuid::from_u64_pair(high, low)
-    }
-
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Allocations {
-        Now(Vec<Allocation>),
-        Then(HashMap<Worker, Workload>),
-    }
-
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Recorded {
-        Now(HashMap<Uuid, Assignee>),
-        Then(HashMap<Worker, Assignee>),
-    }
-
-    fn from_allocations(a: Allocations) -> Vec<Allocation> {
-        match a {
-            Allocations::Now(now) => now,
-            Allocations::Then(then) => {
-                let mut list: Vec<Allocation> = then
-                    .into_iter()
-                    .map(|(worker, hours)| Allocation {
-                        id: id_of(&worker),
-                        worker,
-                        hours,
-                    })
-                    .collect();
-                list.sort_by_key(|a| a.id);
-                list
-            }
-        }
-    }
-
-    fn from_recorded(r: Recorded) -> HashMap<Uuid, Assignee> {
-        match r {
-            Recorded::Now(now) => now,
-            Recorded::Then(then) => then.into_iter().map(|(w, a)| (id_of(&w), a)).collect(),
-        }
-    }
-
-    pub fn allocations<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Allocation>, D::Error> {
-        Allocations::deserialize(d).map(from_allocations)
-    }
-
-    pub fn recorded<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<Uuid, Assignee>, D::Error> {
-        Recorded::deserialize(d).map(from_recorded)
-    }
-
-    pub fn some_allocations<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Vec<Allocation>>, D::Error> {
-        Option::<Allocations>::deserialize(d).map(|a| a.map(from_allocations))
-    }
-
-    pub fn some_recorded<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<HashMap<Uuid, Assignee>>, D::Error> {
-        Option::<Recorded>::deserialize(d).map(|r| r.map(from_recorded))
-    }
 }
 // }}}
