@@ -24,6 +24,32 @@ impl Viewed {
     }
 }
 
+/// The tabs of a spec's page
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpecTab {
+    Requirements,
+    History,
+    Settings,
+}
+
+// impl SpecTab {{{
+impl SpecTab {
+    fn name(self) -> &'static str {
+        match self {
+            SpecTab::Requirements => "requirements",
+            SpecTab::History => "history",
+            SpecTab::Settings => "settings",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [SpecTab::Requirements, SpecTab::History, SpecTab::Settings]
+            .into_iter()
+            .find(|t| t.name() == text)
+    }
+}
+// }}}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanTab {
     Gantt,
@@ -60,6 +86,9 @@ pub enum Route {
     Preferences,
     /// The tenant's own settings, for admins
     Tenant,
+    Specs,
+    /// The `Uuid` is the item selected
+    Spec(ShortId, SpecTab, Option<Uuid>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +122,15 @@ impl Route {
                 let open = open.map(|id| format!("/{id}")).unwrap_or_default();
                 format!("#/plans/{viewed}{tab}{open}")
             }
+            Route::Specs => "#/specs".to_string(),
+            Route::Spec(spec, tab, item) => {
+                let tab = match tab {
+                    SpecTab::Requirements => String::new(),
+                    other => format!("/{}", other.name()),
+                };
+                let item = item.map(|id| format!("/{id}")).unwrap_or_default();
+                format!("#/specs/{spec}{tab}{item}")
+            }
             Route::People => "#/people".to_string(),
             Route::Preferences => "#/preferences".to_string(),
             Route::Tenant => "#/tenant".to_string(),
@@ -116,6 +154,16 @@ impl Route {
             ["plans" | "plan", id, rest @ ..] => match ShortId::from_str_checked(id) {
                 Ok(id) => plan(Viewed::One(id), rest),
                 Err(_) => Route::Home,
+            },
+            ["specs"] => Route::Specs,
+            ["specs", id, rest @ ..] => match ShortId::from_str_checked(id) {
+                Ok(id) => {
+                    let tab = rest.first().and_then(|t| SpecTab::parse(t));
+                    let rest = if tab.is_some() { &rest[1..] } else { rest };
+                    let item = rest.first().and_then(|i| Uuid::parse_str(i).ok());
+                    Route::Spec(id, tab.unwrap_or(SpecTab::Requirements), item)
+                }
+                Err(_) => Route::Specs,
             },
             ["people"] => Route::People,
             ["preferences"] => Route::Preferences,
@@ -204,6 +252,11 @@ mod tests {
             Route::People,
             Route::Preferences,
             Route::Tenant,
+            Route::Specs,
+            Route::Spec(plan, SpecTab::Requirements, None),
+            Route::Spec(plan, SpecTab::Requirements, Some(item)),
+            Route::Spec(plan, SpecTab::Settings, None),
+            Route::Spec(plan, SpecTab::History, Some(item)),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }

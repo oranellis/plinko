@@ -138,6 +138,12 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
             <line x1="3" y1="13" x2="13" y2="3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
         }
         .into_any(),
+        IconKind::Spec => view! {
+            <path d="M3.5,1.8 H9.6 L12.5,4.7 V14.2 H3.5 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+            <polyline points="5.4,8.2 6.6,9.4 8.8,7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+            <line x1="5.4" y1="11.6" x2="10.6" y2="11.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+        }
+        .into_any(),
         IconKind::Data => view! {
             <rect x="2.4" y="3" width="11.2" height="3.2" rx="1" stroke="currentColor" stroke-width="1.2" />
             <rect x="2.4" y="9.8" width="11.2" height="3.2" rx="1" stroke="currentColor" stroke-width="1.2" />
@@ -277,4 +283,5 @@ pub enum IconKind {
     Help,
     Plus,
     Play,
+    Spec,
 }

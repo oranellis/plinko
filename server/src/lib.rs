@@ -7,6 +7,7 @@ pub mod multitenancy;
 pub mod net;
 pub mod planner;
 pub mod protocol;
+pub mod requirements;
 pub mod scheduler;
 #[cfg(feature = "server")]
 pub mod store;

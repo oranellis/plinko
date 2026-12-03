@@ -46,8 +46,68 @@ pub fn TenantSettings() -> impl IntoView {
                 <Name />
                 <TimeZone />
                 <DefaultHours />
+                <Descriptors />
             </Show>
         </div>
+    }
+}
+// }}}
+
+// Descriptors {{{
+/// What people listed on a requirement are to it, offered in every spec
+#[component]
+fn Descriptors() -> impl IntoView {
+    let sync = use_sync();
+    let all = Memo::new(move |_| {
+        sync.tenant
+            .with(|t| {
+                Some(
+                    t.as_ref()?
+                        .descriptors()
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default()
+    });
+    let typed = RwSignal::new(String::new());
+    let add = move || {
+        let text = typed.get_untracked().trim().to_string();
+        if !text.is_empty() {
+            sync.send(TenantUpdateType::Descriptor(text, true));
+            typed.set(String::new());
+        }
+    };
+    view! {
+        <section>
+            <h2>"People Descriptors"</h2>
+            <p class="small">
+                "What someone listed on a requirement is to it, as the letters of RACI. These are "
+                "offered in every spec, before what each spec pins."
+            </p>
+            <div class="defaultlinks">
+                <For each=move || all.get() key=|d| d.clone() children=move |d| {
+                    let gone = d.clone();
+                    view! {
+                        <span class="chip">
+                            {d}
+                            <button type="button" class="plain" aria-label="Remove" on:click=move |_| sync.send(TenantUpdateType::Descriptor(gone.clone(), false))>"✕"</button>
+                        </span>
+                    }
+                } />
+            </div>
+            <div class="row">
+                <input
+                    type="text"
+                    placeholder="Add a descriptor, as Accountable"
+                    prop:value=move || typed.get()
+                    on:input=move |ev| typed.set(event_target_value(&ev))
+                    on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); add(); }
+                />
+                <button type="button" on:click=move |_| add()>"Add"</button>
+            </div>
+        </section>
     }
 }
 // }}}

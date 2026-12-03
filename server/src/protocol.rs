@@ -11,6 +11,7 @@ use crate::{
         tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
     },
     planner::plan_update::PlanUpdate,
+    requirements::update::SpecTenantUpdate,
     scheduler::state::{ScheduleChanges, TenantVolatileState},
 };
 // }}}
@@ -90,7 +91,7 @@ pub struct Resume {
     /// Every update up to this one that the client may see, it has
     pub seq: u64,
     pub user: Uuid,
-    /// `plans_digest` of the plans in its copy
+    /// `seen_digest` of the plans and specs in its copy
     pub plans: u64,
 }
 
@@ -122,7 +123,17 @@ pub fn socket_query(resume: Option<Resume>) -> String {
 // plans_digest {{{
 /// The same on the server and in the browser, whatever the order, unlike the standard hasher
 pub fn plans_digest(plans: impl IntoIterator<Item = ShortId>) -> u64 {
-    let mut plans: Vec<String> = plans.into_iter().map(|p| p.to_string()).collect();
+    seen_digest(plans, [])
+}
+
+/// As `plans_digest`, of specs too, and the same as it while there are none
+pub fn seen_digest(
+    plans: impl IntoIterator<Item = ShortId>,
+    specs: impl IntoIterator<Item = ShortId>,
+) -> u64 {
+    let plans = plans.into_iter().map(|p| p.to_string());
+    let specs = specs.into_iter().map(|s| format!("spec:{s}"));
+    let mut plans: Vec<String> = plans.chain(specs).collect();
     plans.sort();
     // FNV-1a
     let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
@@ -142,6 +153,10 @@ impl Created {
             TenantUpdateType::UserGroup(Crud::Add(new)) => Some(Created::Item(new.id)),
             TenantUpdateType::Tag(Crud::Add(new)) => Some(Created::Item(new.id)),
             TenantUpdateType::Plan(PlanTenantUpdate::Add(new)) => Some(Created::Plan(new.id)),
+            TenantUpdateType::Spec(SpecTenantUpdate::Add(new)) => Some(Created::Plan(new.id)),
+            TenantUpdateType::Spec(SpecTenantUpdate::Update(_, inner)) => {
+                inner.added().map(Created::Item)
+            }
             TenantUpdateType::Plan(PlanTenantUpdate::Update(_, inner)) => match &**inner {
                 PlanUpdate::Task(Crud::Add(new)) => Some(Created::Item(new.id)),
                 PlanUpdate::Milestone(Crud::Add(new)) => Some(Created::Item(new.id)),

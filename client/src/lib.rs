@@ -36,6 +36,8 @@ mod session;
 mod settings;
 mod shared;
 mod shell;
+mod spec;
+mod specs;
 mod sync;
 mod tenant;
 mod ui;

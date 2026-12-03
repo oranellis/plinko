@@ -12,6 +12,7 @@ use crate::{
         plan_update::PlanUpdate,
         resources::tag::{NewTag, TagPatch},
     },
+    requirements::update::SpecTenantUpdate,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,11 @@ pub enum TenantUpdateType {
     Rename(String),
     /// An IANA time zone the server's day follows, UTC while there is none
     SetTimeZone(Option<String>),
+    Spec(SpecTenantUpdate),
+    /// Stars or unstars a spec for the actor
+    SpecFavourite(ShortId, bool),
+    /// A descriptor of people every spec offers, added or taken away, by an admin
+    Descriptor(String, bool),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -68,8 +74,11 @@ impl TenantUpdateType {
             | TenantUpdateType::DefaultSchedule(update) => update.assign_ids(),
             TenantUpdateType::SetToday(_)
             | TenantUpdateType::Favourite(..)
+            | TenantUpdateType::SpecFavourite(..)
+            | TenantUpdateType::Descriptor(..)
             | TenantUpdateType::Rename(_)
             | TenantUpdateType::SetTimeZone(_) => {}
+            TenantUpdateType::Spec(update) => update.assign_ids(),
             TenantUpdateType::Plan(update) => update.assign_ids(),
         }
     }

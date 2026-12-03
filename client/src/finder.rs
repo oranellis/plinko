@@ -79,6 +79,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None),
             ),
             page("People", IconKind::Users, Route::People),
+            page("Requirements", IconKind::Spec, Route::Specs),
             Place {
                 name: "My Tasks".to_string(),
                 icon: IconKind::Allocation,
@@ -106,6 +107,18 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 })
                 .collect()
         });
+        let specs = sync.tenant.with(|t| {
+            let specs = t.as_ref().map(|t| t.specs().iter());
+            let specs = specs.into_iter().flatten().map(|(id, s)| {
+                page(
+                    s.name(),
+                    IconKind::Spec,
+                    Route::Spec(*id, crate::nav::SpecTab::Requirements, None),
+                )
+            });
+            specs.collect::<Vec<_>>()
+        });
+        plans.extend(specs);
         plans.sort_by(|a, b| a.name.cmp(&b.name).then(a.to.path().cmp(&b.to.path())));
         places.extend(plans);
         places
@@ -130,7 +143,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                 type="text"
                 class="search"
                 node_ref=input
-                placeholder="Pages and plans…"
+                placeholder="Pages, plans and specs…"
                 prop:value=move || found.typed.get()
                 class:nothing=move || !found.typed.with(String::is_empty) && found.shown.with(Vec::is_empty)
                 on:input=move |ev| found.input(&ev)
@@ -143,7 +156,11 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                     <li class="none">"No results"</li>
                 </Show>
                 <For each=move || found.shown.get().into_iter().enumerate() key=|(i, p)| (*i, p.to.path(), p.name.clone(), p.popup) children=move |(i, place)| {
-                    let plan = matches!(place.to, Route::Plan(..));
+                    let plan = match place.to {
+                        Route::Plan(..) => Some("Plan"),
+                        Route::Spec(..) => Some("Spec"),
+                        _ => None,
+                    };
                     let popup = place.popup;
                     let mine = place.mine;
                     let all = place.to == Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None);
@@ -166,7 +183,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                             >
                                 <span class="glyph"><Icon kind=place.icon size=14 /></span>
                                 {place.name}
-                                {plan.then(|| view! { <span class="picked">"Plan"</span> })}
+                                {plan.map(|kind| view! { <span class="picked">{kind}</span> })}
                             </a>
                         </li>
                     }

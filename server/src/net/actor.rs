@@ -1,12 +1,7 @@
 //! The only thing that changes a tenant, so updates are logged and sent in one order.
 
 // modules {{{
-use std::{
-    cell::Cell,
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{cell::Cell, collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
@@ -21,7 +16,11 @@ use crate::{
     },
     net::worker::{self, Applied},
     planner::plan_update::PlanUpdate,
-    protocol::{Created, Profile, Resume, ServerMessage, plans_digest},
+    protocol::{Created, Profile, Resume, ServerMessage, seen_digest},
+    requirements::{
+        access::Seen,
+        update::{Scope, SpecTenantUpdate, SpecUpdate},
+    },
     scheduler::{solution::Solution, state::TenantVolatileState},
     store::Store,
 };
@@ -321,8 +320,9 @@ impl Actor {
     /// What `user` would have been sent since `resume`, or `None` if a snapshot is needed
     fn missed(&self, user: Uuid, resume: Resume) -> Option<Vec<(u64, TenantUpdate)>> {
         let behind = self.seq.checked_sub(resume.seq)?;
-        let visible = self.tenant.visible_plans(&user);
-        let same = resume.user == user && resume.plans == plans_digest(visible.iter().copied());
+        let visible = self.tenant.seen(&user);
+        let digest = seen_digest(visible.plans.iter().copied(), visible.specs.iter().copied());
+        let same = resume.user == user && resume.plans == digest;
         (same && behind <= LONGEST_RESUME).then_some(())?;
         // a snapshot is taken when loading changes old data, which a copy from before lacks
         (resume.seq > self.store.last_snapshot().ok()?).then_some(())?;
@@ -387,7 +387,7 @@ impl Actor {
         let before: HashMap<Subscriber, _> = self
             .connections
             .iter()
-            .map(|(id, c)| (*id, self.tenant.visible_plans(&c.user)))
+            .map(|(id, c)| (*id, self.tenant.seen(&c.user)))
             .collect();
         let copy = staged.clone();
         let created = Created::by(&staged.update_type);
@@ -403,7 +403,7 @@ impl Actor {
             self.connections.retain(|_, c| c.user != removed);
         }
         for (id, connection) in &self.connections {
-            let visible = self.tenant.visible_plans(&connection.user);
+            let visible = self.tenant.seen(&connection.user);
             let message = if visible != before[id] {
                 // a snapshot drops the schedule the client had, so the last one follows it
                 connection.send(self.snapshot(connection.user));
@@ -503,9 +503,19 @@ fn plan_of(update: &TenantUpdate) -> Option<ShortId> {
     }
 }
 
+/// `None` for an update that is not to a spec
+fn spec_of(update: &TenantUpdate) -> Option<ShortId> {
+    match &update.update_type {
+        TenantUpdateType::Spec(update) => Some(update.spec()),
+        TenantUpdateType::SpecFavourite(id, _) => Some(*id),
+        _ => None,
+    }
+}
+
 /// Whether someone who sees `visible` is sent the update, if it did not change what they see
-fn sent_to(update: &TenantUpdate, visible: &HashSet<ShortId>) -> bool {
-    plan_of(update).is_none_or(|p| visible.contains(&p))
+fn sent_to(update: &TenantUpdate, visible: &Seen) -> bool {
+    plan_of(update).is_none_or(|p| visible.plans.contains(&p))
+        && spec_of(update).is_none_or(|s| visible.specs.contains(&s))
 }
 
 /// Whether it can change the plans someone sees, which those who missed it need a snapshot for.
@@ -514,7 +524,16 @@ fn changes_visibility(update: &TenantUpdateType) -> bool {
     match update {
         TenantUpdateType::User(_)
         | TenantUpdateType::UserGroup(_)
-        | TenantUpdateType::Plan(PlanTenantUpdate::Add(_) | PlanTenantUpdate::Remove(_)) => true,
+        | TenantUpdateType::Plan(PlanTenantUpdate::Add(_) | PlanTenantUpdate::Remove(_))
+        | TenantUpdateType::Spec(SpecTenantUpdate::Add(_) | SpecTenantUpdate::Remove(_)) => true,
+        TenantUpdateType::Spec(SpecTenantUpdate::Update(_, update)) => matches!(
+            **update,
+            SpecUpdate::Access(_)
+                | SpecUpdate::Bin {
+                    scope: Scope::Spec,
+                    ..
+                }
+        ),
         TenantUpdateType::Plan(PlanTenantUpdate::Update(_, update)) => {
             matches!(
                 **update,

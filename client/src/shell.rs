@@ -25,6 +25,8 @@ enum Page {
     People,
     Preferences,
     Tenant,
+    Specs,
+    Spec(plinko::common::short_id::ShortId),
 }
 
 /// The name a page gives itself, shown in the middle of the top bar
@@ -88,6 +90,8 @@ pub fn Shell() -> impl IntoView {
         Route::People => Page::People,
         Route::Preferences => Page::Preferences,
         Route::Tenant => Page::Tenant,
+        Route::Specs => Page::Specs,
+        Route::Spec(spec, _, _) => Page::Spec(spec),
     });
     let name = Memo::new(move |_| {
         let name = sync
@@ -139,6 +143,8 @@ pub fn Shell() -> impl IntoView {
     };
     let on_plans = Signal::derive(move || matches!(route.get(), Route::Plans | Route::Plan(..)));
     let (plans, people) = (Signal::stored(Route::Plans), Signal::stored(Route::People));
+    let specs = Signal::stored(Route::Specs);
+    let on_specs = Signal::derive(move || matches!(route.get(), Route::Specs | Route::Spec(..)));
     // allocations and hours are reached from the people page, so that tab stays lit
     let on_people = Signal::derive(move || matches!(route.get(), Route::People));
     // the first tab stop, past the top bar to the page
@@ -159,6 +165,7 @@ pub fn Shell() -> impl IntoView {
                 </a>
                 <nav class="tabs" aria-label="Main">
                 {link("Plans", IconKind::Gantt, plans, on_plans)}
+                    {link("Requirements", IconKind::Spec, specs, on_specs)}
                     {link("People", IconKind::Users, people, on_people)}
                 </nav>
                 </div>
@@ -181,6 +188,8 @@ pub fn Shell() -> impl IntoView {
                     Page::People => view! { <People /> }.into_any(),
                     Page::Preferences => view! { <Preferences /> }.into_any(),
                     Page::Tenant => view! { <crate::tenant::TenantSettings /> }.into_any(),
+                    Page::Specs => view! { <crate::specs::Specs /> }.into_any(),
+                    Page::Spec(spec) => view! { <crate::spec::SpecPage spec=spec /> }.into_any(),
                 }}
             </main>
         </div>

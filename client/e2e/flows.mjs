@@ -281,5 +281,44 @@ expect(offered && open !== folded && (await text(g)).includes("Expand All"), "v 
 await g.keyboard.press("a"); await sleep(500);
 expect(open === await g.screenshot({ encoding: "base64" }), "and a again expands them");
 
+// requirements: a spec with two levels, requirements written one after another with the keys, and
+// a link that shows what is connected in the side column
+const r = await session();
+await login(r, "admin@example.com", "password123");
+await r.goto(`${base}/#/specs`); await sleep(600);
+await r.keyboard.press("n"); await r.waitForSelector(".modal form");
+await r.type(".modal input[type=text]", "Rover");
+await r.click(".modal button[type=submit]");
+await r.waitForFunction(() => /^#\/specs\/[A-Za-z0-9_-]{8}\/settings$/.test(location.hash));
+await sleep(400);
+for (const level of ["Mission", "System"]) {
+  await r.type("input[placeholder^='New level']", level); await r.keyboard.press("Enter"); await sleep(500);
+}
+expect(await r.evaluate(() => document.querySelectorAll(".levelrow").length) === 2, "levels are added in the spec's settings");
+const specAt = await r.evaluate(() => location.hash.replace("/settings", ""));
+await r.goto(`${base}/${specAt}`); await sleep(600);
+expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .emptyslot")), "an empty level has a space to add to");
+await r.keyboard.press("j"); await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
+await r.keyboard.type("The rover shall cross the crater"); await r.keyboard.press("Enter"); await sleep(800);
+await r.keyboard.type("The rover shall send pictures home"); await r.keyboard.press("Enter"); await sleep(800);
+await r.keyboard.press("Escape"); await sleep(300);
+const keys = () => r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqkey")].map((k) => k.textContent));
+expect((await keys()).join() === "MIS-1,MIS-2", "enter saves a requirement and starts the next, each with the next key");
+// down a level, write one, and pick its parent on the left
+await r.keyboard.press("l"); await sleep(300);
+await r.keyboard.press("j"); await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
+await r.keyboard.type("The wheels shall climb 30 degrees"); await r.keyboard.press("Enter"); await sleep(800);
+await r.keyboard.press("Escape"); await sleep(300);
+await r.keyboard.press("k"); await r.keyboard.press("Enter"); await sleep(200);
+await r.keyboard.press("p"); await sleep(300);
+expect(await r.evaluate(() => document.querySelectorAll(".reqcol.up .reqrow").length) === 2, "picking parents shows every requirement above");
+await r.keyboard.press("j"); await r.keyboard.press(" "); await sleep(800);
+await r.keyboard.press("Escape"); await sleep(300);
+const leftKeys = () => r.evaluate(() => [...document.querySelectorAll(".reqcol.up .reqkey")].map((k) => k.textContent).join());
+expect(await leftKeys() === "MIS-1", "once linked, the left column shows only its parent");
+await r.keyboard.press("h"); await sleep(300);
+const rightKeys = await r.evaluate(() => [...document.querySelectorAll(".reqcol.down .reqkey")].map((k) => k.textContent).join());
+expect(rightKeys === "SYS-1", "moving up a level keeps it selected, and its parent's children show on the right");
+
 console.log("errors:", errors);
 await browser.close();

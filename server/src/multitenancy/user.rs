@@ -21,6 +21,9 @@ pub struct TenantLoginUser {
     role: Role,
     pub(super) availability: RuleSet<Workload>,
     pub(super) favourites: HashSet<ShortId>,
+    /// Starred specs
+    #[serde(default)]
+    pub(crate) spec_favourites: HashSet<ShortId>,
     /// The tenant's tags this person has
     pub(super) tags: HashSet<Uuid>,
 }
@@ -35,6 +38,7 @@ impl From<NewTenantLoginUser> for TenantLoginUser {
             role: new.role,
             availability: RuleSet::default(),
             favourites: HashSet::new(),
+            spec_favourites: HashSet::new(),
             tags: HashSet::new(),
         }
     }
@@ -49,6 +53,7 @@ impl TenantLoginUser {
             role,
             availability: RuleSet::default(),
             favourites: HashSet::new(),
+            spec_favourites: HashSet::new(),
             tags: HashSet::new(),
         }
     }
@@ -84,6 +89,10 @@ impl TenantLoginUser {
 
     pub fn favourites(&self) -> &HashSet<ShortId> {
         &self.favourites
+    }
+
+    pub fn spec_favourites(&self) -> &HashSet<ShortId> {
+        &self.spec_favourites
     }
 }
 

@@ -1,0 +1,637 @@
+// modules {{{
+use chrono::{DateTime, NaiveDate, Utc};
+use plinko::{
+    common::{crud::Crud, error::PlinkoResult, short_id::ShortId},
+    multitenancy::{
+        tenant::Tenant,
+        tenant_update::{TenantUpdate, TenantUpdateType},
+        user::{NewTenantLoginUser, Role},
+        user_group::NewTenantUserGroup,
+    },
+    requirements::{
+        history::{Kind, Op},
+        spec::{Access, Member, Place, State, Who},
+        update::{
+            GroupPatch, LevelPatch, NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch,
+            Scope, SpecTenantUpdate, SpecUpdate,
+        },
+    },
+    store::Store,
+};
+use uuid::Uuid;
+// }}}
+
+// helpers {{{
+fn time() -> DateTime<Utc> {
+    DateTime::from_timestamp(978307200, 0).unwrap()
+}
+
+struct World {
+    tenant: Tenant,
+    root: Uuid,
+    spec: ShortId,
+}
+
+fn apply(tenant: &mut Tenant, actor: Uuid, update: TenantUpdateType) -> PlinkoResult<()> {
+    tenant.apply_update(TenantUpdate {
+        time: time(),
+        actor,
+        update_type: update,
+    })
+}
+
+fn to_spec(spec: ShortId, update: SpecUpdate) -> TenantUpdateType {
+    TenantUpdateType::Spec(SpecTenantUpdate::Update(spec, Box::new(update)))
+}
+
+impl World {
+    fn new() -> Self {
+        let mut tenant = Tenant::new(
+            ShortId::new(),
+            "Tenant".to_string(),
+            NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+        );
+        let root = *tenant.users().keys().next().unwrap();
+        let spec = ShortId::new();
+        let new = NewSpec {
+            id: spec,
+            name: "Rover".to_string(),
+            access: Access::Private,
+        };
+        apply(
+            &mut tenant,
+            root,
+            TenantUpdateType::Spec(SpecTenantUpdate::Add(new)),
+        )
+        .unwrap();
+        Self { tenant, root, spec }
+    }
+
+    fn send(&mut self, actor: Uuid, update: SpecUpdate) -> PlinkoResult<()> {
+        apply(&mut self.tenant, actor, to_spec(self.spec, update))
+    }
+
+    fn level(&mut self, name: &str, prefix: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        let after = self.tenant.specs()[&self.spec]
+            .levels()
+            .last()
+            .map(|l| l.id());
+        let new = NewLevel {
+            id,
+            name: name.to_string(),
+            prefix: prefix.to_string(),
+            after,
+        };
+        self.send(self.root, SpecUpdate::Level(Crud::Add(new)))
+            .unwrap();
+        id
+    }
+
+    fn group(&mut self, level: Uuid, group: Option<Uuid>, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        let new = NewGroup {
+            id,
+            name: name.to_string(),
+            place: Place { level, group },
+            after: None,
+        };
+        self.send(self.root, SpecUpdate::Group(Crud::Add(new)))
+            .unwrap();
+        id
+    }
+
+    fn requirement(&mut self, level: Uuid, group: Option<Uuid>, statement: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        let new = NewRequirement {
+            id,
+            statement: statement.to_string(),
+            document: String::new(),
+            place: Place { level, group },
+            after: None,
+        };
+        self.send(self.root, SpecUpdate::Requirement(Crud::Add(new)))
+            .unwrap();
+        id
+    }
+
+    fn link(&mut self, from: Uuid, to: Vec<Member>) -> PlinkoResult<()> {
+        let patch = RequirementPatch {
+            id: from,
+            links: Some(to),
+            ..Default::default()
+        };
+        self.send(self.root, SpecUpdate::Requirement(Crud::Update(patch)))
+    }
+
+    fn key(&self, id: Uuid) -> String {
+        self.tenant.specs()[&self.spec].requirements()[&id]
+            .key()
+            .to_string()
+    }
+
+    fn links(&self, id: Uuid) -> Vec<Member> {
+        self.tenant.specs()[&self.spec].requirements()[&id]
+            .links()
+            .to_vec()
+    }
+
+    fn user(&mut self, role: Role) -> Uuid {
+        let id = Uuid::new_v4();
+        let new = NewTenantLoginUser {
+            id,
+            name: "Someone".to_string(),
+            email: format!("{id}@example.com"),
+            role,
+        };
+        apply(
+            &mut self.tenant,
+            self.root,
+            TenantUpdateType::User(Crud::Add(new)),
+        )
+        .unwrap();
+        id
+    }
+
+    fn bin(&mut self, scope: Scope, editors: bool, who: Who, present: bool) -> PlinkoResult<()> {
+        let update = SpecUpdate::Bin {
+            scope,
+            editors,
+            who,
+            present,
+        };
+        self.send(self.root, update)
+    }
+}
+// }}}
+
+// structure {{{
+#[test]
+fn keys_follow_each_level_s_prefix_and_never_come_back() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let a = w.requirement(system, None, "The rover shall drive");
+    let b = w.requirement(system, None, "The rover shall steer");
+    assert_eq!(
+        (w.key(a), w.key(b)),
+        ("SYS-1".to_string(), "SYS-2".to_string())
+    );
+    w.send(w.root, SpecUpdate::Requirement(Crud::Remove(b)))
+        .unwrap();
+    let c = w.requirement(system, None, "The rover shall stop");
+    assert_eq!(w.key(c), "SYS-3");
+}
+
+#[test]
+fn a_new_item_goes_after_the_one_given_and_first_for_none() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let a = w.requirement(system, None, "a");
+    let b = w.requirement(system, None, "b");
+    let c = Uuid::new_v4();
+    let new = NewRequirement {
+        id: c,
+        document: String::new(),
+        statement: "c".to_string(),
+        place: Place {
+            level: system,
+            group: None,
+        },
+        after: Some(Member::Requirement(b)),
+    };
+    w.send(w.root, SpecUpdate::Requirement(Crud::Add(new)))
+        .unwrap();
+    let members = w.tenant.specs()[&w.spec].levels()[0].members().to_vec();
+    let order = [b, c, a].map(Member::Requirement);
+    assert_eq!(members, order.to_vec());
+}
+
+#[test]
+fn links_point_down_only_and_to_what_exists() {
+    let mut w = World::new();
+    let customer = w.level("Customer", "CUS");
+    let system = w.level("System", "SYS");
+    let need = w.requirement(customer, None, "need");
+    let other = w.requirement(customer, None, "other");
+    let shall = w.requirement(system, None, "shall");
+    let wheels = w.group(system, None, "Wheels");
+    assert!(w.link(need, vec![Member::Requirement(shall)]).is_ok());
+    assert!(w.link(need, vec![Member::Group(wheels)]).is_ok());
+    // sideways, up, missing, twice
+    assert!(w.link(need, vec![Member::Requirement(other)]).is_err());
+    assert!(w.link(shall, vec![Member::Requirement(need)]).is_err());
+    assert!(
+        w.link(need, vec![Member::Requirement(Uuid::new_v4())])
+            .is_err()
+    );
+    let twice = vec![Member::Requirement(shall), Member::Requirement(shall)];
+    assert!(w.link(need, twice).is_err());
+    assert_eq!(w.links(need), vec![Member::Group(wheels)]);
+}
+
+#[test]
+fn levels_reorder_only_when_no_link_would_turn_upside_down_and_go_only_when_empty() {
+    let mut w = World::new();
+    let customer = w.level("Customer", "CUS");
+    let system = w.level("System", "SYS");
+    let need = w.requirement(customer, None, "need");
+    let shall = w.requirement(system, None, "shall");
+    w.link(need, vec![Member::Requirement(shall)]).unwrap();
+    let up = LevelPatch {
+        id: system,
+        after: Some(None),
+        ..Default::default()
+    };
+    assert!(w.send(w.root, SpecUpdate::Level(Crud::Update(up))).is_err());
+    assert_eq!(w.tenant.specs()[&w.spec].levels()[0].id(), customer);
+    assert!(
+        w.send(w.root, SpecUpdate::Level(Crud::Remove(system)))
+            .is_err()
+    );
+    w.send(w.root, SpecUpdate::Requirement(Crud::Remove(shall)))
+        .unwrap();
+    // the link went with it
+    assert!(w.links(need).is_empty());
+    w.send(w.root, SpecUpdate::Level(Crud::Remove(system)))
+        .unwrap();
+}
+
+#[test]
+fn a_group_cannot_go_inside_itself_and_goes_only_when_empty() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let outer = w.group(system, None, "Outer");
+    let inner = w.group(system, Some(outer), "Inner");
+    let into_inner = SpecUpdate::Move {
+        items: vec![Member::Group(outer)],
+        to: Place {
+            level: system,
+            group: Some(inner),
+        },
+        after: None,
+    };
+    assert!(w.send(w.root, into_inner).is_err());
+    assert!(
+        w.send(w.root, SpecUpdate::Group(Crud::Remove(outer)))
+            .is_err()
+    );
+    let rename = GroupPatch {
+        id: inner,
+        name: Some("Wheels".to_string()),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Group(Crud::Update(rename)))
+        .unwrap();
+    assert_eq!(w.tenant.specs()[&w.spec].groups()[&inner].name(), "Wheels");
+}
+// }}}
+
+// moving between levels {{{
+#[test]
+fn moving_up_takes_the_parents_of_the_parents_it_passes_and_keeps_its_children() {
+    let mut w = World::new();
+    let customer = w.level("Customer", "CUS");
+    let system = w.level("System", "SYS");
+    let sub = w.level("Subsystem", "SUB");
+    let part = w.level("Component", "CMP");
+    let need = w.requirement(customer, None, "need");
+    let shall = w.requirement(system, None, "shall");
+    let motor = w.requirement(sub, None, "motor");
+    let bolt = w.requirement(part, None, "bolt");
+    w.link(need, vec![Member::Requirement(shall)]).unwrap();
+    w.link(shall, vec![Member::Requirement(motor)]).unwrap();
+    w.link(motor, vec![Member::Requirement(bolt)]).unwrap();
+    let up = SpecUpdate::Move {
+        items: vec![Member::Requirement(motor)],
+        to: Place {
+            level: system,
+            group: None,
+        },
+        after: None,
+    };
+    w.send(w.root, up).unwrap();
+    // its parent is now on its level, so that parent's parent takes it
+    assert!(w.links(shall).is_empty());
+    assert!(w.links(need).contains(&Member::Requirement(motor)));
+    assert_eq!(w.links(motor), vec![Member::Requirement(bolt)]);
+    assert_eq!(w.key(motor), "SYS-2");
+}
+
+#[test]
+fn moving_down_loses_the_children_it_passes_and_keeps_its_parents() {
+    let mut w = World::new();
+    let customer = w.level("Customer", "CUS");
+    let system = w.level("System", "SYS");
+    let sub = w.level("Subsystem", "SUB");
+    let need = w.requirement(customer, None, "need");
+    let shall = w.requirement(system, None, "shall");
+    let motor = w.requirement(sub, None, "motor");
+    w.link(need, vec![Member::Requirement(shall)]).unwrap();
+    w.link(shall, vec![Member::Requirement(motor)]).unwrap();
+    let down = SpecUpdate::Move {
+        items: vec![Member::Requirement(shall)],
+        to: Place {
+            level: sub,
+            group: None,
+        },
+        after: None,
+    };
+    w.send(w.root, down).unwrap();
+    assert!(w.links(shall).is_empty());
+    assert_eq!(w.links(need), vec![Member::Requirement(shall)]);
+    assert!(w.key(shall).starts_with("SUB-"));
+}
+
+#[test]
+fn a_group_moves_with_everything_in_it() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let sub = w.level("Subsystem", "SUB");
+    let outer = w.group(system, None, "Power");
+    let inner = w.group(system, Some(outer), "Battery");
+    let cell = w.requirement(system, Some(inner), "cell");
+    let down = SpecUpdate::Move {
+        items: vec![Member::Group(outer)],
+        to: Place {
+            level: sub,
+            group: None,
+        },
+        after: None,
+    };
+    w.send(w.root, down).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    assert_eq!(spec.groups()[&inner].place().level, sub);
+    assert_eq!(spec.requirements()[&cell].place().level, sub);
+    assert_eq!(spec.requirements()[&cell].place().group, Some(inner));
+    assert!(w.key(cell).starts_with("SUB-"));
+}
+// }}}
+
+// permissions {{{
+#[test]
+fn a_private_spec_is_seen_only_by_its_bins_and_admins() {
+    let mut w = World::new();
+    let member = w.user(Role::Member);
+    let admin = w.user(Role::Admin);
+    assert!(!w.tenant.visible_specs(&member).contains(&w.spec));
+    assert!(w.tenant.visible_specs(&admin).contains(&w.spec));
+    assert!(w.tenant.visible_specs(&w.root).contains(&w.spec));
+    w.bin(Scope::Spec, false, Who::User(member), true).unwrap();
+    assert!(w.tenant.visible_specs(&member).contains(&w.spec));
+    // a viewer changes nothing
+    assert!(
+        w.send(member, SpecUpdate::Rename("Mine".to_string()))
+            .is_err()
+    );
+    w.send(w.root, SpecUpdate::Access(Access::ReadOnly))
+        .unwrap();
+    let other = w.user(Role::Member);
+    assert!(w.tenant.visible_specs(&other).contains(&w.spec));
+    assert!(
+        w.send(other, SpecUpdate::Rename("Theirs".to_string()))
+            .is_err()
+    );
+    w.send(w.root, SpecUpdate::Access(Access::Public)).unwrap();
+    w.send(other, SpecUpdate::Rename("Theirs".to_string()))
+        .unwrap();
+}
+
+#[test]
+fn an_editor_of_a_group_changes_only_what_is_in_it() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let power = w.group(system, None, "Power");
+    let comms = w.group(system, None, "Comms");
+    let editor = w.user(Role::Member);
+    // they must see the spec first
+    assert!(
+        w.bin(Scope::Group(power), true, Who::User(editor), true)
+            .is_err()
+    );
+    w.bin(Scope::Spec, false, Who::User(editor), true).unwrap();
+    w.bin(Scope::Group(power), true, Who::User(editor), true)
+        .unwrap();
+    let add = |group| {
+        SpecUpdate::Requirement(Crud::Add(NewRequirement {
+            id: Uuid::new_v4(),
+            document: String::new(),
+            statement: "x".to_string(),
+            place: Place {
+                level: system,
+                group: Some(group),
+            },
+            after: None,
+        }))
+    };
+    w.send(editor, add(power)).unwrap();
+    assert!(w.send(editor, add(comms)).is_err());
+    // nor the rules or bins, which are the spec's editors'
+    let rules = GroupPatch {
+        id: power,
+        rules: Some(Default::default()),
+        ..Default::default()
+    };
+    assert!(
+        w.send(editor, SpecUpdate::Group(Crud::Update(rules)))
+            .is_err()
+    );
+}
+
+#[test]
+fn an_owner_changes_their_requirement_but_cannot_delete_it() {
+    let mut w = World::new();
+    let system = w.level("System", "SYS");
+    let req = w.requirement(system, None, "shall");
+    let owner = w.user(Role::Member);
+    let set_owner = |who| {
+        SpecUpdate::Requirement(Crud::Update(RequirementPatch {
+            id: req,
+            owner: Some(Some(who)),
+            ..Default::default()
+        }))
+    };
+    // only someone who sees the spec owns a requirement
+    assert!(w.send(w.root, set_owner(owner)).is_err());
+    w.bin(Scope::Spec, false, Who::User(owner), true).unwrap();
+    w.send(w.root, set_owner(owner)).unwrap();
+    w.send(owner, SpecUpdate::State(req, State::Completed))
+        .unwrap();
+    let edit = RequirementPatch {
+        id: req,
+        statement: Some("shall better".to_string()),
+        ..Default::default()
+    };
+    w.send(owner, SpecUpdate::Requirement(Crud::Update(edit)))
+        .unwrap();
+    assert!(
+        w.send(owner, SpecUpdate::Requirement(Crud::Remove(req)))
+            .is_err()
+    );
+    // taken out of the spec, they are swapped for a placeholder
+    w.bin(Scope::Spec, false, Who::User(owner), false).unwrap();
+    assert_eq!(w.tenant.specs()[&w.spec].requirements()[&req].owner(), None);
+}
+
+#[test]
+fn a_spec_keeps_an_editor() {
+    let mut w = World::new();
+    assert!(w.bin(Scope::Spec, true, Who::User(w.root), false).is_err());
+    // nor can the last be taken out of the tenant
+    let solo = w.user(Role::Member);
+    let new = NewSpec {
+        id: ShortId::new(),
+        name: "Solo".to_string(),
+        access: Access::Private,
+    };
+    apply(
+        &mut w.tenant,
+        solo,
+        TenantUpdateType::Spec(SpecTenantUpdate::Add(new)),
+    )
+    .unwrap();
+    let removed = apply(
+        &mut w.tenant,
+        w.root,
+        TenantUpdateType::User(Crud::Remove(solo)),
+    );
+    assert!(removed.is_err());
+}
+
+#[test]
+fn a_group_in_a_bin_counts_its_people_and_stays_while_it_does() {
+    let mut w = World::new();
+    let member = w.user(Role::Member);
+    let group = Uuid::new_v4();
+    let new = NewTenantUserGroup {
+        id: group,
+        name: "Team".to_string(),
+        parent: None,
+        users: [member].into(),
+    };
+    apply(
+        &mut w.tenant,
+        w.root,
+        TenantUpdateType::UserGroup(Crud::Add(new)),
+    )
+    .unwrap();
+    w.bin(Scope::Spec, true, Who::Group(group), true).unwrap();
+    assert!(w.tenant.visible_specs(&member).contains(&w.spec));
+    w.send(member, SpecUpdate::Rename("Team spec".to_string()))
+        .unwrap();
+    let removed = apply(
+        &mut w.tenant,
+        w.root,
+        TenantUpdateType::UserGroup(Crud::Remove(group)),
+    );
+    assert!(removed.is_err());
+}
+
+#[test]
+fn specs_and_their_favourites_are_left_out_of_what_others_are_sent() {
+    let mut w = World::new();
+    let member = w.user(Role::Member);
+    apply(
+        &mut w.tenant,
+        w.root,
+        TenantUpdateType::SpecFavourite(w.spec, true),
+    )
+    .unwrap();
+    assert!(
+        apply(
+            &mut w.tenant,
+            member,
+            TenantUpdateType::SpecFavourite(w.spec, true)
+        )
+        .is_err()
+    );
+    let theirs = w.tenant.visible_to(&member);
+    assert!(theirs.specs().is_empty());
+    assert!(theirs.users()[&w.root].spec_favourites().is_empty());
+    let mine = w.tenant.visible_to(&w.root);
+    assert!(mine.users()[&w.root].spec_favourites().contains(&w.spec));
+}
+
+#[test]
+fn only_admins_set_the_tenant_s_descriptors() {
+    let mut w = World::new();
+    let member = w.user(Role::Member);
+    let add = |d: &str| TenantUpdateType::Descriptor(d.to_string(), true);
+    assert!(apply(&mut w.tenant, member, add("Responsible")).is_err());
+    apply(&mut w.tenant, w.root, add(" Responsible ")).unwrap();
+    assert!(w.tenant.descriptors().contains("Responsible"));
+    // anyone editing some of a spec pins its own
+    w.send(w.root, SpecUpdate::Pin("Verifier".to_string(), true))
+        .unwrap();
+    assert!(w.tenant.specs()[&w.spec].descriptors().contains("Verifier"));
+}
+// }}}
+
+// history {{{
+#[test]
+fn every_change_to_a_spec_is_recorded_field_by_field_and_chained() {
+    let mut w = World::new();
+    let store = Store::open_in_memory().unwrap();
+    store.create(&w.tenant).unwrap();
+    let mut seq = 0;
+    let mut send = |tenant: &mut Tenant, update: TenantUpdateType| {
+        let staged = tenant.stage(time(), w.root, update);
+        seq = store.commit(tenant, seq, staged).unwrap();
+    };
+    let new = NewLevel {
+        id: Uuid::nil(),
+        name: "System".to_string(),
+        prefix: "SYS".to_string(),
+        after: None,
+    };
+    send(
+        &mut w.tenant,
+        to_spec(w.spec, SpecUpdate::Level(Crud::Add(new))),
+    );
+    // staging gives it its id
+    let level = w.tenant.specs()[&w.spec].levels()[0].id();
+    let new = NewRequirement {
+        id: Uuid::nil(),
+        document: String::new(),
+        statement: "The rover shall drive".to_string(),
+        place: Place { level, group: None },
+        after: None,
+    };
+    send(
+        &mut w.tenant,
+        to_spec(w.spec, SpecUpdate::Requirement(Crud::Add(new))),
+    );
+    let req = *w.tenant.specs()[&w.spec]
+        .requirements()
+        .keys()
+        .next()
+        .unwrap();
+    let edit = RequirementPatch {
+        id: req,
+        statement: Some("The rover shall drive at 0.1 m/s".to_string()),
+        ..Default::default()
+    };
+    send(
+        &mut w.tenant,
+        to_spec(w.spec, SpecUpdate::Requirement(Crud::Update(edit))),
+    );
+    // something that changes no spec adds nothing
+    send(&mut w.tenant, TenantUpdateType::Rename("Other".to_string()));
+    let history = store.spec_history(&w.spec).unwrap();
+    assert_eq!(history.len(), 3);
+    let last = &history[2].entry;
+    assert_eq!(last.actor, w.root);
+    let change = &last.changes[0];
+    assert_eq!(
+        (change.kind, change.op, change.id),
+        (Kind::Requirement, Op::Changed, Some(req))
+    );
+    assert_eq!(change.fields.len(), 1);
+    assert_eq!(change.fields[0].name, "statement");
+    assert_eq!(
+        change.fields[0].before.as_ref().and_then(|v| v.as_str()),
+        Some("The rover shall drive")
+    );
+    assert_eq!(store.verify_history().unwrap(), Ok(()));
+    assert_eq!(store.history_head().unwrap(), history[2].hash);
+}
+// }}}

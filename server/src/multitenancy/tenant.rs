@@ -1,5 +1,5 @@
 // modules{{{
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::{
         plan_update::PlanUpdate,
         resources::tag::Tag,
     },
+    requirements::spec::Spec,
     scheduler::{self, Hints, state::TenantVolatileState},
     traits::entity::Entity,
 };
@@ -47,8 +48,8 @@ pub struct Tenant {
     name: String,
     /// Only changes by update; the server runner sends one each day
     today: NaiveDate,
-    pub(super) users: HashMap<Uuid, TenantLoginUser>,
-    pub(super) user_groups: HashMap<Uuid, TenantUserGroup>,
+    pub(crate) users: HashMap<Uuid, TenantLoginUser>,
+    pub(crate) user_groups: HashMap<Uuid, TenantUserGroup>,
     pub(super) tags: HashMap<Uuid, Tag>,
     #[serde(skip)]
     volatile: HashMap<Uuid, TenantUserVolatileState>,
@@ -66,6 +67,11 @@ pub struct Tenant {
     pub(super) plans: HashMap<ShortId, Plan>,
     pub(super) default_schedule: RuleSet<Workload>,
     time_zone: Option<String>,
+    #[serde(default)]
+    pub(crate) specs: HashMap<ShortId, Spec>,
+    /// Descriptors of people every spec offers
+    #[serde(default)]
+    pub(crate) descriptors: BTreeSet<String>,
 }
 
 // impl Tenant{{{
@@ -102,6 +108,8 @@ impl Tenant {
             plans: HashMap::new(),
             default_schedule: RuleSet::default(),
             time_zone: None,
+            specs: HashMap::new(),
+            descriptors: BTreeSet::new(),
         }
     }
 
@@ -137,6 +145,10 @@ impl Tenant {
 
     pub fn users(&self) -> &HashMap<Uuid, TenantLoginUser> {
         &self.users
+    }
+
+    pub fn descriptors(&self) -> &BTreeSet<String> {
+        &self.descriptors
     }
 
     pub fn user_groups(&self) -> &HashMap<Uuid, TenantUserGroup> {
@@ -222,6 +234,7 @@ impl Tenant {
                     user.availability = self.default_schedule.clone();
                 }
                 removed.map(|id| self.volatile.remove(&id));
+                self.tidy_specs();
                 Ok(())
             }
             TenantUpdateType::UserGroup(update) => {
@@ -233,6 +246,7 @@ impl Tenant {
                 for plan in plans {
                     self.enrol(&plan);
                 }
+                self.tidy_specs();
                 Ok(())
             }
             TenantUpdateType::Tag(update) => {
@@ -307,6 +321,39 @@ impl Tenant {
             TenantUpdateType::SetTimeZone(zone) => {
                 allow(is_admin, u.actor)?;
                 self.time_zone = zone;
+                Ok(())
+            }
+            TenantUpdateType::Spec(update) => self.spec_update(u.actor, update),
+            TenantUpdateType::SpecFavourite(spec, starred) => {
+                let seen = self
+                    .specs
+                    .get(&spec)
+                    .is_some_and(|s| self.sees_spec(s, &u.actor));
+                allow(seen, u.actor)?;
+                let favourites = &mut self
+                    .users
+                    .get_mut(&u.actor)
+                    .ok_or(PlinkoError::Forbidden(u.actor))?
+                    .spec_favourites;
+                match starred {
+                    true => favourites.insert(spec),
+                    false => favourites.remove(&spec),
+                };
+                Ok(())
+            }
+            TenantUpdateType::Descriptor(descriptor, present) => {
+                allow(is_admin, u.actor)?;
+                let descriptor = descriptor.trim();
+                let most = crate::requirements::update::MAX_DESCRIPTOR;
+                if descriptor.is_empty() || descriptor.chars().count() > most {
+                    return Err(PlinkoError::Generic(format!(
+                        "a descriptor is 1 to {most} characters"
+                    )));
+                }
+                match present {
+                    true => self.descriptors.insert(descriptor.to_string()),
+                    false => self.descriptors.remove(descriptor),
+                };
                 Ok(())
             }
         }
@@ -516,9 +563,11 @@ impl Tenant {
     /// schedule, which a client is sent separately.
     pub fn visible_to(&self, user: &Uuid) -> Tenant {
         let visible = self.visible_plans(user);
+        let specs = self.visible_specs(user);
         let mut users = self.users.clone();
         for user in users.values_mut() {
             user.favourites.retain(|p| visible.contains(p));
+            user.spec_favourites.retain(|s| specs.contains(s));
         }
         Tenant {
             id: self.id,
@@ -540,6 +589,13 @@ impl Tenant {
                 .collect(),
             default_schedule: self.default_schedule.clone(),
             time_zone: self.time_zone.clone(),
+            specs: self
+                .specs
+                .iter()
+                .filter(|(id, _)| specs.contains(id))
+                .map(|(id, spec)| (*id, spec.clone()))
+                .collect(),
+            descriptors: self.descriptors.clone(),
         }
     }
 

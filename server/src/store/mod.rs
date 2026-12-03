@@ -15,9 +15,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     codec,
     common::error::{PlinkoError, PlinkoResult},
+    common::short_id::ShortId,
     multitenancy::{
         tenant::Tenant,
         tenant_update::{TenantUpdate, TenantUpdateType},
+    },
+    requirements::{
+        history::{self, Entry},
+        spec::Spec,
     },
     scheduler::solution::{Solution, Stored},
 };
@@ -70,7 +75,11 @@ impl Store {
                  seq INTEGER PRIMARY KEY, whole INTEGER NOT NULL, solution BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS credentials (user_id BLOB PRIMARY KEY, hash TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS sessions (
-                 token_hash BLOB PRIMARY KEY, user_id BLOB NOT NULL, expires INTEGER NOT NULL);",
+                 token_hash BLOB PRIMARY KEY, user_id BLOB NOT NULL, expires INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS spec_history (
+                 id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, spec TEXT NOT NULL,
+                 version INTEGER NOT NULL, entry BLOB NOT NULL, hash BLOB NOT NULL);
+             CREATE INDEX IF NOT EXISTS spec_history_spec ON spec_history (spec, id);",
         )?;
         let store = Self {
             db: Mutex::new(db),
@@ -188,6 +197,12 @@ impl Store {
         let bytes = codec::encode(&update)?;
         let new_day = matches!(update.update_type, TenantUpdateType::SetToday(_));
         let seq = seq + 1;
+        let (time, actor) = (update.time, update.actor);
+        let touched: Vec<(ShortId, Option<Spec>)> = tenant
+            .specs_touched(&update.update_type)
+            .into_iter()
+            .map(|id| (id, tenant.specs().get(&id).cloned()))
+            .collect();
         let saved = {
             let mut db = self.db();
             let saving = db.transaction()?;
@@ -197,10 +212,25 @@ impl Store {
             )?;
             // dropping the transaction unsaved logs nothing
             tenant.apply_update(update)?;
-            let snapshot = match new_day {
+            let recorded = touched.iter().try_for_each(|(id, before)| {
+                let changes = history::changes(before.as_ref(), tenant.specs().get(id));
+                if changes.is_empty() {
+                    return Ok(());
+                }
+                let entry = Entry {
+                    version: history::VERSION,
+                    seq,
+                    time,
+                    actor,
+                    spec: *id,
+                    changes,
+                };
+                record(&saving, &entry)
+            });
+            let snapshot = recorded.and_then(|()| match new_day {
                 true => insert_snapshot(&saving, seq, tenant),
                 false => Ok(()),
-            };
+            });
             snapshot.and_then(|()| Ok(saving.commit()?))
         };
         if let Err(error) = saved {
@@ -225,6 +255,53 @@ impl Store {
         Ok(updates)
     }
 
+    /// A spec's history, oldest first, as written
+    pub fn spec_history(&self, spec: &ShortId) -> PlinkoResult<Vec<history::Stored>> {
+        let db = self.db();
+        let mut query =
+            db.prepare("SELECT entry, hash FROM spec_history WHERE spec = ?1 ORDER BY id")?;
+        let rows = query.query_map(params![spec.as_str()], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (bytes, hash) = row?;
+            found.push(history::Stored {
+                entry: codec::decode(&bytes)?,
+                hash,
+            });
+        }
+        Ok(found)
+    }
+
+    /// The hash of the newest entry of every spec's history, which vouches for all before it
+    pub fn history_head(&self) -> PlinkoResult<Vec<u8>> {
+        last_hash(&self.db())
+    }
+
+    /// Whether every entry of the history still hashes to what the next one chains from,
+    /// giving the first that does not
+    pub fn verify_history(&self) -> PlinkoResult<Result<(), u64>> {
+        let db = self.db();
+        let mut query = db.prepare("SELECT id, entry, hash FROM spec_history ORDER BY id")?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, u64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        let mut last = Vec::new();
+        for row in rows {
+            let (id, bytes, hash) = row?;
+            if chained(&last, &bytes) != hash {
+                return Ok(Err(id));
+            }
+            last = hash;
+        }
+        Ok(Ok(()))
+    }
+
     /// The update the newest snapshot is as of
     pub fn last_snapshot(&self) -> PlinkoResult<u64> {
         let seq: Option<u64> =
@@ -236,6 +313,40 @@ impl Store {
     pub fn snapshot(&self, seq: u64, tenant: &Tenant) -> PlinkoResult<()> {
         insert_snapshot(&self.db(), seq, tenant)
     }
+}
+// }}}
+
+// history {{{
+/// The hash of an entry's bytes after the one before, so changing or taking out any breaks those
+/// after it
+fn chained(last: &[u8], bytes: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(last);
+    hasher.update(bytes);
+    hasher.finalize().to_vec()
+}
+
+fn last_hash(db: &Connection) -> PlinkoResult<Vec<u8>> {
+    let hash = db
+        .query_row(
+            "SELECT hash FROM spec_history ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()?;
+    Ok(hash.unwrap_or_default())
+}
+
+/// Written once and never rewritten: the bytes are kept as they were hashed
+fn record(db: &Connection, entry: &Entry) -> PlinkoResult<()> {
+    let bytes = codec::encode(entry)?;
+    let hash = chained(&last_hash(db)?, &bytes);
+    db.execute(
+        "INSERT INTO spec_history (seq, spec, version, entry, hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![entry.seq, entry.spec.as_str(), entry.version, bytes, hash],
+    )?;
+    Ok(())
 }
 // }}}
 
@@ -253,6 +364,79 @@ fn insert_snapshot(db: &Connection, seq: u64, tenant: &Tenant) -> PlinkoResult<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_or_taking_out_an_entry_of_the_history_breaks_the_chain() {
+        use crate::{
+            common::short_id::ShortId,
+            multitenancy::tenant_update::TenantUpdateType,
+            requirements::{
+                spec::Access,
+                update::{NewSpec, SpecTenantUpdate, SpecUpdate},
+            },
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+        let mut tenant = Tenant::new(ShortId::new(), "Tenant".to_string(), today);
+        let root = *tenant.users().keys().next().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        store.create(&tenant).unwrap();
+        let time = chrono::DateTime::from_timestamp(978307200, 0).unwrap();
+        let new = NewSpec {
+            id: ShortId::new(),
+            name: "Spec".to_string(),
+            access: Access::Private,
+        };
+        let add = TenantUpdateType::Spec(SpecTenantUpdate::Add(new));
+        let staged = tenant.stage(time, root, add);
+        let mut seq = store.commit(&mut tenant, 0, staged).unwrap();
+        let spec = *tenant.specs().keys().next().unwrap();
+        for name in ["One", "Two", "Three"] {
+            let rename = SpecUpdate::Rename(name.to_string());
+            let update = TenantUpdateType::Spec(SpecTenantUpdate::Update(spec, Box::new(rename)));
+            let staged = tenant.stage(time, root, update);
+            seq = store.commit(&mut tenant, seq, staged).unwrap();
+        }
+        assert_eq!(store.verify_history().unwrap(), Ok(()));
+        let entries = store.spec_history(&spec).unwrap();
+        // an entry's bytes changed
+        let mut forged = entries[1].entry.clone();
+        forged.actor = uuid::Uuid::new_v4();
+        let bytes = codec::encode(&forged).unwrap();
+        let ids: Vec<u64> = {
+            let db = store.db();
+            let mut query = db
+                .prepare("SELECT id FROM spec_history ORDER BY id")
+                .unwrap();
+            query
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        store
+            .db()
+            .execute(
+                "UPDATE spec_history SET entry = ?1 WHERE id = ?2",
+                params![bytes, ids[1]],
+            )
+            .unwrap();
+        assert_eq!(store.verify_history().unwrap(), Err(ids[1]));
+        // put back, then one taken out
+        let bytes = codec::encode(&entries[1].entry).unwrap();
+        store
+            .db()
+            .execute(
+                "UPDATE spec_history SET entry = ?1 WHERE id = ?2",
+                params![bytes, ids[1]],
+            )
+            .unwrap();
+        assert_eq!(store.verify_history().unwrap(), Ok(()));
+        store
+            .db()
+            .execute("DELETE FROM spec_history WHERE id = ?1", params![ids[2]])
+            .unwrap();
+        assert_eq!(store.verify_history().unwrap(), Err(ids[3]));
+    }
 
     #[test]
     fn tenants_get_a_folder_under_data_and_names_cannot_leave_it() {

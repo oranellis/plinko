@@ -54,6 +54,7 @@ impl Entity<Tenant> for TenantLoginUser {
             .any(|p| p.recorded_in_use(Assignee::User(id)));
         last_admin
             || recorded
+            || tenant.last_spec_editor(&id)
             || tenant.plans.values().any(|p| p.users().contains_key(&id))
             || tenant.user_groups.values().any(|g| g.users().contains(&id))
     }
@@ -118,6 +119,7 @@ impl Entity<Tenant> for TenantUserGroup {
             .values()
             .any(|p| p.collection_in_use(|c| c.group == Some(id)) || p.groups().contains(&id))
             || tenant.user_groups.values().any(|g| g.parent() == Some(id))
+            || tenant.group_in_spec(&id)
     }
 }
 // }}}

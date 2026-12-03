@@ -293,7 +293,7 @@ pub fn ConfirmDelete(
 /// Return runs `run` while the window it is in is on top, unless a button in it has focus and
 /// takes return itself
 #[component]
-fn ReturnDoes(run: Callback<()>) -> impl IntoView {
+pub fn ReturnDoes(run: Callback<()>) -> impl IntoView {
     use wasm_bindgen::JsCast;
     let scope = crate::keyscope::current();
     window_listener("keydown", move |ev: web_sys::KeyboardEvent| {

@@ -24,8 +24,7 @@ use plinko::{
     },
     planner::{plan::Plan, plan_update::PlanUpdate},
     protocol::{
-        ClientMessage, Created, OUTDATED, Profile, Resume, ServerMessage, plans_digest,
-        socket_query,
+        ClientMessage, Created, OUTDATED, Profile, Resume, ServerMessage, seen_digest, socket_query,
     },
     scheduler::state::TenantVolatileState,
 };
@@ -297,8 +296,11 @@ impl Sync {
         }
         let user = self.me.with_untracked(|m| m.as_ref().map(|m| m.id))?;
         let plans = self.tenant.with_untracked(|t| {
-            let plans = t.as_ref()?.plans().keys().copied();
-            Some(plans_digest(plans))
+            let t = t.as_ref()?;
+            Some(seen_digest(
+                t.plans().keys().copied(),
+                t.specs().keys().copied(),
+            ))
         })?;
         // every update the client may see up to a schedule was sent before it
         let scheduled = self
@@ -363,6 +365,7 @@ impl Sync {
             }
             ServerMessage::Update { seq, update } => {
                 let plan = plan_of(&update.update_type);
+                let of_plans = shown_on_plans(&update.update_type);
                 let applied = self.tenant.try_update(|tenant| match tenant {
                     Some(tenant) => tenant.apply_update(update).is_ok(),
                     None => false,
@@ -371,7 +374,9 @@ impl Sync {
                     self.stale.set_value(true);
                     self.resync.set_value(true);
                 }
-                self.changed(plan);
+                if of_plans {
+                    self.changed(plan);
+                }
                 // a change of name or role is theirs to see at once
                 let me = self.me.with_untracked(|m| m.as_ref().map(|m| m.id));
                 if let Some(me) = me {
@@ -571,6 +576,17 @@ fn plan_of(update: &TenantUpdateType) -> Option<ShortId> {
         | TenantUpdateType::Favourite(plan, _) => Some(*plan),
         _ => None,
     }
+}
+// }}}
+
+/// Whether a plan can show what the update changes, which a spec's own does not
+fn shown_on_plans(update: &TenantUpdateType) -> bool {
+    !matches!(
+        update,
+        TenantUpdateType::Spec(_)
+            | TenantUpdateType::SpecFavourite(..)
+            | TenantUpdateType::Descriptor(..)
+    )
 }
 // }}}
 

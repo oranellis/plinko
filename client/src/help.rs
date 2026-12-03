@@ -19,6 +19,11 @@ use crate::{
     preferences::PREFERENCES_KEYS,
     rulecalendar::{HOURS_KEYS, WEEK_KEYS},
     settings::SETTINGS_KEYS,
+    spec::{
+        columns::{ADD_KEYS as SPEC_ADD_KEYS, LINK_KEYS, MOVE_KEYS, SPEC_KEYS, STATE_KEYS},
+        settings::SPEC_SETTINGS_KEYS,
+    },
+    specs::SPECS_KEYS,
     tenant::TENANT_KEYS,
     ui::{Modal, window_listener},
 };
@@ -123,6 +128,34 @@ const PAGES: &[Page] = &[
                 ),
             ],
         )],
+    ),
+    (
+        "Requirements",
+        &[
+            (
+                "The specs",
+                &[(None, "On the page", &[Keys::Table(&SPECS_KEYS)])],
+            ),
+            (
+                "A spec",
+                &[
+                    (None, "In the columns", &[Keys::Table(&SPEC_KEYS)]),
+                    (None, "After a, to add", &[Keys::Table(&SPEC_ADD_KEYS)]),
+                    (
+                        None,
+                        "After s, to set the state",
+                        &[Keys::Table(&STATE_KEYS)],
+                    ),
+                    (None, "Moving, after m", &[Keys::Table(&MOVE_KEYS)]),
+                    (
+                        None,
+                        "Picking links, after p or c",
+                        &[Keys::Table(&LINK_KEYS)],
+                    ),
+                    (None, "In its settings", &[Keys::Table(&SPEC_SETTINGS_KEYS)]),
+                ],
+            ),
+        ],
     ),
     (
         "Plan view",
@@ -320,6 +353,7 @@ fn page_of(route: Route) -> usize {
         Route::People => "People",
         Route::Preferences | Route::Tenant => "Settings",
         Route::Plans | Route::Plan(..) => "Plan view",
+        Route::Specs | Route::Spec(..) => "Requirements",
     };
     PAGES.iter().position(|(t, _)| *t == title).unwrap_or(0)
 }
