@@ -9,12 +9,14 @@ use crate::{
     ui::use_sync,
 };
 
+pub mod blocks;
 pub mod card;
 pub mod columns;
 pub mod complete;
 pub mod markdown;
 pub mod rows;
 pub mod settings;
+pub mod work;
 // }}}
 
 // SpecPage {{{

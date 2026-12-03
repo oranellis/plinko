@@ -9,6 +9,7 @@ use crate::{
         short_id::ShortId,
     },
     helpers::double_option,
+    requirements::block::{self, Block},
     requirements::spec::{
         Access, Group, Level, Member, Overrides, Place, Requirement, Rules, Spec, State, Who,
     },
@@ -59,6 +60,8 @@ pub enum SpecUpdate {
         to: Place,
         after: Option<Member>,
     },
+    /// What shows a requirement complete, which changes at once
+    Evidence(Uuid, Vec<Block>),
     /// Completes, drops or reopens a requirement
     State(Uuid, State),
     /// Pins a descriptor of people for the whole spec, or unpins it
@@ -136,6 +139,8 @@ pub struct RequirementPatch {
     )]
     pub owner: Option<Option<Uuid>>,
     pub links: Option<Vec<Member>>,
+    #[serde(default)]
+    pub info: Option<Vec<Block>>,
 }
 
 // identified {{{
@@ -304,6 +309,14 @@ impl Spec {
                     .state = state;
                 Ok(())
             }
+            SpecUpdate::Evidence(id, blocks) => {
+                block::check(&blocks, MAX_DOCUMENT)?;
+                self.requirements
+                    .get_mut(&id)
+                    .ok_or(PlinkoError::ItemDoesNotExist(id))?
+                    .evidence = blocks;
+                Ok(())
+            }
             SpecUpdate::Pin(descriptor, pinned) => {
                 let descriptor = named(&descriptor, "a descriptor", MAX_DESCRIPTOR)?;
                 match pinned {
@@ -469,6 +482,8 @@ impl Spec {
                     owner: None,
                     state: State::Open,
                     links: Vec::new(),
+                    info: Vec::new(),
+                    evidence: Vec::new(),
                 };
                 self.requirements.insert(new.id, requirement);
                 self.insert_member(Member::Requirement(new.id), new.place, new.after);
@@ -481,6 +496,9 @@ impl Spec {
                 }
                 if let Some(document) = &patch.document {
                     at_most(document, "a document", MAX_DOCUMENT)?;
+                }
+                if let Some(info) = &patch.info {
+                    block::check(info, MAX_DOCUMENT)?;
                 }
                 let found = self
                     .requirements
@@ -497,6 +515,9 @@ impl Spec {
                 }
                 if let Some(links) = patch.links {
                     found.links = links;
+                }
+                if let Some(info) = patch.info {
+                    found.info = info;
                 }
                 self.check_links(id)
             }

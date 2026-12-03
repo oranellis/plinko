@@ -320,5 +320,26 @@ await r.keyboard.press("h"); await sleep(300);
 const rightKeys = await r.evaluate(() => [...document.querySelectorAll(".reqcol.down .reqkey")].map((k) => k.textContent).join());
 expect(rightKeys === "SYS-1", "moving up a level keeps it selected, and its parent's children show on the right");
 
+// a selected requirement's document is written a block at a time, and completing it lists the
+// plan work that shows it done, with how that work stands
+await r.keyboard.press("Escape"); await sleep(200);
+// a click highlights a row, and a click on the highlighted one opens it
+for (let i = 0; i < 2 && !(await r.$(".reqdetails")); i++) {
+  await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
+}
+await r.evaluate(() => document.querySelector(".reqdetails .docadd").click()); await r.waitForSelector(".docarea");
+await r.keyboard.type("It must **work** at night");
+await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keyboard.up("Control"); await sleep(800);
+expect(await r.evaluate(() => document.querySelector(".reqdetails .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
+await r.evaluate(() => document.activeElement?.blur()); await r.keyboard.press("s"); await r.keyboard.press("c");
+await r.waitForSelector(".completewindow");
+await r.evaluate(() => document.querySelector(".completewindow .addblock button").click()); await sleep(100);
+await r.evaluate(() => [...document.querySelectorAll(".completewindow .blockmenu button")].find((b) => b.textContent === "Plan Work").click()); await sleep(600);
+await r.evaluate(() => [...document.querySelectorAll(".completewindow button.picker")].find((b) => b.textContent.includes("item of a plan")).click());
+await r.waitForSelector(".popover input.search"); await r.keyboard.type("Design"); await r.keyboard.press("Enter"); await sleep(800);
+expect(await r.evaluate(() => /Design v2.*Not started/s.test(document.querySelector(".completewindow .worklist")?.innerText ?? "")), "plan work added to what shows it complete shows how it stands");
+await click(r, "Complete"); await sleep(800);
+expect(await r.evaluate(() => !document.querySelector(".completewindow") && !!document.querySelector(".reqcol.centre .reqrow.done")), "complete marks it done at once");
+
 console.log("errors:", errors);
 await browser.close();

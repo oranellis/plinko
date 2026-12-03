@@ -1015,3 +1015,56 @@ ul.results button.at { background: var(--raised); }
 .specsettings > section > button, .specsettings .row > button { justify-self: start; }
 .colhint { padding: 12px; font-size: 12px; color: var(--faint); }
 @media (max-width: 640px) { .reqcol.up .colhead .small, .reqcol.down .colhead .small { display: none; } }
+
+/* a requirement's details, blocks and documents */
+.satisfied { font-size: 12px; color: var(--faint); opacity: .35; }
+.satisfied.on { color: var(--ok); opacity: 1; }
+.reqdetails .reqfacts { display: flex; gap: 10px; align-items: center; }
+.reqdetails .picker { min-width: 200px; }
+.reqblocks { display: grid; gap: 8px; }
+.reqblocks .addblock { justify-self: start; }
+.reqblocks .blockmenu { left: 0; right: auto; }
+.reqblock { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: grid; gap: 6px; }
+.reqblock > header { display: flex; gap: 6px; align-items: center; }
+.blockname { flex: 1; background: none; border-color: transparent; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); min-height: 26px; padding: 2px 6px; }
+.blockname:hover:not([readonly]), .blockname:focus { border-color: var(--line); }
+.blockrows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.blockrows li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.blockrows li input { flex: 1; min-width: 120px; min-height: 28px; padding: 3px 8px; }
+.worklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.worklist li { display: flex; gap: 8px; align-items: center; }
+.worklist li a { color: var(--text); }
+.workdot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+.worklist li.done .workdot { background: var(--ok); border-color: var(--ok); }
+.workstatus { margin-left: auto; color: var(--muted); font-size: 12px; }
+.muted { color: var(--muted); }
+.doceditor { display: grid; gap: 4px; }
+.doctools { display: flex; gap: 2px; align-items: center; min-height: 26px; }
+.doctools button { min-height: 24px; padding: 2px 8px; font-size: 12px; }
+.doctools button.on { background: var(--raised); color: var(--title); }
+.doctools .spacer { flex: 1; }
+.docblocks { display: grid; gap: 2px; }
+.docblock { border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; font-size: 13px; line-height: 1.5; }
+.doceditor:not(.readonly) .docblock:hover { border-color: var(--line); cursor: text; }
+.docblock > :first-child { margin-top: 0; }
+.docblock > :last-child { margin-bottom: 0; }
+.docblock h1, .docblock h2, .docblock h3 { font-size: 15px; color: var(--title); }
+.docblock table, .markdown table { border-collapse: collapse; }
+.docblock td, .docblock th { border: 1px solid var(--line); padding: 3px 8px; }
+.docblock blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.docblock code { background: var(--raised); padding: 0 4px; border-radius: 3px; }
+.docarea { min-height: 60px; font-size: 13px; font-family: ui-monospace, monospace; }
+.docraw { min-height: 160px; font-size: 13px; font-family: ui-monospace, monospace; }
+.docgrid { border-collapse: collapse; }
+.docgrid td { padding: 1px; }
+.docgrid input { min-height: 28px; padding: 3px 6px; width: 100%; }
+.docgrid input.head { font-weight: 600; }
+.docadd { justify-self: start; font-size: 12px; color: var(--faint); }
+.completewindow { display: grid; gap: 10px; }
+.completewindow h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
+.reqlisted ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.reqlisted a { color: var(--text); text-decoration: none; }
+.reqlisted a:hover { color: var(--accent-hover); }
+.completewindow { align-content: start; }
+.completewindow .choices { display: flex; justify-content: flex-end; gap: 8px; height: auto; }
+.completewindow .choices button { flex: none; height: auto; }

@@ -1318,6 +1318,25 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             .unwrap_or_default(),
                         many => format!("{} items", many.len()),
                     };
+                    // what lists them loses them; groups pass it on, but only the item itself is listed
+                    let listed: usize = sync.tenant.with_untracked(|t| {
+                        let Some(t) = t.as_ref() else { return 0 };
+                        let mut keys: Vec<String> = nodes
+                            .iter()
+                            .filter_map(|n| owner(*n).map(|plan| (plan, n.id())))
+                            .flat_map(|(plan, id)| crate::spec::work::listing(t, plan, id))
+                            .filter(|l| l.through.is_none())
+                            .map(|l| l.key)
+                            .collect();
+                        keys.sort();
+                        keys.dedup();
+                        keys.len()
+                    });
+                    let name = match listed {
+                        0 => name,
+                        1 => format!("{name}, which a requirement lists"),
+                        n => format!("{name}, which {n} requirements list"),
+                    };
                     view! {
                         <crate::ui::ConfirmDelete what=name on_delete=delete on_keep=Callback::new(move |()| deleting.set(None)) />
                     }

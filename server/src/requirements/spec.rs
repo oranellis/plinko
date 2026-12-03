@@ -8,6 +8,7 @@ use crate::common::{
     error::{PlinkoError, PlinkoResult},
     short_id::ShortId,
 };
+use crate::requirements::block::Block;
 // }}}
 
 /// A collection of requirements: its levels in order, and what is in them
@@ -167,6 +168,12 @@ pub struct Requirement {
     /// What it links down to, on lower levels
     #[serde(default)]
     pub(crate) links: Vec<Member>,
+    /// Its information, beyond the statement and document
+    #[serde(default)]
+    pub(crate) info: Vec<Block>,
+    /// What shows it complete, which changes at once, outside of any edit target
+    #[serde(default)]
+    pub(crate) evidence: Vec<Block>,
 }
 
 /// Whether a requirement is done with
@@ -330,11 +337,106 @@ impl Requirement {
     pub fn links(&self) -> &[Member] {
         &self.links
     }
+
+    pub fn info(&self) -> &[Block] {
+        &self.info
+    }
+
+    pub fn evidence(&self) -> &[Block] {
+        &self.evidence
+    }
 }
 // }}}
 
+/// Whether a requirement is satisfied by its rule, and how many of what it links down to are
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Satisfaction {
+    pub satisfied: bool,
+    /// Satisfied, of all it links down to, leaving out what is dropped
+    pub below: (usize, usize),
+    pub rule: Rule,
+}
+
 // impl Spec {{{
 impl Spec {
+    /// All the plan work its requirements list, in their information and evidence
+    pub fn work(&self) -> impl Iterator<Item = crate::requirements::block::Work> + '_ {
+        self.requirements.values().flat_map(|r| {
+            crate::requirements::block::work(&r.info)
+                .chain(crate::requirements::block::work(&r.evidence))
+                .collect::<Vec<_>>()
+        })
+    }
+
+    /// The rule a requirement is satisfied by: its nearest group's own, or else its level's
+    pub fn rule_of(&self, requirement: Uuid) -> Rule {
+        let Some(place) = self.requirements.get(&requirement).map(|r| r.place) else {
+            return Rule::default();
+        };
+        self.groups_around(place)
+            .iter()
+            .find_map(|g| self.groups.get(g)?.rules.satisfaction)
+            .or_else(|| self.level(place.level).map(|l| l.rules.satisfaction))
+            .unwrap_or_default()
+    }
+
+    /// The requirements a requirement's links reach: each one linked, and all in each group
+    pub fn reached(&self, requirement: Uuid) -> Vec<Uuid> {
+        let mut found = Vec::new();
+        let links = self
+            .requirements
+            .get(&requirement)
+            .map(|r| r.links.as_slice());
+        for link in links.unwrap_or_default() {
+            match link {
+                Member::Requirement(id) => found.push(*id),
+                Member::Group(group) => found.extend(self.requirements_in(*group)),
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// Whether each requirement is satisfied. Links point down, so the lowest level is worked out
+    /// first and each level above reads the one below.
+    pub fn satisfaction(&self) -> HashMap<Uuid, Satisfaction> {
+        let mut done: HashMap<Uuid, Satisfaction> = HashMap::new();
+        let mut order: Vec<&Requirement> = self.requirements.values().collect();
+        order.sort_by_key(|r| std::cmp::Reverse(self.depth(r.place.level).unwrap_or(0)));
+        for requirement in order {
+            let rule = self.rule_of(requirement.id);
+            let below: Vec<bool> = self
+                .reached(requirement.id)
+                .into_iter()
+                .filter(|id| {
+                    self.requirements
+                        .get(id)
+                        .is_some_and(|r| r.state != State::Dropped)
+                })
+                .map(|id| done.get(&id).is_some_and(|s| s.satisfied))
+                .collect();
+            let all_below = below.iter().all(|s| *s);
+            let own = requirement.state == State::Completed;
+            let satisfied = match rule {
+                Rule::Own => own,
+                Rule::Below if below.is_empty() => own,
+                Rule::Below => all_below,
+                Rule::Both => own && all_below,
+            };
+            let count = below.iter().filter(|s| **s).count();
+            done.insert(
+                requirement.id,
+                Satisfaction {
+                    satisfied,
+                    below: (count, below.len()),
+                    rule,
+                },
+            );
+        }
+        done
+    }
+
     pub fn new(id: ShortId, name: String, access: Access) -> Self {
         Self {
             id,

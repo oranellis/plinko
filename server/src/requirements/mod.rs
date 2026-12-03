@@ -2,6 +2,7 @@
 //! requirements, and requirements link down to those of lower levels. See `docs/requirements.md`.
 
 pub mod access;
+pub mod block;
 pub mod history;
 pub mod spec;
 pub mod update;

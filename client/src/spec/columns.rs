@@ -74,6 +74,9 @@ pub struct Cols {
     pub spec: ShortId,
     sync: Sync,
     pub data: Memo<Option<Spec>>,
+    /// Whether each requirement is satisfied
+    pub satisfaction:
+        Memo<std::collections::HashMap<Uuid, plinko::requirements::spec::Satisfaction>>,
     /// The level in the middle
     pub centre: RwSignal<Option<Uuid>>,
     pub highlight: RwSignal<Option<Stop>>,
@@ -115,10 +118,14 @@ impl Cols {
                 .map(|r| r.place().level)
                 .or_else(|| d.levels().first().map(|l| l.id()))
         });
+        let satisfaction = Memo::new(move |_| {
+            data.with(|d| d.as_ref().map(Spec::satisfaction).unwrap_or_default())
+        });
         Self {
             spec,
             sync,
             data,
+            satisfaction,
             centre: RwSignal::new(start),
             highlight: RwSignal::new(selected.map(Stop::Requirement)),
             selected: RwSignal::new(selected.map(Member::Requirement)),
@@ -1825,12 +1832,14 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                     }></span>
                     <span class="reqkey">{key}</span>
                     <span class="reqstatement">{statement}</span>
-                    <span class="reqcounts" title="Links up, and down">
+                    <span class="reqcounts" title="Parents; and children satisfied, of all it links down to">
                         {move || {
-                            let (up, down) = counts.get();
-                            format!("↑{up} ↓{down}")
+                            let (up, _) = counts.get();
+                            let (done, all) = c.satisfaction.with(|s| s.get(&id).map(|s| s.below)).unwrap_or_default();
+                            format!("↑{up} ↓{done}/{all}")
                         }}
                     </span>
+                    <span class="satisfied" class:on=move || c.satisfaction.with(|s| s.get(&id).is_some_and(|s| s.satisfied)) title="Satisfied by its rule">"✓"</span>
                 </div>
                 <Show when=move || side == Side::Centre && selected()>
                     <crate::spec::card::Details id=id />

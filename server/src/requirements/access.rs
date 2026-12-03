@@ -13,6 +13,7 @@ use crate::{
     },
     multitenancy::{tenant::Tenant, user::Role},
     requirements::{
+        block::{self, Block, BlockKind},
         spec::{Access, Bin, Member, Place, Spec, Who},
         update::{NewSpec, Scope, SpecTenantUpdate, SpecUpdate},
     },
@@ -185,7 +186,9 @@ impl Tenant {
             SpecUpdate::Requirement(Crud::Update(patch)) => member(Member::Requirement(patch.id)),
             SpecUpdate::Requirement(Crud::Remove(id)) => around(Member::Requirement(*id)),
             SpecUpdate::Move { items, to, .. } => place(*to) && items.iter().all(|m| around(*m)),
-            SpecUpdate::State(id, _) => member(Member::Requirement(*id)),
+            SpecUpdate::State(id, _) | SpecUpdate::Evidence(id, _) => {
+                member(Member::Requirement(*id))
+            }
         }
     }
 
@@ -222,17 +225,40 @@ impl Tenant {
                     false => Ok(()),
                 }
             }
-            SpecUpdate::Requirement(Crud::Update(patch)) => match patch.owner {
-                Some(Some(owner)) if !self.sees_spec(spec, &owner) => {
-                    Err("only someone who sees the spec owns a requirement".into())
+            SpecUpdate::Requirement(Crud::Update(patch)) => {
+                if let Some(Some(owner)) = patch.owner
+                    && !self.sees_spec(spec, &owner)
+                {
+                    return Err("only someone who sees the spec owns a requirement".into());
                 }
-                _ => Ok(()),
-            },
+                match &patch.info {
+                    Some(info) => self.check_blocks(spec, info),
+                    None => Ok(()),
+                }
+            }
+            SpecUpdate::Evidence(_, blocks) => self.check_blocks(spec, blocks),
             _ => Ok(()),
         }
     }
 
     /// Someone who no longer sees a spec leaves its bins and is swapped for a placeholder
+    /// People in blocks see the spec, and work in them is in a plan that has it
+    fn check_blocks(&self, spec: &Spec, blocks: &[Block]) -> PlinkoResult<()> {
+        if block::people(blocks).any(|p| !self.sees_spec(spec, &p)) {
+            return Err("only someone who sees the spec is listed on it".into());
+        }
+        for work in block::work(blocks) {
+            let found = self
+                .plans()
+                .get(&work.plan)
+                .is_some_and(|plan| plan.node(&work.node).is_some());
+            if !found {
+                return Err(PlinkoError::ItemDoesNotExist(work.node));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn tidy_spec(&mut self, id: &ShortId) {
         let Some(spec) = self.specs.get(id) else {
             return;
@@ -275,6 +301,18 @@ impl Tenant {
         for requirement in spec.requirements.values_mut() {
             if requirement.owner.is_some_and(|o| !seeing.contains(&o)) {
                 requirement.owner = None;
+            }
+            // someone who no longer sees it leaves a placeholder in their place
+            for blocks in [&mut requirement.info, &mut requirement.evidence] {
+                for block in blocks.iter_mut() {
+                    if let BlockKind::People(people) = &mut block.kind {
+                        for person in people.iter_mut() {
+                            if person.who.is_some_and(|w| !seeing.contains(&w)) {
+                                person.who = None;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -321,7 +359,48 @@ impl Tenant {
                 all.sort();
                 all
             }
+            // taking out a plan's items takes them out of the work of requirements
+            T::Plan(update) => {
+                let plan = match update {
+                    crate::multitenancy::tenant_update::PlanTenantUpdate::Remove(id)
+                    | crate::multitenancy::tenant_update::PlanTenantUpdate::Update(id, _) => *id,
+                    _ => return Vec::new(),
+                };
+                let mut found: Vec<ShortId> = self
+                    .specs
+                    .values()
+                    .filter(|s| s.work().any(|w| w.plan == plan))
+                    .map(|s| s.id)
+                    .collect();
+                found.sort();
+                found
+            }
             _ => Vec::new(),
+        }
+    }
+
+    /// Takes work that is gone out of every requirement
+    pub(crate) fn tidy_work(&mut self) {
+        let plans = self.plans();
+        let gone: HashSet<crate::requirements::block::Work> = self
+            .specs
+            .values()
+            .flat_map(|s| s.work().collect::<Vec<_>>())
+            .filter(|w| plans.get(&w.plan).is_none_or(|p| p.node(&w.node).is_none()))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for spec in self.specs.values_mut() {
+            for requirement in spec.requirements.values_mut() {
+                for blocks in [&mut requirement.info, &mut requirement.evidence] {
+                    for block in blocks.iter_mut() {
+                        if let BlockKind::Work(work) = &mut block.kind {
+                            work.retain(|w| !gone.contains(w));
+                        }
+                    }
+                }
+            }
         }
     }
 }

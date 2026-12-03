@@ -157,6 +157,7 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
                     on:input=move |ev| description.set(event_target_value(&ev))
                     on:change=move |_| describe()
                 ></textarea>
+                <Requirements plan=plan node=node />
                 <For each=move || state.get().map(|s| s.1).unwrap_or_default() key=|b| *b.id() children=move |block| {
                     let id = *block.id();
                     let content = Signal::derive(move || {
@@ -169,6 +170,46 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
                 } />
             </div>
         </Modal>
+    }
+}
+// }}}
+
+// Requirements {{{
+/// The requirements that list the item, or a group it is in: always there while any do, and
+/// changed only from the requirements' side
+#[component]
+fn Requirements(plan: ShortId, node: PlanNode) -> impl IntoView {
+    let sync = use_sync();
+    let listed = Memo::new(move |_| {
+        sync.tenant
+            .with(|t| {
+                t.as_ref()
+                    .map(|t| crate::spec::work::listing(t, plan, node.id()))
+            })
+            .unwrap_or_default()
+    });
+    view! {
+        <Show when=move || listed.with(|l| !l.is_empty())>
+            <section class="block reqlisted">
+                <header><span class="blocktitle">"Requirements"</span></header>
+                <ul>
+                    <For each=move || listed.get() key=|l| l.clone() children=move |l| {
+                        let href = crate::nav::Route::Spec(l.spec, crate::nav::SpecTab::Requirements, Some(l.requirement)).path();
+                        let note = match (&l.through, l.evidence) {
+                            (Some(group), _) => format!("through {group}"),
+                            (None, true) => "shows it complete".to_string(),
+                            (None, false) => String::new(),
+                        };
+                        view! {
+                            <li>
+                                <a href=href><span class="reqkey">{l.key.clone()}</span>" "{l.statement.clone()}</a>
+                                <span class="small">{note}</span>
+                            </li>
+                        }
+                    } />
+                </ul>
+            </section>
+        </Show>
     }
 }
 // }}}

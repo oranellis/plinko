@@ -33,7 +33,7 @@ use crate::{
 
 // constants {{{
 /// (status, label, icon, colour), in the order they are listed
-const STATUSES: [(Status, &str, IconKind, &str); 5] = [
+pub(crate) const STATUSES: [(Status, &str, IconKind, &str); 5] = [
     (
         Status::NotStarted,
         "Not started",

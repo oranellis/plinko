@@ -306,7 +306,11 @@ impl Tenant {
                 self.today = day;
                 Ok(())
             }
-            TenantUpdateType::Plan(update) => self.plan_update(u.actor, is_admin, update),
+            TenantUpdateType::Plan(update) => {
+                self.plan_update(u.actor, is_admin, update)?;
+                self.tidy_work();
+                Ok(())
+            }
             TenantUpdateType::Rename(name) => {
                 allow(is_admin, u.actor)?;
                 let name = name.trim();

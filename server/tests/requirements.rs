@@ -2,15 +2,20 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use plinko::{
     common::{crud::Crud, error::PlinkoResult, short_id::ShortId},
+    multitenancy::tenant_update::PlanTenantUpdate,
     multitenancy::{
         tenant::Tenant,
         tenant_update::{TenantUpdate, TenantUpdateType},
         user::{NewTenantLoginUser, Role},
         user_group::NewTenantUserGroup,
     },
+    planner::{
+        items::parent::Parent, items::task::NewTask, plan::NewPlan, plan_update::PlanUpdate,
+    },
     requirements::{
+        block::{Block, BlockKind, Person, WebLink, Work},
         history::{Kind, Op},
-        spec::{Access, Member, Place, State, Who},
+        spec::{Access, Member, Overrides, Place, Rule, Rules, State, Who},
         update::{
             GroupPatch, LevelPatch, NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch,
             Scope, SpecTenantUpdate, SpecUpdate,
@@ -633,5 +638,164 @@ fn every_change_to_a_spec_is_recorded_field_by_field_and_chained() {
     );
     assert_eq!(store.verify_history().unwrap(), Ok(()));
     assert_eq!(store.history_head().unwrap(), history[2].hash);
+}
+// }}}
+
+// blocks and satisfaction {{{
+fn people(who: Option<Uuid>) -> Block {
+    Block {
+        id: Uuid::new_v4(),
+        name: "People".to_string(),
+        kind: BlockKind::People(vec![Person {
+            who,
+            descriptor: "Responsible".to_string(),
+        }]),
+    }
+}
+
+fn info(w: &mut World, id: Uuid, blocks: Vec<Block>) -> PlinkoResult<()> {
+    let patch = RequirementPatch {
+        id,
+        info: Some(blocks),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Requirement(Crud::Update(patch)))
+}
+
+#[test]
+fn a_requirement_is_satisfied_by_its_own_rule_or_its_group_s() {
+    let mut w = World::new();
+    let top = w.level("Mission", "MIS");
+    let low = w.level("System", "SYS");
+    let group = w.group(low, None, "Mobility");
+    let parent = w.requirement(top, None, "Cross the crater");
+    let a = w.requirement(low, Some(group), "Climb");
+    let b = w.requirement(low, Some(group), "Turn");
+    let dropped = w.requirement(low, None, "Hover");
+    w.link(
+        parent,
+        vec![Member::Group(group), Member::Requirement(dropped)],
+    )
+    .unwrap();
+    w.send(w.root, SpecUpdate::State(dropped, State::Dropped))
+        .unwrap();
+    let of = |w: &World, id| w.tenant.specs()[&w.spec].satisfaction()[&id];
+    // by default only its own state counts, but what is below shows, leaving out what is dropped
+    assert!(!of(&w, parent).satisfied);
+    assert_eq!(of(&w, parent).below, (0, 2));
+    w.send(w.root, SpecUpdate::State(a, State::Completed))
+        .unwrap();
+    assert_eq!(of(&w, parent).below, (1, 2));
+    // by what is below
+    let rules = |satisfaction| LevelPatch {
+        id: top,
+        rules: Some(Rules {
+            satisfaction,
+            lock_baselined: false,
+        }),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Level(Crud::Update(rules(Rule::Below))))
+        .unwrap();
+    assert!(!of(&w, parent).satisfied);
+    w.send(w.root, SpecUpdate::State(b, State::Completed))
+        .unwrap();
+    assert!(of(&w, parent).satisfied);
+    // by both, and then by a group's own rule
+    w.send(w.root, SpecUpdate::Level(Crud::Update(rules(Rule::Both))))
+        .unwrap();
+    assert!(!of(&w, parent).satisfied);
+    let own = GroupPatch {
+        id: group,
+        rules: Some(Overrides {
+            satisfaction: Some(Rule::Both),
+            lock_baselined: None,
+        }),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Group(Crud::Update(own)))
+        .unwrap();
+    assert_eq!(of(&w, a).rule, Rule::Both);
+    // nothing below, so its own completion is what counts
+    assert!(of(&w, a).satisfied);
+}
+
+#[test]
+fn blocks_list_only_who_sees_the_spec_and_they_become_placeholders_when_they_stop() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let id = w.requirement(level, None, "Cross the crater");
+    let member = w.user(Role::Member);
+    assert!(info(&mut w, id, vec![people(Some(member))]).is_err());
+    w.bin(Scope::Spec, false, Who::User(member), true).unwrap();
+    info(&mut w, id, vec![people(Some(member))]).unwrap();
+    // evidence is set by itself
+    w.send(w.root, SpecUpdate::Evidence(id, vec![people(Some(member))]))
+        .unwrap();
+    w.bin(Scope::Spec, false, Who::User(member), false).unwrap();
+    let requirement = &w.tenant.specs()[&w.spec].requirements()[&id];
+    for blocks in [requirement.info(), requirement.evidence()] {
+        let BlockKind::People(people) = &blocks[0].kind else {
+            panic!("a list of people");
+        };
+        assert_eq!(people[0].who, None);
+    }
+    // a link goes to the web
+    let link = Block {
+        id: Uuid::new_v4(),
+        name: "Links".to_string(),
+        kind: BlockKind::Links(vec![WebLink {
+            label: "Drawing".to_string(),
+            url: "javascript:alert(1)".to_string(),
+        }]),
+    };
+    assert!(info(&mut w, id, vec![link]).is_err());
+}
+
+#[test]
+fn work_must_be_in_a_plan_and_goes_when_its_item_does() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let id = w.requirement(level, None, "Cross the crater");
+    let plan = ShortId::new();
+    let new = NewPlan {
+        public: false,
+        id: plan,
+        name: "Build".to_string(),
+    };
+    apply(
+        &mut w.tenant,
+        w.root,
+        TenantUpdateType::Plan(PlanTenantUpdate::Add(new)),
+    )
+    .unwrap();
+    let task = Uuid::new_v4();
+    let new = NewTask {
+        id: task,
+        name: "Wheels".to_string(),
+        parent: Parent::Plan,
+    };
+    let in_plan = |update| TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)));
+    apply(
+        &mut w.tenant,
+        w.root,
+        in_plan(PlanUpdate::Task(Crud::Add(new))),
+    )
+    .unwrap();
+    let work = |node| Block {
+        id: Uuid::new_v4(),
+        name: "Work".to_string(),
+        kind: BlockKind::Work(vec![Work { plan, node }]),
+    };
+    assert!(info(&mut w, id, vec![work(Uuid::new_v4())]).is_err());
+    info(&mut w, id, vec![work(task)]).unwrap();
+    assert_eq!(w.tenant.specs()[&w.spec].work().count(), 1);
+    apply(
+        &mut w.tenant,
+        w.root,
+        in_plan(PlanUpdate::Task(Crud::Remove(task))),
+    )
+    .unwrap();
+    assert_eq!(w.tenant.specs()[&w.spec].work().count(), 0);
 }
 // }}}
