@@ -553,6 +553,28 @@ impl Lowering<'_> {
                 .actual_workers()
                 .get(&allocation.id)
                 .filter(|_| started);
+            // everyone who matches is a slot of their own, named for them so hints tell them
+            // apart, and with an id of its own that no record of workers keeps
+            if let (None, Worker::Collection(c)) = (recorded, &worker)
+                && c.everyone
+            {
+                let people = self.eligible(&worker);
+                if people.is_empty() {
+                    return Err(UnscheduledReason::NoEligibleWorkers);
+                }
+                for person in people {
+                    let Some(row) = self.row(Assignee::User(person)) else {
+                        continue;
+                    };
+                    slots.push(Slot {
+                        id: Uuid::from_u128(allocation.id.as_u128() ^ person.as_u128()),
+                        worker: Worker::User(person),
+                        hours: allocation.hours.get(),
+                        candidates: vec![row],
+                    });
+                }
+                continue;
+            }
             let candidates: Vec<RowId> = match (recorded, &worker) {
                 (Some(who), _) => self.row(*who).into_iter().collect(),
                 (None, Worker::User(user)) => self.row(Assignee::User(*user)).into_iter().collect(),

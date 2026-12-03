@@ -241,6 +241,10 @@ await k.keyboard.press("o"); await sleep(400);
 const picking = !!(await k.$(".popover input.search"));
 await k.keyboard.press("Escape"); await sleep(300);
 expect(collecting && picking && (await workers()).at(-1) === "Placeholder", "l and o open the collection window and the person list, and giving up leaves the placeholder");
+await k.keyboard.press("l"); await k.waitForSelector(".collectwin");
+await k.evaluate(() => [...document.querySelectorAll(".collectwho .segmented button")].find((b) => b.textContent === "Everyone who matches").click()); await sleep(200);
+await k.evaluate(() => [...document.querySelectorAll(".collectwin .choicebar button")].find((b) => b.textContent === "Use").click()); await sleep(400);
+expect((await workers()).at(-1) === "All of Everyone", "a collection can ask for everyone who matches rather than one of them");
 await k.keyboard.press("Escape"); await sleep(200); await k.keyboard.press("Enter"); await sleep(800);
 
 // groups: a plan takes in a group's people, who leave and join by name while it does, and taking

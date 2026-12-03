@@ -1697,3 +1697,31 @@ fn a_past_date_on_a_milestone_holds_nothing_back() {
     assert_eq!(span(&state, next), (d(3), d(4)));
 }
 // }}}
+
+// everyone_who_matches_works_the_task {{{
+#[test]
+fn everyone_who_matches_works_the_task() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.user(), world.user(), world.user());
+    let builders = world.tag(&[alice, bob]);
+    let all = Worker::Collection(Collection::new(None, [builders]).everyone(true));
+    let task = world.task(2, &[(all.clone(), 4)], &[]);
+    let state = world.solve();
+    assert_eq!(span(&state, task), (d(1), d(3)));
+    for who in [alice, bob] {
+        assert_eq!(days_of(&state, task, who), [(d(1), 4), (d(2), 4)]);
+    }
+    assert!(
+        !state.tasks[&task]
+            .assignments
+            .contains_key(&Assignee::User(carol))
+    );
+    // one of them named as well leaves too few people
+    let plan = world.tenant.plans()[&world.plan].clone();
+    assert!(world.tenant.staffable(&plan, [&all]));
+    assert!(!world.tenant.staffable(&plan, [&all, &user(alice)]));
+    let nobody = world.tag(&[]);
+    let none = Worker::Collection(Collection::new(None, [nobody]).everyone(true));
+    assert!(!world.tenant.staffable(&plan, [&none]));
+}
+// }}}

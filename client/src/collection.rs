@@ -82,6 +82,7 @@ pub fn CollectionWindow(
 ) -> impl IntoView {
     let sync = use_sync();
     let group = RwSignal::new(start.as_ref().and_then(|c| c.group));
+    let everyone = RwSignal::new(start.as_ref().is_some_and(|c| c.everyone));
     let tags = RwSignal::new(start.map(|c| c.tags).unwrap_or_default());
     let tag_box = NodeRef::<html::Input>::new();
     let group_box = NodeRef::<html::Input>::new();
@@ -121,7 +122,8 @@ pub fn CollectionWindow(
         });
         ranked(typed, &open, |t| &t.1)
     });
-    let chosen = Memo::new(move |_| Collection::new(group.get(), tags.get()));
+    let chosen =
+        Memo::new(move |_| Collection::new(group.get(), tags.get()).everyone(everyone.get()));
     let members = Memo::new(move |_| {
         let collection = chosen.get();
         sync.with_tenant_plan(plan, |t, p| {
@@ -273,6 +275,18 @@ pub fn CollectionWindow(
                             <crate::person::FaceButton id=id name=name size=26 still=true />
                         }).collect_view()}
                     </div>
+                </div>
+                <div class="row collectwho">
+                    <span class="small">"Who works it"</span>
+                    <crate::ui::Segmented
+                        value=Signal::derive(move || if everyone.get() { "all" } else { "one" }.to_string())
+                        options=vec![("one", "One of them"), ("all", "Everyone who matches")]
+                        on_change=Callback::new(move |v: String| everyone.set(v == "all"))
+                    />
+                    <span class="small">{move || match everyone.get() {
+                        true => "each for the hours asked, as people join or leave the plan",
+                        false => "whoever the schedule finds free",
+                    }}</span>
                 </div>
                 <p class="small keyhint">"↑ ↓ choose · Enter picks · Tab goes between the searches · Backspace at the start drops the tag before it · Ctrl+Enter, or Enter with no tag typed, uses it"</p>
                 <div class="choicebar">

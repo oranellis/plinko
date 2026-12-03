@@ -866,10 +866,18 @@ impl Tenant {
     ) -> bool {
         let people: Vec<Vec<Uuid>> = workers
             .into_iter()
-            .filter_map(|w| match w.clone().normalised() {
-                Worker::Placeholder => None,
-                Worker::User(id) => Some(vec![id]),
-                Worker::Collection(c) => Some(self.collection_members(plan, &c)),
+            .flat_map(|w| match w.clone().normalised() {
+                Worker::Placeholder => Vec::new(),
+                Worker::User(id) => vec![vec![id]],
+                // each of everyone is needed, and at least one of them
+                Worker::Collection(c) if c.everyone => {
+                    let all = self.collection_members(plan, &c);
+                    match all.is_empty() {
+                        true => vec![Vec::new()],
+                        false => all.into_iter().map(|id| vec![id]).collect(),
+                    }
+                }
+                Worker::Collection(c) => vec![self.collection_members(plan, &c)],
             })
             .collect();
         distinct(&people)

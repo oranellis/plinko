@@ -39,4 +39,4 @@ This is the second version of the plinko project, the original repository is sti
 - [x] Organisation default calendar, plan default override, per task affinity chain
 - [x] Allow workers to be swapped between individuals, collections, and placeholders
 - [x] Shared milestones between plans
-- [ ] A worker chosen by group or tag can ask for one person or for everyone in the plan who matches, toggled in its menu
+- [x] A worker chosen by group or tag can ask for one person or for everyone in the plan who matches, toggled in its collection window

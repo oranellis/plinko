@@ -52,7 +52,9 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
 
 - **Tasks:** every worker has their hours on each of `duration` days. `Worker::User` is that
   person, `Collection` any plan user in its group (or the groups below it), or any plan user
-  without a group, who has every one of its tags (`Tenant::collection_members`), `Placeholder`
+  without a group, who has every one of its tags (`Tenant::collection_members`); with
+  `everyone` set, it is each of them instead, a slot apiece named for the person, with an id made
+  from the allocation's and the person's that no record of workers keeps. `Placeholder`
   unlimited on the plan's default availability. The old `Tag` and `UserGroup` workers are read as
   collections. A day counts when every
   worker has their hours on their own calendar and its affinities allow it.

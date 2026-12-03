@@ -227,6 +227,10 @@ pub struct Collection {
     pub group: Option<Uuid>,
     /// Sorted, with no repeats
     pub tags: Vec<Uuid>,
+    /// Everyone in the plan who matches works it, each for the allocation's hours, rather than
+    /// one of them
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
 }
 
 impl Collection {
@@ -234,7 +238,16 @@ impl Collection {
         let mut tags: Vec<Uuid> = tags.into_iter().collect();
         tags.sort();
         tags.dedup();
-        Self { group, tags }
+        Self {
+            group,
+            tags,
+            everyone: false,
+        }
+    }
+
+    /// The same people, everyone of them or one
+    pub fn everyone(self, everyone: bool) -> Self {
+        Self { everyone, ..self }
     }
 }
 
@@ -242,7 +255,9 @@ impl Worker {
     /// A collection's tags in order without repeats, so equal ones are one worker
     pub fn normalised(self) -> Self {
         match self {
-            Worker::Collection(c) => Worker::Collection(Collection::new(c.group, c.tags)),
+            Worker::Collection(c) => {
+                Worker::Collection(Collection::new(c.group, c.tags).everyone(c.everyone))
+            }
             other => other,
         }
     }

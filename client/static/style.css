@@ -1139,3 +1139,4 @@ ul.results button.at { background: var(--raised); }
 .removedlist { margin-top: 10px; opacity: .9; }
 .reqline.removed { text-decoration: line-through; color: var(--danger-text); padding: 2px 8px; }
 .reviewrow.warned { border-left-color: #e0a030; }
+.collectwho { gap: 10px; align-items: center; flex-wrap: wrap; }

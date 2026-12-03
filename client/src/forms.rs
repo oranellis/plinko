@@ -18,7 +18,8 @@ pub fn worker_value(worker: &Worker) -> String {
         Worker::Collection(c) => {
             let group = c.group.map(|g| g.to_string()).unwrap_or_default();
             let tags: Vec<String> = c.tags.iter().map(Uuid::to_string).collect();
-            format!("collection:{group}:{}", tags.join(","))
+            let all = if c.everyone { ":all" } else { "" };
+            format!("collection:{group}:{}{all}", tags.join(","))
         }
     }
 }
@@ -29,6 +30,10 @@ pub fn parse_worker(text: &str) -> Option<Worker> {
     }
     let (kind, rest) = text.split_once(':')?;
     if kind == "collection" {
+        let (rest, everyone) = match rest.strip_suffix(":all") {
+            Some(rest) => (rest, true),
+            None => (rest, false),
+        };
         let (group, tags) = rest.split_once(':')?;
         let group = match group {
             "" => None,
@@ -36,7 +41,9 @@ pub fn parse_worker(text: &str) -> Option<Worker> {
         };
         let tags = tags.split(',').filter(|t| !t.is_empty());
         let tags: Option<Vec<Uuid>> = tags.map(|t| Uuid::parse_str(t).ok()).collect();
-        return Some(Worker::Collection(Collection::new(group, tags?)));
+        return Some(Worker::Collection(
+            Collection::new(group, tags?).everyone(everyone),
+        ));
     }
     let id = Uuid::parse_str(rest).ok()?;
     (kind == "user").then_some(Worker::User(id))
@@ -75,7 +82,10 @@ pub fn worker_label(tenant: &Tenant, worker: &Worker) -> String {
             if !tags.is_empty() {
                 label = format!("{label} · {}", tags.join(", "));
             }
-            label
+            match c.everyone {
+                true => format!("All of {label}"),
+                false => label,
+            }
         }
     }
 }
@@ -107,6 +117,8 @@ mod tests {
             Worker::Placeholder,
             Worker::Collection(Collection::new(None, [])),
             Worker::Collection(Collection::new(Some(id()), [id(), Uuid::nil()])),
+            Worker::Collection(Collection::new(None, [id()]).everyone(true)),
+            Worker::Collection(Collection::new(None, []).everyone(true)),
         ] {
             assert_eq!(parse_worker(&worker_value(&worker)), Some(worker));
         }
