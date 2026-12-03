@@ -324,6 +324,14 @@ async fn closes(socket: &mut Socket) -> bool {
     }
 }
 
+async fn ask_history(socket: &mut Socket, request: u32, spec: ShortId) {
+    let bytes = codec::encode(&ClientMessage::History { request, spec }).unwrap();
+    socket
+        .send(tungstenite::Message::Binary(bytes.into()))
+        .await
+        .unwrap();
+}
+
 async fn send(socket: &mut Socket, request: u32, update: TenantUpdateType) {
     let bytes = codec::encode(&ClientMessage::Update { request, update }).unwrap();
     socket
@@ -1146,5 +1154,79 @@ async fn a_schedule_sent_as_changes_ends_as_the_whole_one_would() {
     let days = schedule.users[&server.admin].assignments.values().flatten();
     let plans: HashSet<ShortId> = days.map(|a| a.plan).collect();
     assert_eq!(plans, HashSet::from([ShortId::default()]));
+}
+// }}}
+
+// a_spec_s_history_is_sent_only_to_those_who_see_it {{{
+#[tokio::test]
+async fn a_spec_s_history_is_sent_only_to_those_who_see_it() {
+    use plinko::requirements::{
+        spec::Access,
+        update::{NewSpec, SpecTenantUpdate, SpecUpdate},
+    };
+    let server = server().await;
+    let address = listen(&server).await;
+    let token = server.handle.store.start_session(server.admin).unwrap();
+    let mut admin = connect(address, &token).await.unwrap();
+    let new = NewSpec {
+        id: ShortId::new(),
+        name: "Rover".to_string(),
+        access: Access::Private,
+    };
+    send(
+        &mut admin,
+        1,
+        TenantUpdateType::Spec(SpecTenantUpdate::Add(new)),
+    )
+    .await;
+    assert_eq!(answer(&mut admin, 1).await.0, Ok(1));
+    let spec = *server
+        .handle
+        .store
+        .load()
+        .unwrap()
+        .0
+        .specs()
+        .keys()
+        .next()
+        .unwrap();
+    let rename = SpecUpdate::Rename("Rover 2".to_string());
+    let update = TenantUpdateType::Spec(SpecTenantUpdate::Update(spec, Box::new(rename)));
+    send(&mut admin, 2, update).await;
+    assert_eq!(answer(&mut admin, 2).await.0, Ok(2));
+    ask_history(&mut admin, 3, spec).await;
+    loop {
+        match next(&mut admin).await {
+            ServerMessage::History {
+                request: 3,
+                entries,
+                head,
+                ..
+            } => {
+                assert_eq!(entries.len(), 2);
+                assert_eq!(entries[1].hash, head);
+                break;
+            }
+            ServerMessage::Rejected { .. } => panic!("the admin sees the spec"),
+            _ => {}
+        }
+    }
+    let new = NewTenantLoginUser {
+        id: Uuid::nil(),
+        name: "Member".to_string(),
+        email: "member@example.com".to_string(),
+        role: Role::Member,
+    };
+    send(&mut admin, 4, TenantUpdateType::User(Crud::Add(new))).await;
+    assert_eq!(answer(&mut admin, 4).await.0, Ok(3));
+    let member = server
+        .handle
+        .user_by_email("member@example.com".to_string())
+        .await
+        .unwrap();
+    let member_token = server.handle.store.start_session(member).unwrap();
+    let mut other = connect(address, &member_token).await.unwrap();
+    ask_history(&mut other, 1, spec).await;
+    assert!(answer(&mut other, 1).await.0.is_err());
 }
 // }}}

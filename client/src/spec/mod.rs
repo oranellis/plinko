@@ -13,6 +13,7 @@ pub mod blocks;
 pub mod card;
 pub mod columns;
 pub mod complete;
+pub mod history;
 pub mod markdown;
 pub mod rows;
 pub mod settings;
@@ -38,6 +39,11 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
         Route::Spec(_, _, item) => item,
         _ => None,
     };
+    // the history follows the address, as its links go between an item's and the spec's
+    let history_item = Memo::new(move |_| match route.get() {
+        Route::Spec(_, SpecTab::History, item) => item,
+        _ => None,
+    });
     let link = move |to: SpecTab| Route::Spec(spec, to, None).path();
     view! {
         <Show when=move || name.with(Option::is_some) fallback=|| view! {
@@ -60,9 +66,7 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
                 {move || match tab.get() {
                     SpecTab::Requirements => view! { <columns::Columns spec=spec selected=item /> }.into_any(),
                     SpecTab::Settings => view! { <settings::SpecSettings spec=spec /> }.into_any(),
-                    SpecTab::History => view! {
-                        <div class="empty"><p>"The spec's history is kept from now on, and shows here soon."</p></div>
-                    }.into_any(),
+                    SpecTab::History => view! { <history::SpecHistory spec=spec item=history_item.get() /> }.into_any(),
                 }}
             </div>
         </Show>

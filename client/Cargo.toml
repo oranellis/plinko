@@ -14,6 +14,7 @@ futures-util = { version = "0.3", features = ["sink"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 gloo-net = { version = "0.7", features = ["http", "websocket"] }
 js-sys = "0.3"
+rmpv = { version = "1", features = ["with-serde"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 leptos = { version = "0.8", features = ["csr"] }
 plinko = { path = "../server", default-features = false }

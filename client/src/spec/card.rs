@@ -147,6 +147,7 @@ pub fn Details(id: Uuid) -> impl IntoView {
             />
             <div class="row">
                 <button type="button" class="plain" on:click=move |_| c.completing.set(Some(id))>"What shows it complete…"</button>
+                <a class="plain" href=crate::nav::Route::Spec(c.spec, crate::nav::SpecTab::History, Some(id)).path()>"History"</a>
             </div>
         </div>
     }

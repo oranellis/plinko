@@ -341,5 +341,17 @@ expect(await r.evaluate(() => /Design v2.*Not started/s.test(document.querySelec
 await click(r, "Complete"); await sleep(800);
 expect(await r.evaluate(() => !document.querySelector(".completewindow") && !!document.querySelector(".reqcol.centre .reqrow.done")), "complete marks it done at once");
 
+// a requirement's history shows each change of it, and undoing one is a change of its own
+await r.keyboard.press("e"); await r.waitForSelector(".reqeditor textarea");
+await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.up("Control");
+await r.keyboard.type("The rover shall cross any crater"); await r.keyboard.press("Enter"); await sleep(800);
+await r.evaluate(() => [...document.querySelectorAll(".reqdetails a")].find((a) => a.textContent === "History").click());
+await r.waitForSelector(".entry"); await sleep(400);
+expect(await r.evaluate(() => /cross the crater.*cross any crater/s.test(document.querySelector(".entry")?.innerText ?? "")), "the history shows a statement's change, before and after");
+await r.evaluate(() => [...document.querySelectorAll(".entry button")].find((b) => b.textContent === "Undo").click()); await sleep(1200);
+const statements = await r.evaluate(() => [...document.querySelectorAll(".entry")].length);
+await r.evaluate(() => history.back()); await sleep(800);
+expect(statements >= 2 && (await text(r)).includes("The rover shall cross the crater"), "undoing puts it back, as a new entry");
+
 console.log("errors:", errors);
 await browser.close();

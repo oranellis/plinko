@@ -54,6 +54,10 @@ const SILENCE: Duration = Duration::from_secs(60);
 // Link supporting types {{{
 type Then = Box<dyn FnOnce(Option<Created>)>;
 
+/// A spec's history and the head of the chain, or `None` if it did not come
+pub type History = Option<(Vec<plinko::requirements::history::Stored>, Vec<u8>)>;
+type HistoryThen = Box<dyn FnOnce(History)>;
+
 #[derive(Clone, Copy)]
 pub struct Sync {
     pub tenant: RwSignal<Option<Tenant>>,
@@ -65,6 +69,7 @@ pub struct Sync {
     pub notice: RwSignal<Option<String>>,
     outbox: StoredValue<Option<UnboundedSender<ClientMessage>>>,
     pending: StoredValue<HashMap<u32, Then>, LocalStorage>,
+    histories: StoredValue<HashMap<u32, HistoryThen>, LocalStorage>,
     next_request: StoredValue<u32>,
     /// Drops the connection and starts again
     resync: StoredValue<bool>,
@@ -135,6 +140,7 @@ impl Sync {
             notice: RwSignal::new(None),
             outbox: StoredValue::new(None),
             pending: StoredValue::new_local(HashMap::new()),
+            histories: StoredValue::new_local(HashMap::new()),
             next_request: StoredValue::new(0),
             resync: StoredValue::new(false),
             stale: StoredValue::new(false),
@@ -206,6 +212,34 @@ impl Sync {
         let pending = self.pending.try_update_value(std::mem::take);
         for (_, then) in pending.into_iter().flatten() {
             then(None);
+        }
+        let asked = self.histories.try_update_value(std::mem::take);
+        for (_, then) in asked.into_iter().flatten() {
+            then(None);
+        }
+    }
+
+    /// Asks for a spec's history, which `then` gets
+    pub fn history(&self, spec: ShortId, then: impl FnOnce(History) + 'static) {
+        let request = self.next_request.try_update_value(|n| {
+            *n += 1;
+            *n
+        });
+        let Some(request) = request else {
+            return;
+        };
+        let sent = self.link.get_untracked() == Link::Live
+            && self.outbox.with_value(|outbox| {
+                outbox.as_ref().is_some_and(|o| {
+                    o.unbounded_send(ClientMessage::History { request, spec })
+                        .is_ok()
+                })
+            });
+        match sent {
+            true => self.histories.update_value(|h| {
+                h.insert(request, Box::new(then));
+            }),
+            false => then(None),
         }
     }
 
@@ -433,6 +467,27 @@ impl Sync {
                     .flatten()
                 {
                     then(None);
+                }
+                if let Some(then) = self
+                    .histories
+                    .try_update_value(|h| h.remove(&request))
+                    .flatten()
+                {
+                    then(None);
+                }
+            }
+            ServerMessage::History {
+                request,
+                entries,
+                head,
+                ..
+            } => {
+                if let Some(then) = self
+                    .histories
+                    .try_update_value(|h| h.remove(&request))
+                    .flatten()
+                {
+                    then(Some((entries, head)));
                 }
             }
         }

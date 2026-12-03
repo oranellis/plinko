@@ -58,6 +58,11 @@ pub enum Command {
         request: u32,
         update: TenantUpdateType,
     },
+    History {
+        subscriber: Subscriber,
+        request: u32,
+        spec: ShortId,
+    },
     UserByEmail {
         email: String,
         reply: oneshot::Sender<Option<Uuid>>,
@@ -233,6 +238,11 @@ impl Actor {
                     request,
                     update,
                 } => self.update(subscriber, request, update),
+                Command::History {
+                    subscriber,
+                    request,
+                    spec,
+                } => self.history(subscriber, request, spec),
                 Command::UserByEmail { email, reply } => {
                     let mut users = self.tenant.users().values();
                     let found = users.find(|u| u.has_email(&email));
@@ -335,6 +345,34 @@ impl Actor {
         // as `apply` sends them, which is with the same plans visible, as none of these changes them
         let seen = missed.into_iter().filter(|(_, u)| sent_to(u, &visible));
         Some(seen.collect())
+    }
+
+    fn history(&self, subscriber: Subscriber, request: u32, spec: ShortId) {
+        let Some(connection) = self.connections.get(&subscriber) else {
+            return;
+        };
+        let seen = self
+            .tenant
+            .specs()
+            .get(&spec)
+            .is_some_and(|s| self.tenant.sees_spec(s, &connection.user));
+        let found = match seen {
+            true => self
+                .store
+                .spec_history(&spec)
+                .and_then(|entries| Ok((entries, self.store.history_head()?)))
+                .map_err(|e| e.to_string()),
+            false => Err("That spec is not there".to_string()),
+        };
+        connection.send(match found {
+            Ok((entries, head)) => ServerMessage::History {
+                request,
+                spec,
+                entries,
+                head,
+            },
+            Err(error) => ServerMessage::Rejected { request, error },
+        });
     }
 
     fn update(&mut self, subscriber: Subscriber, request: u32, update_type: TenantUpdateType) {

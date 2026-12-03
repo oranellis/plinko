@@ -30,6 +30,8 @@ pub enum ClientMessage {
         request: u32,
         update: TenantUpdateType,
     },
+    /// A spec's history, answered with `History`, or `Rejected` for a spec the user does not see
+    History { request: u32, spec: ShortId },
 }
 
 // ClientMessage supporting types {{{
@@ -74,6 +76,14 @@ pub enum ServerMessage {
     Rejected {
         request: u32,
         error: String,
+    },
+    /// Every entry of a spec's history, oldest first, and the hash of the newest entry of all
+    /// specs, which vouches for everything before it
+    History {
+        request: u32,
+        spec: ShortId,
+        entries: Vec<crate::requirements::history::Stored>,
+        head: Vec<u8>,
     },
 }
 

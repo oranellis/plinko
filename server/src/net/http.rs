@@ -348,13 +348,18 @@ async fn serve(
         };
         match message {
             Message::Binary(bytes) => {
-                let Ok(ClientMessage::Update { request, update }) = codec::decode(&bytes) else {
-                    break;
-                };
-                let command = Command::Update {
-                    subscriber,
-                    request,
-                    update,
+                let command = match codec::decode(&bytes) {
+                    Ok(ClientMessage::Update { request, update }) => Command::Update {
+                        subscriber,
+                        request,
+                        update,
+                    },
+                    Ok(ClientMessage::History { request, spec }) => Command::History {
+                        subscriber,
+                        request,
+                        spec,
+                    },
+                    Err(_) => break,
                 };
                 if handle.commands.send(command).is_err() {
                     break;
