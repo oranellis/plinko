@@ -307,7 +307,21 @@ impl Tenant {
                 Ok(())
             }
             TenantUpdateType::Plan(update) => {
+                self.check_tie(u.actor, &update)?;
+                // a plan as it was, to put back if its change makes a loop through tied events
+                let kept = match &update {
+                    PlanTenantUpdate::Update(id, _) if self.has_ties() || ties(&update) => {
+                        self.plans.get(id).cloned()
+                    }
+                    _ => None,
+                };
                 self.plan_update(u.actor, is_admin, update)?;
+                if let Some(plan) = kept
+                    && self.ties_loop()
+                {
+                    self.plans.insert(*plan.id(), plan);
+                    return Err(LOOP.into());
+                }
                 self.tidy_work();
                 Ok(())
             }
@@ -327,7 +341,24 @@ impl Tenant {
                 self.time_zone = zone;
                 Ok(())
             }
-            TenantUpdateType::Spec(update) => self.spec_update(u.actor, u.time, update),
+            TenantUpdateType::Spec(update) => {
+                let kept = match &update {
+                    crate::requirements::update::SpecTenantUpdate::Update(id, _)
+                        if self.has_ties() =>
+                    {
+                        self.specs.get(id).cloned()
+                    }
+                    _ => None,
+                };
+                self.spec_update(u.actor, u.time, update)?;
+                if let Some(spec) = kept
+                    && self.ties_loop()
+                {
+                    self.specs.insert(*spec.id(), spec);
+                    return Err(LOOP.into());
+                }
+                Ok(())
+            }
             TenantUpdateType::SpecFavourite(spec, starred) => {
                 let seen = self
                     .specs
@@ -737,6 +768,9 @@ impl Tenant {
         schedule: Option<&TenantVolatileState>,
         update: &mut TenantUpdateType,
     ) {
+        if let TenantUpdateType::Plan(update) = update {
+            self.fill_tie(update);
+        }
         let TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, inner)) = update else {
             return;
         };
@@ -907,3 +941,12 @@ fn allow(permitted: bool, actor: Uuid) -> PlinkoResult<()> {
     permitted.then_some(()).ok_or(PlinkoError::Forbidden(actor))
 }
 // }}}
+
+/// Why a change that would make a loop through tied events is refused
+const LOOP: &str = "that would make a loop with the order of the events tied to milestones";
+
+/// Whether an update ties a milestone to an event
+fn ties(update: &PlanTenantUpdate) -> bool {
+    matches!(update, PlanTenantUpdate::Update(_, inner)
+        if matches!(&**inner, PlanUpdate::Milestone(Crud::Update(p)) if matches!(p.tie, Some(Some(_)))))
+}

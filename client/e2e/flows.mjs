@@ -415,5 +415,23 @@ await r.waitForSelector(".spechistory .segmented");
 await r.evaluate(() => [...document.querySelectorAll(".spechistory .segmented button")].find((b) => b.textContent === "By Event").click()); await sleep(400);
 expect(/Rework.*Changes MIS-1.*Made/s.test(await r.evaluate(() => document.querySelector(".spechistory").innerText)), "the history by event lists each event's changes and what became of them");
 
+// a milestone tied to an event of the spec says which, and how it stands
+await r.goto(`${base}/#/`); await sleep(600);
+await r.evaluate(() => [...document.querySelectorAll("a.card:not(.allcard)")].find((c) => c.textContent.includes("Collab plan")).click());
+await r.waitForSelector(".plan");
+await add(r, "Add milestone"); await r.waitForSelector("textarea.namebox");
+await fill(r, "textarea.namebox", "Design reviewed");
+await click(r, "Save"); await sleep(1000);
+// the list view, whichever view the person had last
+if (!(await r.$("button.item"))) { await click(r, "View options"); await click(r, "List view"); await r.waitForSelector("button.item"); }
+await r.evaluate(() => [...document.querySelectorAll("button.item")].find((b) => b.textContent.includes("Design reviewed")).click());
+await r.waitForSelector(".contextbar");
+await click(r, "Data"); await r.waitForSelector(".tiesection");
+await r.evaluate(() => document.querySelector(".tiesection button.picker").click());
+await r.waitForSelector(".popover input.search"); await r.keyboard.type("CDR"); await r.keyboard.press("Enter"); await sleep(800);
+expect(/Rover › CDR, completed/.test(await r.evaluate(() => document.querySelector(".tiesection").innerText)), "a milestone tied to an event says which and how it stands");
+await r.keyboard.press("Escape"); await sleep(400);
+expect((await text(r)).includes("Spec Timeline Link: Rover › CDR"), "its panel has the spec timeline link");
+
 console.log("errors:", errors);
 await browser.close();

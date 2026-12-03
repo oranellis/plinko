@@ -42,6 +42,11 @@ pub fn lower(tenant: &Tenant, table: &mut Table) -> Network {
     });
     let mut plans: Vec<&Plan> = tenant.plans().values().collect();
     plans.sort_by_key(|p| *p.id());
+    let index: HashMap<ShortId, u32> = plans
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (*p.id(), i as u32))
+        .collect();
     let mut joins = HashMap::new();
     let mut statuses = statuses_across(tenant);
     // a shared milestone is one vertex, which its original and every copy end on
@@ -68,8 +73,29 @@ pub fn lower(tenant: &Tenant, table: &mut Table) -> Network {
         };
         lowering.plan();
     }
+    order_ties(tenant, &mut net, &index);
     net.link();
     net
+}
+
+/// A milestone tied to a later event waits for one tied to the event before it, in any plan
+fn order_ties(tenant: &Tenant, net: &mut Network, index: &HashMap<ShortId, u32>) {
+    let end = |net: &Network, (plan, id): (ShortId, Uuid)| {
+        let at = index.get(&plan)?;
+        Some(net.lowered.get(&(*at, PlanNode::Milestone(id)))?.end)
+    };
+    for (a, b) in tenant.tie_order() {
+        let (Some(a), Some(b)) = (end(net, a), end(net, b)) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        let vertex = net.vertex_mut(b);
+        vertex.after.push(a);
+        vertex.after.sort();
+        vertex.after.dedup();
+    }
 }
 // }}}
 
@@ -310,6 +336,12 @@ impl Lowering<'_> {
         let (earliest, latest) = milestone.time_constraint().bounds();
         let on = |date: Option<NaiveDate>| date.map(|d| self.after(d));
         let (earliest, deadline) = (on(earliest), on(latest));
+        // tied to an event, no earlier than the day it was completed; while it is open, `now`
+        let completed = milestone.tie().and_then(|tie| {
+            let spec = self.tenant.specs().get(&tie.spec)?;
+            Some(spec.event(tie.event)?.completed()?.day)
+        });
+        let earliest = earliest.max(on(completed));
         let vertex = self.net.vertex_mut(end);
         // shared, it waits on what it waits for in every plan
         vertex.after.push(start);

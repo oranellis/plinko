@@ -158,6 +158,10 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
                     on:change=move |_| describe()
                 ></textarea>
                 <Requirements plan=plan node=node />
+                {match node {
+                    PlanNode::Milestone(id) => Some(view! { <crate::ties::TieSection plan=plan milestone=id /> }),
+                    _ => None,
+                }}
                 <For each=move || state.get().map(|s| s.1).unwrap_or_default() key=|b| *b.id() children=move |block| {
                     let id = *block.id();
                     let content = Signal::derive(move || {

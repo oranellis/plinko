@@ -34,6 +34,8 @@ pub struct Scene {
     pub owners: HashMap<Uuid, ShortId>,
     /// Each shown shared milestone's original and copies in the other plans shown
     pub shared: HashMap<Mark, Vec<Mark>>,
+    /// The milestones tied to an event of a spec's lifecycle
+    pub tied: std::collections::HashSet<Mark>,
     /// The first copy, as split views can place an item more than once
     index: HashMap<Mark, usize>,
 }
@@ -138,6 +140,7 @@ impl Scene {
             plan_bands: Vec::new(),
             owners: HashMap::new(),
             shared: HashMap::new(),
+            tied: Default::default(),
             index: HashMap::new(),
         }
     }
@@ -327,6 +330,12 @@ pub fn compose(
         plan_bands,
         owners,
         shared: shared_among(plans),
+        tied: plans
+            .iter()
+            .flat_map(|s| s.plan.milestones().iter())
+            .filter(|(_, m)| m.tie().is_some())
+            .map(|(id, _)| PlanNode::Milestone(*id))
+            .collect(),
         index,
     }
 }

@@ -618,3 +618,170 @@ fn a_shared_milestone_is_one_day_that_waits_on_every_plan() {
     assert_eq!(status(b, copy), DerivedStatus::Completed);
 }
 // }}}
+
+// milestones tied to events {{{
+mod ties {
+    use super::*;
+    use plinko::planner::items::milestone::{self, Tie};
+    use plinko::requirements::{
+        spec::Access,
+        timeline::{EventPatch, EventUpdate, NewEvent},
+        update::{NewSpec, SpecTenantUpdate, SpecUpdate},
+    };
+
+    fn spec(plans: &mut Plans, events: &[&str]) -> (ShortId, Vec<Uuid>) {
+        let id = ShortId::new();
+        let new = NewSpec {
+            id,
+            name: "Rover".to_string(),
+            access: Access::Private,
+        };
+        plans.apply(TenantUpdateType::Spec(SpecTenantUpdate::Add(new)));
+        let mut made: Vec<Uuid> = Vec::new();
+        for name in events {
+            let event = Uuid::new_v4();
+            let new = NewEvent {
+                id: event,
+                name: name.to_string(),
+                icon: String::new(),
+                after: made.last().copied(),
+                amends: None,
+            };
+            event_update(plans, id, EventUpdate::Add(new)).unwrap();
+            made.push(event);
+        }
+        (id, made)
+    }
+
+    fn event_update(plans: &mut Plans, spec: ShortId, update: EventUpdate) -> Result<(), String> {
+        let update = TenantUpdate {
+            time: DateTime::from_timestamp(978307200, 0).unwrap(),
+            actor: plans.root,
+            update_type: TenantUpdateType::Spec(SpecTenantUpdate::Update(
+                spec,
+                Box::new(SpecUpdate::Event(update)),
+            )),
+        };
+        plans.tenant.apply_update(update).map_err(|e| e.to_string())
+    }
+
+    /// As the server takes it: staged, which fills in the event's name, then applied
+    fn tie(plans: &mut Plans, plan: ShortId, m: PlanNode, spec: ShortId, event: Uuid) -> bool {
+        let patch = MilestonePatch {
+            id: m.id(),
+            tie: Some(Some(Tie {
+                spec,
+                event,
+                name: String::new(),
+            })),
+            ..Default::default()
+        };
+        let update =
+            PlanTenantUpdate::Update(plan, Box::new(PlanUpdate::Milestone(Crud::Update(patch))));
+        let time = DateTime::from_timestamp(978307200, 0).unwrap();
+        let staged = plans
+            .tenant
+            .stage(time, plans.root, TenantUpdateType::Plan(update));
+        plans.tenant.apply_update(staged).is_ok()
+    }
+
+    fn reach(plans: &mut Plans, plan: ShortId, m: PlanNode) -> bool {
+        let patch = MilestonePatch {
+            id: m.id(),
+            persistent_state: Some(milestone::PersistentState {
+                actual_date: Some(day(2023, 12, 31)),
+            }),
+            ..Default::default()
+        };
+        plans.try_update(plan, PlanUpdate::Milestone(Crud::Update(patch)))
+    }
+
+    /// A milestone with nothing before it
+    fn free(plans: &mut Plans, plan: ShortId) -> PlanNode {
+        let id = Uuid::new_v4();
+        let new = NewMilestone {
+            shared_from: None,
+            id,
+            name: "Free".to_string(),
+            parent: Parent::Plan,
+        };
+        plans.update(plan, PlanUpdate::Milestone(Crud::Add(new)));
+        PlanNode::Milestone(id)
+    }
+
+    #[test]
+    fn a_tied_milestone_is_reached_only_once_its_event_is_completed() {
+        let mut plans = Plans::new();
+        let (spec, events) = spec(&mut plans, &["CDR"]);
+        let plan = plans.empty();
+        let m = free(&mut plans, plan);
+        assert!(tie(&mut plans, plan, m, spec, events[0]));
+        let name = plans.tenant.plans()[&plan].milestones()[&m.id()]
+            .tie()
+            .unwrap()
+            .name
+            .clone();
+        assert_eq!(
+            name, "CDR",
+            "the event's name, for those who do not see the spec"
+        );
+        assert!(!reach(&mut plans, plan, m));
+        let complete = EventUpdate::Complete {
+            id: events[0],
+            head: Vec::new(),
+        };
+        event_update(&mut plans, spec, complete).unwrap();
+        assert!(reach(&mut plans, plan, m));
+    }
+
+    #[test]
+    fn a_milestone_of_a_later_event_waits_for_one_of_the_event_before_across_plans() {
+        let mut plans = Plans::new();
+        let (spec, events) = spec(&mut plans, &["PDR", "Unused", "CDR"]);
+        let (first, task) = plans.plan(3);
+        let early = plans.milestone(first, PlanNode::Task(task));
+        let second = plans.empty();
+        let late = free(&mut plans, second);
+        let state = plans.solve();
+        let on = |state: &TenantVolatileState, plan: ShortId, m: PlanNode| {
+            state.plans[&plan].milestones[&m.id()].date
+        };
+        assert!(on(&state, second, late) < on(&state, first, early));
+        assert!(tie(&mut plans, first, early, spec, events[0]));
+        assert!(tie(&mut plans, second, late, spec, events[2]));
+        let state = plans.solve();
+        assert_eq!(on(&state, second, late), on(&state, first, early));
+    }
+
+    #[test]
+    fn a_tie_or_an_order_that_makes_a_loop_is_refused() {
+        let mut plans = Plans::new();
+        let (spec, events) = spec(&mut plans, &["PDR", "CDR"]);
+        let plan = plans.empty();
+        // first, then a task, then last, in the plan
+        let first = free(&mut plans, plan);
+        let task = plans.task(plan, 1, &[first]);
+        let last = plans.milestone(plan, PlanNode::Task(task));
+        assert!(tie(&mut plans, plan, last, spec, events[0]));
+        assert!(
+            !tie(&mut plans, plan, first, spec, events[1]),
+            "first would wait for last"
+        );
+        assert!(tie(&mut plans, plan, first, spec, events[0]));
+        // the same event is fine; moving last's event before first's is not
+        assert!(tie(&mut plans, plan, last, spec, events[1]));
+        let moved = EventPatch {
+            id: events[1],
+            after: Some(None),
+            ..Default::default()
+        };
+        assert!(event_update(&mut plans, spec, EventUpdate::Update(moved)).is_err());
+        let order: Vec<Uuid> = plans.tenant.specs()[&spec]
+            .events()
+            .iter()
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(order, events);
+    }
+}
+// }}}

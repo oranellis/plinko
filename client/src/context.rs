@@ -223,6 +223,11 @@ pub fn InfoPanel(
         sync.tenant
             .with(|t| t.as_ref().and_then(|t| crate::shared::note(t, plan, node)))
     });
+    let tied = Signal::derive(move || {
+        let node = shown.with(|d| d.as_ref().map(|d| d.node))?;
+        sync.tenant
+            .with(|t| t.as_ref().and_then(|t| crate::ties::fact(t, plan, node)))
+    });
     let name = move || {
         seen.with(|d| {
             d.as_ref().map(|d| match (d.name.is_empty(), d.node) {
@@ -240,7 +245,7 @@ pub fn InfoPanel(
             on:click=|ev| ev.stop_propagation()
         >
             <Show when=move || edited.get().is_none()>
-                <Marks leaf=Signal::derive(move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) shared=shared />
+                <Marks leaf=Signal::derive(move || seen.with(|d| d.as_ref().is_some_and(|d| d.dependents.is_empty()))) shared=shared tied=tied />
             </Show>
             // rebuilt for each item edited, so a new one's name is selected to type over
             {move || match edited.get() {
@@ -256,9 +261,17 @@ pub fn InfoPanel(
 // Marks {{{
 /// What is worth knowing at a glance about an item, a column of icons in the top right corner
 #[component]
-fn Marks(#[prop(into)] leaf: Signal<bool>, shared: Signal<Option<String>>) -> impl IntoView {
+fn Marks(
+    #[prop(into)] leaf: Signal<bool>,
+    shared: Signal<Option<String>>,
+    #[prop(optional, into)] tied: Option<Signal<Option<String>>>,
+) -> impl IntoView {
+    let tied = tied.unwrap_or_else(|| Signal::stored(None));
     view! {
         <div class="marks">
+            {move || tied.get().map(|said| view! {
+                <span class="mark tied" title=said.clone() aria-label=said><Icon kind=IconKind::Spec size=20 /></span>
+            })}
             <Show when=move || leaf.get()>
                 <span class="mark" title="Nothing waits for it"><Icon kind=IconKind::Leaf size=20 /></span>
             </Show>
@@ -407,6 +420,7 @@ fn Facts(plan: ShortId, of: Signal<Option<Draft>>) -> impl IntoView {
                 })
                 .collect();
             let mut after = Vec::new();
+            after.extend(crate::ties::fact(t, plan, d.node));
             let blocks = blocks_said(p, d.node);
             if !blocks.is_empty() {
                 after.push(format!("Data: {}", blocks.join(", ")));

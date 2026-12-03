@@ -1327,6 +1327,13 @@ fn paint_milestone(
     ctx.fill();
     path_diamond(ctx, cx, cy, r);
     stroke_border(ctx, border(frame, p.mark, p.target, marked));
+    // tied to an event of a spec's lifecycle: a dot above it
+    if frame.scene.tied.contains(&p.mark) {
+        ctx.begin_path();
+        let _ = ctx.arc(cx, cy - r - 4.0, 3.0, 0.0, std::f64::consts::TAU);
+        ctx.set_fill_style_str("#4a90d9");
+        ctx.fill();
+    }
     let x = cx + r + 6.0 + if p.violated { 20.0 } else { 0.0 };
     // the name runs on to the right until the next thing along its lane
     let vp = frame.viewport;

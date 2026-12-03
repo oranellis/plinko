@@ -22,6 +22,9 @@ pub struct Milestone {
     data: DataBlocks,
     persistent_state: PersistentState,
     shared_from: Option<SharedFrom>,
+    /// An event of a spec's lifecycle it waits for
+    #[serde(default)]
+    tie: Option<Tie>,
 }
 
 // impl Milestone{{{
@@ -61,8 +64,13 @@ impl Milestone {
         self.shared_from
     }
 
+    pub fn tie(&self) -> Option<&Tie> {
+        self.tie.as_ref()
+    }
+
     /// Takes on what a copy shows of its original
     pub(crate) fn follow(&mut self, original: &Milestone) {
+        self.tie = original.tie.clone();
         self.name = original.name.clone();
         self.time_constraint = original.time_constraint;
         self.description = original.description.clone();
@@ -80,6 +88,7 @@ impl From<NewMilestone> for Milestone {
             data: DataBlocks::default(),
             persistent_state: PersistentState::default(),
             shared_from: new.shared_from,
+            tie: None,
         }
     }
 }
@@ -89,6 +98,9 @@ impl Patchable<MilestonePatch> for Milestone {
         check_id_match(*self.id(), patch.id)?;
         crate::traits::patch::take!(self.core, patch; parent, dependencies => PlanNode::merged);
         crate::traits::patch::take!(self, patch; name, time_constraint, persistent_state);
+        if let Some(tie) = patch.tie {
+            self.tie = tie;
+        }
         Ok(())
     }
 }
@@ -140,6 +152,23 @@ pub struct MilestonePatch {
     pub time_constraint: Option<TimeConstraint>,
     pub dependencies: Option<Vec<PlanNode>>,
     pub persistent_state: Option<PersistentState>,
+    /// Ties it to an event of a spec's lifecycle, or unties it
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::helpers::double_option"
+    )]
+    pub tie: Option<Option<Tie>>,
+}
+
+/// A milestone's event, which it cannot be reached before
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tie {
+    pub spec: ShortId,
+    pub event: Uuid,
+    /// The event's name as it was tied, filled in by the server, for those who do not see the spec
+    #[serde(default)]
+    pub name: String,
 }
 // }}}
 

@@ -40,6 +40,7 @@ mod spec;
 mod specs;
 mod sync;
 mod tenant;
+mod ties;
 mod ui;
 mod views;
 
