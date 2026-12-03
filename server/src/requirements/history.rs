@@ -42,6 +42,7 @@ pub enum Kind {
     Level,
     Group,
     Requirement,
+    Event,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -113,7 +114,7 @@ fn diff(
 pub fn changes(before: Option<&Spec>, after: Option<&Spec>) -> Vec<Change> {
     let mut found = Vec::new();
     // what the spec has as maps and lists is compared item by item below
-    let parts = ["levels", "groups", "requirements"];
+    let parts = ["levels", "groups", "requirements", "events", "baselines"];
     let whole = |s: Option<&Spec>| s.map(fields);
     let (was, is) = (whole(before), whole(after));
     let op = match (before, after) {
@@ -177,6 +178,17 @@ pub fn changes(before: Option<&Spec>, after: Option<&Spec>) -> Vec<Change> {
             .collect()
     };
     each(Kind::Requirement, requirements(before), requirements(after));
+    let events = |s: Option<&Spec>| -> BTreeMap<Uuid, _> {
+        s.into_iter()
+            .flat_map(|s| s.events.iter().enumerate())
+            .map(|(i, e)| {
+                let mut f = fields(e);
+                f.insert("order".to_string(), rmpv::Value::from(i as u64));
+                (e.id(), f)
+            })
+            .collect()
+    };
+    each(Kind::Event, events(before), events(after));
     found
 }
 // }}}

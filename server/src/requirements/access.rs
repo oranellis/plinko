@@ -15,6 +15,7 @@ use crate::{
     requirements::{
         block::{self, Block, BlockKind},
         spec::{Access, Bin, Member, Place, Spec, Who},
+        timeline::EventUpdate,
         update::{NewSpec, Scope, SpecTenantUpdate, SpecUpdate},
     },
 };
@@ -117,8 +118,15 @@ impl Tenant {
     pub(crate) fn spec_update(
         &mut self,
         actor: Uuid,
+        time: chrono::DateTime<chrono::Utc>,
         update: SpecTenantUpdate,
     ) -> PlinkoResult<()> {
+        let ctx = crate::requirements::timeline::Context {
+            actor,
+            time,
+            today: self.today(),
+            through_event: false,
+        };
         match update {
             SpecTenantUpdate::Add(NewSpec { id, name, access }) => {
                 if self.specs.contains_key(&id) {
@@ -147,7 +155,7 @@ impl Tenant {
                     .specs
                     .get_mut(&id)
                     .ok_or(PlinkoError::ItemDoesNotExist(Uuid::nil()))?;
-                spec.apply(*update)?;
+                spec.apply_by(*update, &ctx)?;
                 self.tidy_spec(&id);
                 Ok(())
             }
@@ -175,7 +183,10 @@ impl Tenant {
             | SpecUpdate::Access(_)
             | SpecUpdate::Bin { .. }
             | SpecUpdate::Level(_) => whole,
-            SpecUpdate::Pin(..) => self.edits_any_of(spec, user),
+            SpecUpdate::Pin(..) | SpecUpdate::Event(EventUpdate::Sign(_)) => {
+                self.edits_any_of(spec, user)
+            }
+            SpecUpdate::Event(_) => whole,
             SpecUpdate::Group(Crud::Add(new)) => place(new.place),
             SpecUpdate::Group(Crud::Update(patch)) => match patch.rules {
                 Some(_) => whole,

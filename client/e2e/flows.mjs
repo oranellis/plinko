@@ -353,5 +353,32 @@ const statements = await r.evaluate(() => [...document.querySelectorAll(".entry"
 await r.evaluate(() => history.back()); await sleep(800);
 expect(statements >= 2 && (await text(r)).includes("The rover shall cross the crater"), "undoing puts it back, as a new entry");
 
+// the lifecycle: an event baselines a level when it is completed, in order, and the rows show it
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
+await r.waitForSelector(".eventlist");
+for (const name of ["SRR", "CDR"]) {
+  await r.type("input[placeholder^='New event']", name); await r.keyboard.press("Enter"); await sleep(500);
+}
+expect(await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].map((a) => a.textContent).join(",")) === "SRR,CDR", "events are added in order");
+await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "CDR").click());
+await r.waitForSelector(".eventpage");
+await r.evaluate(() => [...document.querySelectorAll(".eventpage button.picker")].find((b) => b.textContent.includes("Baseline")).click());
+await r.waitForSelector(".popover input.search"); await r.keyboard.type("Mission"); await r.keyboard.press("Enter"); await sleep(600);
+await r.evaluate(() => [...document.querySelectorAll(".reviewrow .segmented button")].find((b) => b.textContent === "Freeze").click()); await sleep(600);
+expect(await r.evaluate(() => [...document.querySelectorAll("button.primary")].find((b) => b.textContent === "Complete Event")?.disabled), "an event waits for those before it");
+await r.evaluate(() => [...document.querySelectorAll(".eventpage a")].find((a) => a.textContent === "The lifecycle").click()); await sleep(400);
+await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "SRR").click()); await r.waitForSelector(".eventpage");
+await click(r, "Sign Off"); await sleep(400);
+await click(r, "Complete Event"); await sleep(800);
+expect(/Completed.*Chain head [0-9a-f]{64}/.test(await text(r)), "a completed event shows the chain head it vouches for");
+await r.evaluate(() => [...document.querySelectorAll(".eventpage a")].find((a) => a.textContent === "The lifecycle").click()); await sleep(400);
+await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "CDR").click()); await r.waitForSelector(".eventpage");
+await sleep(300); await click(r, "Complete Event"); await sleep(800);
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
+await r.waitForSelector(".reqcol.centre .reqrow"); await sleep(400);
+expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .reqrow .frozen")), "a requirement of a baselined level shows it");
+await click(r, "Lifecycle"); await r.waitForSelector(".timelinestrip");
+expect(await r.evaluate(() => document.querySelectorAll(".stripevent.done").length === 2), "the lifecycle strip shows both events done");
+
 console.log("errors:", errors);
 await browser.close();

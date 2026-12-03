@@ -1840,6 +1840,23 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                         }}
                     </span>
                     <span class="satisfied" class:on=move || c.satisfaction.with(|s| s.get(&id).is_some_and(|s| s.satisfied)) title="Satisfied by its rule">"✓"</span>
+                    {move || {
+                        // baselined: whether it differs from the baseline, and whether that is locked
+                        let frozen = c.data.with(|d| {
+                            let d = d.as_ref()?;
+                            let base = d.baselined(id)?;
+                            let now = d.requirements().get(&id)?;
+                            let changed = base.statement() != now.statement() || base.document() != now.document();
+                            Some((changed, d.locks_member(Member::Requirement(id))))
+                        });
+                        frozen.map(|(changed, locked)| view! {
+                            <span class="frozen" class:changed=changed title=match (changed, locked) {
+                                (false, true) => "Baselined, and locked: it changes through an event of the timeline",
+                                (false, false) => "Baselined",
+                                (true, _) => "Changed since its baseline",
+                            }>"❄"</span>
+                        })
+                    }}
                 </div>
                 <Show when=move || side == Side::Centre && selected()>
                     <crate::spec::card::Details id=id />

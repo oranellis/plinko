@@ -130,7 +130,7 @@ pub fn BlockList(
 
 // LinksBlock {{{
 #[component]
-fn LinksBlock(
+pub fn LinksBlock(
     links: Vec<WebLink>,
     #[prop(into)] editable: Signal<bool>,
     on_change: Callback<Vec<WebLink>>,

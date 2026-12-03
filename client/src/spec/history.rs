@@ -110,6 +110,11 @@ fn label(spec: &Spec, change: &Change) -> String {
             .map(|l| l.name().to_string())
             .or_else(|| named("name"))
             .map_or_else(|| "A level".to_string(), |n| format!("Level {n}")),
+        (Kind::Event, Some(id)) => spec
+            .event(id)
+            .map(|e| e.name().to_string())
+            .or_else(|| named("name"))
+            .map_or_else(|| "An event".to_string(), |n| format!("Event {n}")),
         _ => String::new(),
     }
 }

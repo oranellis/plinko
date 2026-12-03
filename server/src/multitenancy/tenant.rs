@@ -327,7 +327,7 @@ impl Tenant {
                 self.time_zone = zone;
                 Ok(())
             }
-            TenantUpdateType::Spec(update) => self.spec_update(u.actor, update),
+            TenantUpdateType::Spec(update) => self.spec_update(u.actor, u.time, update),
             TenantUpdateType::SpecFavourite(spec, starred) => {
                 let seen = self
                     .specs

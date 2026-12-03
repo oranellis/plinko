@@ -16,6 +16,10 @@ use plinko::{
         block::{Block, BlockKind, Person, WebLink, Work},
         history::{Kind, Op},
         spec::{Access, Member, Overrides, Place, Rule, Rules, State, Who},
+        timeline::{
+            Checked, Decision, EventPatch, EventUpdate, Frozen, NewEvent, NewReviewItem,
+            ReviewKind, ReviewPatch,
+        },
         update::{
             GroupPatch, LevelPatch, NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch,
             Scope, SpecTenantUpdate, SpecUpdate,
@@ -797,5 +801,171 @@ fn work_must_be_in_a_plan_and_goes_when_its_item_does() {
     )
     .unwrap();
     assert_eq!(w.tenant.specs()[&w.spec].work().count(), 0);
+}
+// }}}
+
+// the timeline {{{
+fn event(
+    w: &mut World,
+    name: &str,
+    after: Option<Uuid>,
+    amends: Option<Uuid>,
+) -> PlinkoResult<Uuid> {
+    let id = Uuid::new_v4();
+    let new = NewEvent {
+        id,
+        name: name.to_string(),
+        icon: String::new(),
+        after,
+        amends,
+    };
+    w.send(w.root, SpecUpdate::Event(EventUpdate::Add(new)))?;
+    Ok(id)
+}
+
+fn item(w: &mut World, event: Uuid, kind: ReviewKind) -> Uuid {
+    let id = Uuid::new_v4();
+    let new = NewReviewItem { id, kind };
+    w.send(
+        w.root,
+        SpecUpdate::Event(EventUpdate::Item(event, Crud::Add(new))),
+    )
+    .unwrap();
+    id
+}
+
+fn decide(w: &mut World, event: Uuid, item: Uuid, decision: Decision) {
+    let patch = ReviewPatch {
+        id: item,
+        decision: Some(Some(decision)),
+        ..Default::default()
+    };
+    w.send(
+        w.root,
+        SpecUpdate::Event(EventUpdate::Item(event, Crud::Update(patch))),
+    )
+    .unwrap();
+}
+
+fn complete(w: &mut World, id: Uuid) -> PlinkoResult<()> {
+    let update = EventUpdate::Complete {
+        id,
+        head: vec![1, 2, 3],
+    };
+    w.send(w.root, SpecUpdate::Event(update))
+}
+
+#[test]
+fn events_complete_in_order_once_every_item_is_decided() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let srr = event(&mut w, "SRR", None, None).unwrap();
+    let pdr = event(&mut w, "PDR", Some(srr), None).unwrap();
+    let check = item(&mut w, srr, ReviewKind::Satisfied(Checked::Level(level)));
+    assert!(
+        complete(&mut w, pdr).is_err(),
+        "an earlier event is still open"
+    );
+    assert!(complete(&mut w, srr).is_err(), "an item is undecided");
+    // the review may pass a check that is not met
+    decide(&mut w, srr, check, Decision::Accept);
+    w.send(w.root, SpecUpdate::Event(EventUpdate::Sign(srr)))
+        .unwrap();
+    complete(&mut w, srr).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    let done = spec.event(srr).unwrap();
+    assert_eq!(done.completed().unwrap().head, vec![1, 2, 3]);
+    assert_eq!(done.signoffs().len(), 1);
+    // a completed event keeps its place and is changed no more
+    let moved = EventPatch {
+        id: srr,
+        after: Some(Some(pdr)),
+        ..Default::default()
+    };
+    assert!(
+        w.send(w.root, SpecUpdate::Event(EventUpdate::Update(moved)))
+            .is_err()
+    );
+    assert!(
+        w.send(w.root, SpecUpdate::Event(EventUpdate::Remove(srr)))
+            .is_err()
+    );
+    // nothing open goes before it
+    assert!(event(&mut w, "Early", None, None).is_ok());
+    let order: Vec<&str> = w.tenant.specs()[&w.spec]
+        .events()
+        .iter()
+        .map(|e| e.name())
+        .collect();
+    assert_eq!(order, vec!["SRR", "Early", "PDR"]);
+}
+
+#[test]
+fn only_the_latest_completed_event_is_amended_just_after_it() {
+    let mut w = World::new();
+    let a = event(&mut w, "A", None, None).unwrap();
+    let b = event(&mut w, "B", Some(a), None).unwrap();
+    event(&mut w, "C", Some(b), None).unwrap();
+    complete(&mut w, a).unwrap();
+    complete(&mut w, b).unwrap();
+    assert!(event(&mut w, "A amended", None, Some(a)).is_err());
+    event(&mut w, "B amended", None, Some(b)).unwrap();
+    let order: Vec<&str> = w.tenant.specs()[&w.spec]
+        .events()
+        .iter()
+        .map(|e| e.name())
+        .collect();
+    assert_eq!(order, vec!["A", "B", "B amended", "C"]);
+}
+
+#[test]
+fn a_frozen_scope_with_a_lock_changes_only_through_an_event() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let group = w.group(level, None, "Mobility");
+    let id = w.requirement(level, Some(group), "Cross the crater");
+    let outside = w.requirement(level, None, "Send pictures");
+    let cdr = event(&mut w, "CDR", None, None).unwrap();
+    let freeze = item(&mut w, cdr, ReviewKind::Baseline(Frozen::Group(group)));
+    decide(&mut w, cdr, freeze, Decision::Accept);
+    complete(&mut w, cdr).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    assert_eq!(spec.baselined(id).unwrap().statement(), "Cross the crater");
+    assert!(spec.baselined(outside).is_none());
+    // without the lock, an edit is made and shows against the baseline
+    let edit = |w: &mut World, id, text: &str| {
+        let patch = RequirementPatch {
+            id,
+            statement: Some(text.to_string()),
+            ..Default::default()
+        };
+        w.send(w.root, SpecUpdate::Requirement(Crud::Update(patch)))
+    };
+    edit(&mut w, id, "Cross any crater").unwrap();
+    let lock = GroupPatch {
+        id: group,
+        rules: Some(Overrides {
+            satisfaction: None,
+            lock_baselined: Some(true),
+        }),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Group(Crud::Update(lock)))
+        .unwrap();
+    assert!(edit(&mut w, id, "Cross no crater").is_err());
+    assert!(
+        w.send(w.root, SpecUpdate::Requirement(Crud::Remove(id)))
+            .is_err()
+    );
+    let out = SpecUpdate::Move {
+        items: vec![Member::Requirement(id)],
+        to: Place { level, group: None },
+        after: None,
+    };
+    assert!(w.send(w.root, out).is_err());
+    // completing is not locked, nor is what is outside the scope
+    w.send(w.root, SpecUpdate::State(id, State::Completed))
+        .unwrap();
+    edit(&mut w, outside, "Send pictures home").unwrap();
 }
 // }}}

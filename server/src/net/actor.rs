@@ -7,6 +7,7 @@ use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::requirements::timeline::EventUpdate;
 use crate::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
@@ -397,6 +398,14 @@ impl Actor {
             return;
         }
         let user = connection.user;
+        let mut update_type = update_type;
+        // a completed event records the head of the history as it was, which only the store
+        // knows, in the update that goes in the log
+        if let TenantUpdateType::Spec(SpecTenantUpdate::Update(_, update)) = &mut update_type
+            && let SpecUpdate::Event(EventUpdate::Complete { head, .. }) = &mut **update
+        {
+            *head = self.store.history_head().unwrap_or_default();
+        }
         let answer = match self.apply(user, update_type) {
             Ok((seq, created)) => ServerMessage::Ack {
                 request,

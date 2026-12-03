@@ -1090,3 +1090,35 @@ ul.results button.at { background: var(--raised); }
 .docdiff { display: grid; gap: 2px; }
 .historyfor { font-size: 14px; }
 .chainhead { margin-top: 14px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+
+/* the lifecycle */
+.reqline .frozen { color: #7fb8e6; font-size: 12px; }
+.reqline .frozen.changed { color: #4a90d9; font-weight: bold; }
+.eventlist ol.events, .reviewset, .signoffs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.eventrow { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.eventrow.done { opacity: .75; }
+.eventrow a { color: var(--title); font-weight: 600; }
+.eventrow button.plain { min-height: 24px; padding: 0 6px; }
+.eventrow > button.plain:first-of-type { margin-left: auto; }
+.eventglyph { width: 1.4em; text-align: center; color: #4a90d9; }
+.eventtitle { display: flex; gap: 8px; align-items: center; }
+.eventname { font-size: 20px; font-weight: 600; flex: 1; background: transparent; border: 1px solid transparent; }
+.eventname:hover:not([readonly]), .eventname:focus { border-color: var(--line); }
+.eventdone { color: var(--ok); }
+.reviewrow { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-left: 3px solid var(--line); }
+.reviewrow.decided { border-left-color: var(--ok); }
+.reviewwhat { display: grid; flex: 1; min-width: 0; }
+.timelinestrip { border-bottom: 1px solid var(--line); background: var(--panel); padding: 8px 12px 12px; animation: stripin .15s ease-out; }
+@keyframes stripin { from { transform: translateY(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.stripbar { display: flex; gap: 12px; align-items: center; }
+.stripbar button { margin-left: auto; }
+.stripline { overflow-x: auto; padding-top: 10px; }
+.stripline ol { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-start; min-width: max-content;
+  background: linear-gradient(to right, var(--muted) 40%, transparent 0) repeat-x 0 9px / 8px 2px; }
+.stripevent { min-width: 120px; padding: 0 16px; }
+.stripevent a { display: grid; justify-items: center; gap: 2px; color: var(--text); text-decoration: none; }
+.stripevent .eventglyph { background: var(--panel); border-radius: 50%; line-height: 20px; }
+.stripevent.done .eventglyph { color: var(--ok); }
+.stripevent:not(.done) .stripname { color: var(--muted); }
+.stripline .today { align-self: stretch; border-left: 2px solid var(--danger); padding: 0 4px; font-size: 11px; color: var(--danger-text); }
+.striptoggle.active { color: var(--title); text-decoration: underline; }

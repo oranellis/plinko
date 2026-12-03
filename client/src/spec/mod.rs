@@ -17,6 +17,7 @@ pub mod history;
 pub mod markdown;
 pub mod rows;
 pub mod settings;
+pub mod timeline;
 pub mod work;
 // }}}
 
@@ -44,6 +45,13 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
         Route::Spec(_, SpecTab::History, item) => item,
         _ => None,
     });
+    // the timeline's event follows the address too
+    let event = Memo::new(move |_| match route.get() {
+        Route::Spec(_, SpecTab::Timeline, item) => item,
+        _ => None,
+    });
+    // the lifecycle strip over the requirements
+    let strip = RwSignal::new(false);
     let link = move |to: SpecTab| Route::Spec(spec, to, None).path();
     view! {
         <Show when=move || name.with(Option::is_some) fallback=|| view! {
@@ -59,13 +67,21 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
                     <h1>{move || name.get().unwrap_or_default()}</h1>
                     <nav class="spectabs">
                         <a href=link(SpecTab::Requirements) class:active=move || tab.get() == SpecTab::Requirements>"Requirements"</a>
+                        <a href=link(SpecTab::Timeline) class:active=move || tab.get() == SpecTab::Timeline>"Timeline"</a>
                         <a href=link(SpecTab::History) class:active=move || tab.get() == SpecTab::History>"History"</a>
                         <a href=link(SpecTab::Settings) class:active=move || tab.get() == SpecTab::Settings>"Settings"</a>
                     </nav>
+                    <Show when=move || tab.get() == SpecTab::Requirements>
+                        <button type="button" class="plain striptoggle" class:active=move || strip.get() title="Where the spec is in its lifecycle" on:click=move |_| strip.update(|s| *s = !*s)>"Lifecycle"</button>
+                    </Show>
                 </div>
+                <Show when=move || strip.get() && tab.get() == SpecTab::Requirements>
+                    <timeline::TimelineStrip spec=spec on_close=Callback::new(move |_| strip.set(false)) />
+                </Show>
                 {move || match tab.get() {
                     SpecTab::Requirements => view! { <columns::Columns spec=spec selected=item /> }.into_any(),
                     SpecTab::Settings => view! { <settings::SpecSettings spec=spec /> }.into_any(),
+                    SpecTab::Timeline => view! { <timeline::TimelinePage spec=spec event=event /> }.into_any(),
                     SpecTab::History => view! { <history::SpecHistory spec=spec item=history_item.get() /> }.into_any(),
                 }}
             </div>

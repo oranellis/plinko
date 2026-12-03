@@ -28,6 +28,8 @@ impl Viewed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SpecTab {
     Requirements,
+    /// The events in order, or one event's page with its id
+    Timeline,
     History,
     Settings,
 }
@@ -37,15 +39,21 @@ impl SpecTab {
     fn name(self) -> &'static str {
         match self {
             SpecTab::Requirements => "requirements",
+            SpecTab::Timeline => "timeline",
             SpecTab::History => "history",
             SpecTab::Settings => "settings",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [SpecTab::Requirements, SpecTab::History, SpecTab::Settings]
-            .into_iter()
-            .find(|t| t.name() == text)
+        [
+            SpecTab::Requirements,
+            SpecTab::Timeline,
+            SpecTab::History,
+            SpecTab::Settings,
+        ]
+        .into_iter()
+        .find(|t| t.name() == text)
     }
 }
 // }}}
@@ -257,6 +265,7 @@ mod tests {
             Route::Spec(plan, SpecTab::Requirements, Some(item)),
             Route::Spec(plan, SpecTab::Settings, None),
             Route::Spec(plan, SpecTab::History, Some(item)),
+            Route::Spec(plan, SpecTab::Timeline, Some(item)),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }

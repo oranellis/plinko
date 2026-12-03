@@ -13,6 +13,7 @@ use crate::{
     requirements::spec::{
         Access, Group, Level, Member, Overrides, Place, Requirement, Rules, Spec, State, Who,
     },
+    requirements::timeline::{Context, EventUpdate},
     traits::identified::Identified,
 };
 // }}}
@@ -66,6 +67,8 @@ pub enum SpecUpdate {
     State(Uuid, State),
     /// Pins a descriptor of people for the whole spec, or unpins it
     Pin(String, bool),
+    /// An event of the lifecycle
+    Event(EventUpdate),
 }
 
 // SpecUpdate supporting types {{{
@@ -194,6 +197,7 @@ impl SpecUpdate {
             SpecUpdate::Level(update) => update.assign_id(),
             SpecUpdate::Group(update) => update.assign_id(),
             SpecUpdate::Requirement(update) => update.assign_id(),
+            SpecUpdate::Event(update) => update.assign_ids(),
             _ => {}
         }
     }
@@ -204,6 +208,7 @@ impl SpecUpdate {
             SpecUpdate::Level(Crud::Add(new)) => Some(new.id),
             SpecUpdate::Group(Crud::Add(new)) => Some(new.id),
             SpecUpdate::Requirement(Crud::Add(new)) => Some(new.id),
+            SpecUpdate::Event(update) => update.added(),
             _ => None,
         }
     }
@@ -245,12 +250,59 @@ impl Spec {
     /// Applies what an update does to the spec alone; who may do it is checked before. Fails
     /// leaving the spec as it was.
     pub(crate) fn apply(&mut self, update: SpecUpdate) -> PlinkoResult<()> {
+        self.apply_by(update, &Context::default())
+    }
+
+    /// As `apply`, by someone at a time, which the timeline records
+    pub(crate) fn apply_by(&mut self, update: SpecUpdate, ctx: &Context) -> PlinkoResult<()> {
+        if !ctx.through_event {
+            self.check_lock(&update)?;
+        }
+        if let SpecUpdate::Event(update) = update {
+            let before = self.clone();
+            let result = self.event_update(update, ctx);
+            if result.is_err() {
+                *self = before;
+            }
+            return result;
+        }
         let before = self.clone();
         let result = self.apply_unchecked(update);
         if result.is_err() {
             *self = before;
         }
         result
+    }
+
+    /// What is baselined where its level, or a group around it, locks it changes only through
+    /// an event. Completing, dropping and what shows a requirement complete are not locked.
+    fn check_lock(&self, update: &SpecUpdate) -> PlinkoResult<()> {
+        let locked = |m: Member| self.locks_member(m);
+        let refused = match update {
+            SpecUpdate::Requirement(Crud::Add(new)) => self.locks(new.place),
+            SpecUpdate::Requirement(Crud::Update(p)) => {
+                let content = p.statement.is_some()
+                    || p.document.is_some()
+                    || p.owner.is_some()
+                    || p.links.is_some()
+                    || p.info.is_some();
+                content && locked(Member::Requirement(p.id))
+            }
+            SpecUpdate::Requirement(Crud::Remove(id)) => locked(Member::Requirement(*id)),
+            SpecUpdate::Group(Crud::Add(new)) => self.locks(new.place),
+            SpecUpdate::Group(Crud::Update(p)) => p.name.is_some() && locked(Member::Group(p.id)),
+            SpecUpdate::Group(Crud::Remove(id)) => locked(Member::Group(*id)),
+            SpecUpdate::Move { items, to, .. } => {
+                self.locks(*to) || items.iter().any(|m| locked(*m))
+            }
+            _ => false,
+        };
+        match refused {
+            true => {
+                Err("that is baselined, and changes only through an event of the timeline".into())
+            }
+            false => Ok(()),
+        }
     }
 
     fn apply_unchecked(&mut self, update: SpecUpdate) -> PlinkoResult<()> {
@@ -317,6 +369,7 @@ impl Spec {
                     .evidence = blocks;
                 Ok(())
             }
+            SpecUpdate::Event(_) => Err("an event's update goes through apply_by".into()),
             SpecUpdate::Pin(descriptor, pinned) => {
                 let descriptor = named(&descriptor, "a descriptor", MAX_DESCRIPTOR)?;
                 match pinned {

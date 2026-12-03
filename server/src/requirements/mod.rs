@@ -5,4 +5,5 @@ pub mod access;
 pub mod block;
 pub mod history;
 pub mod spec;
+pub mod timeline;
 pub mod update;

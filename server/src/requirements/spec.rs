@@ -33,6 +33,12 @@ pub struct Spec {
     /// Descriptors of people pinned for the whole spec
     #[serde(default)]
     pub(crate) descriptors: BTreeSet<String>,
+    /// The lifecycle, in order: the completed events first
+    #[serde(default)]
+    pub(crate) events: Vec<crate::requirements::timeline::Event>,
+    /// What the completed events froze, a scope once each
+    #[serde(default)]
+    pub(crate) baselines: Vec<crate::requirements::timeline::Baseline>,
 }
 
 // Spec supporting types {{{
@@ -449,6 +455,8 @@ impl Spec {
             groups: HashMap::new(),
             requirements: HashMap::new(),
             descriptors: BTreeSet::new(),
+            events: Vec::new(),
+            baselines: Vec::new(),
         }
     }
 
