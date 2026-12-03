@@ -210,6 +210,18 @@ pub fn BinEditor(
             })
             .unwrap_or_default()
     });
+    // a greyed bin counts for nothing, so it is shown but not changed, as it is to all but editors
+    let editable = Memo::new(move |_| {
+        let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
+        let whole = sync
+            .tenant
+            .with(|t| {
+                let t = t.as_ref()?;
+                Some(t.edits_spec(t.specs().get(&spec)?, &me?))
+            })
+            .unwrap_or(false);
+        whole && !greyed.get()
+    });
     let set = move |who: Who, present: bool| {
         send(
             spec,
@@ -238,15 +250,23 @@ pub fn BinEditor(
                 <For each=move || held.get() key=|h| h.clone() children=move |(who, name)| view! {
                     <span class="chip">
                         {name}
-                        <button type="button" class="plain" aria-label="Take out" on:click=move |_| set(who, false)>"✕"</button>
+                        <Show when=move || editable.get()>
+                            <button type="button" class="plain" aria-label="Take out" on:click=move |_| set(who, false)>"✕"</button>
+                        </Show>
                     </span>
                 } />
-                <Picker
-                    value=Signal::stored(String::new())
-                    choices=offered
-                    on_change=Callback::new(add)
-                    placeholder="+ Add someone or a group"
-                />
+                <Show when=move || editable.get() fallback=move || view! {
+                    <Show when=move || held.with(Vec::is_empty)>
+                        <span class="small">"Nobody"</span>
+                    </Show>
+                }>
+                    <Picker
+                        value=Signal::stored(String::new())
+                        choices=offered
+                        on_change=Callback::new(add)
+                        placeholder="+ Add someone or a group"
+                    />
+                </Show>
             </div>
         </div>
     }
@@ -359,7 +379,11 @@ fn Levels(spec: ShortId) -> impl IntoView {
         f(&mut patch);
         send(spec, SpecUpdate::Level(Crud::Update(patch)));
     };
+    let opened = RwSignal::new(None::<Uuid>);
     view! {
+        {move || opened.get().map(|id| view! {
+            <LevelWindow spec=spec id=id on_close=Callback::new(move |()| opened.set(None)) />
+        })}
         <section>
             <h2>"Levels"</h2>
             <p class="small">
@@ -369,20 +393,21 @@ fn Levels(spec: ShortId) -> impl IntoView {
             <ol class="levels">
                 <For each=move || rows.get() key=|r| (r.id, r.name.clone(), r.prefix.clone(), r.rules, r.empty, r.above, r.below) children=move |row| {
                     let id = row.id;
-                    let name = RwSignal::new(row.name.clone());
-                    let prefix = RwSignal::new(row.prefix.clone());
-                    let rules = row.rules;
                     let above = row.above;
                     let below = row.below;
                     view! {
                         <li class="levelrow">
                             <div class="levelnames">
-                                <Text value=name on_input=Callback::new(move |v| name.set(v)) />
-                                <Text value=prefix on_input=Callback::new(move |v| prefix.set(v)) />
-                                <button type="button" on:click=move |_| patch(id, &|p| {
-                                    p.name = Some(name.get_untracked());
-                                    p.prefix = Some(prefix.get_untracked());
-                                })>"Save"</button>
+                                <button type="button" class="plain cog" title="The level's settings" aria-label="The level's settings" on:click=move |_| opened.set(Some(id))>
+                                    <crate::icons::Icon kind=crate::icons::IconKind::Settings size=16 />
+                                </button>
+                                <span class="levelname">{row.name.clone()}</span>
+                                <span class="small">{format!("{}-", row.prefix)}</span>
+                                <span class="small">{match row.rules.satisfaction {
+                                    Rule::Own => "satisfied by itself",
+                                    Rule::Below => "satisfied by what is below",
+                                    Rule::Both => "satisfied by itself and what is below",
+                                }}</span>
                                 <button type="button" class="plain" title="Move up" disabled=above.is_none() on:click=move |_| {
                                     if let Some(after) = above {
                                         patch(id, &|p| p.after = Some(after));
@@ -397,22 +422,6 @@ fn Levels(spec: ShortId) -> impl IntoView {
                                     send(spec, SpecUpdate::Level(Crud::Remove(id)));
                                 }>"✕"</button>
                             </div>
-                            <Field label="Satisfied">
-                                <Segmented
-                                    value=Signal::stored(rule_value(rules.satisfaction).to_string())
-                                    options=RULES.to_vec()
-                                    on_change=Callback::new(move |v: String| patch(id, &|p| p.rules = Some(Rules { satisfaction: rule_of(&v), ..rules })))
-                                />
-                            </Field>
-                            <label class="check">
-                                <crate::ui::Toggle
-                                    on=rules.lock_baselined
-                                    on_change=Callback::new(move |on| patch(id, &|p| p.rules = Some(Rules { lock_baselined: on, ..rules })))
-                                    label="Locked once baselined"
-                                />
-                                "What is baselined changes only through an event of the timeline"
-                            </label>
-                            <BinEditor spec=spec scope=Scope::Level(id) editors=true greyed=Signal::stored(false) label="Editors of the level" />
                         </li>
                     }
                 } />
@@ -429,6 +438,134 @@ fn Levels(spec: ShortId) -> impl IntoView {
                 <button type="button" on:click=move |_| add()>"Add Level"</button>
             </div>
         </section>
+    }
+}
+// }}}
+
+// LevelWindow {{{
+/// One level's settings: its name and prefix, the rule it is satisfied by, whether its baselines
+/// lock, and its editors
+#[component]
+pub fn LevelWindow(spec: ShortId, id: Uuid, on_close: Callback<()>) -> impl IntoView {
+    let sync = use_sync();
+    let level = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            let l = t.as_ref()?.specs().get(&spec)?.level(id)?;
+            Some((
+                l.name().to_string(),
+                l.prefix().to_string(),
+                l.rules(),
+                l.members().is_empty(),
+            ))
+        })
+    });
+    let whole = Memo::new(move |_| {
+        let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
+        sync.tenant
+            .with(|t| {
+                let t = t.as_ref()?;
+                Some(t.edits_spec(t.specs().get(&spec)?, &me?))
+            })
+            .unwrap_or(false)
+    });
+    let (was_name, was_prefix) = level
+        .get_untracked()
+        .map(|(n, p, ..)| (n, p))
+        .unwrap_or_default();
+    let name = RwSignal::new(was_name);
+    let prefix = RwSignal::new(was_prefix);
+    let rules = move || level.with(|l| l.as_ref().map(|l| l.2)).unwrap_or_default();
+    let patch = move |f: &dyn Fn(&mut LevelPatch)| {
+        let mut patch = LevelPatch {
+            id,
+            ..Default::default()
+        };
+        f(&mut patch);
+        send(spec, SpecUpdate::Level(Crud::Update(patch)));
+    };
+    let save = move || {
+        let (n, p) = (name.get_untracked(), prefix.get_untracked());
+        let (was_n, was_p) = level
+            .get_untracked()
+            .map(|(n, p, ..)| (n, p))
+            .unwrap_or_default();
+        if (n != was_n || p != was_p) && !n.trim().is_empty() {
+            patch(&|l| {
+                l.name = Some(n.clone());
+                l.prefix = Some(p.clone());
+            });
+        }
+        on_close.run(());
+    };
+    let title = Signal::derive(move || {
+        level
+            .with(|l| l.as_ref().map(|l| format!("{} Settings", l.0)))
+            .unwrap_or_else(|| "A Deleted Level".to_string())
+    });
+    view! {
+        <crate::ui::Modal title=title on_close=on_close>
+            <div class="levelwindow" class:readonly=move || !whole.get()>
+                <Show when=move || !whole.get()>
+                    <p class="small">"Only the spec's editors change its levels."</p>
+                </Show>
+                <div class="row">
+                    <Field label="Name">
+                        <Text value=name on_input=Callback::new(move |v| name.set(v)) />
+                    </Field>
+                    <Field label="Key prefix">
+                        <Text value=prefix on_input=Callback::new(move |v| prefix.set(v)) />
+                    </Field>
+                </div>
+                <Field label="Satisfied">
+                    <Segmented
+                        value=Signal::derive(move || rule_value(rules().satisfaction).to_string())
+                        options=RULES.to_vec()
+                        on_change=Callback::new(move |v: String| {
+                            if whole.get_untracked() {
+                                let now = rules();
+                                patch(&|p| p.rules = Some(Rules { satisfaction: rule_of(&v), ..now }));
+                            }
+                        })
+                    />
+                </Field>
+                <label class="check">
+                    {move || {
+                        let now = rules();
+                        view! {
+                            <crate::ui::Toggle
+                                on=now.lock_baselined
+                                on_change=Callback::new(move |on| {
+                                    if whole.get_untracked() {
+                                        patch(&|p| p.rules = Some(Rules { lock_baselined: on, ..now }));
+                                    }
+                                })
+                                label="Locked once baselined"
+                            />
+                        }
+                    }}
+                    "What is baselined changes only through an event of the timeline"
+                </label>
+                <BinEditor spec=spec scope=Scope::Level(id) editors=true greyed=Signal::stored(false) label="Editors of the level" />
+                <div class="choicebar">
+                    <Show when=move || whole.get()>
+                        <button
+                            type="button"
+                            class="danger"
+                            disabled=move || !level.with(|l| l.as_ref().is_some_and(|l| l.3))
+                            title="Delete the level, once it is empty"
+                            on:click=move |_| {
+                                send(spec, SpecUpdate::Level(Crud::Remove(id)));
+                                on_close.run(());
+                            }
+                        >"Delete Level"</button>
+                    </Show>
+                    <button type="button" on:click=move |_| on_close.run(())>"Close"</button>
+                    <Show when=move || whole.get()>
+                        <button type="button" class="primary" on:click=move |_| save()>"Save"</button>
+                    </Show>
+                </div>
+            </div>
+        </crate::ui::Modal>
     }
 }
 // }}}

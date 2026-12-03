@@ -247,6 +247,8 @@ pub enum EventUpdate {
     Item(Uuid, Crud<NewReviewItem, ReviewPatch>),
     /// The actor signs the open event off
     Sign(Uuid),
+    /// The actor takes back their sign off of the open event
+    Unsign(Uuid),
     /// Keeps an edit on an open event until it is completed
     Stage {
         event: Uuid,
@@ -699,6 +701,11 @@ impl Spec {
                 let event = self.open_event(event)?;
                 event.staged.retain(|s| s.id != id);
                 event.items.retain(|i| i.kind != ReviewKind::Change(id));
+                Ok(())
+            }
+            EventUpdate::Unsign(id) => {
+                let event = self.open_event(id)?;
+                event.signoffs.retain(|s| s.who != ctx.actor);
                 Ok(())
             }
             EventUpdate::Sign(id) => {

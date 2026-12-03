@@ -144,6 +144,32 @@ pub fn Icon(kind: IconKind, #[prop(default = 24)] size: u32) -> impl IntoView {
             <line x1="5.4" y1="11.6" x2="10.6" y2="11.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
         }
         .into_any(),
+        IconKind::History => view! {
+            <path d="M3.1 8A4.9 4.9 0 1 0 4.5 4.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            <polyline points="2.4,2.6 2.6,5.4 5.4,5.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            <polyline points="8,5.2 8,8.2 10.2,9.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+        }
+        .into_any(),
+        IconKind::Timeline => view! {
+            <line x1="1" y1="8" x2="15" y2="8" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.2 1.4" />
+            <path d="M4 5.6L6.4 8L4 10.4L1.6 8Z" fill="currentColor" />
+            <path d="M12 5.6L14.4 8L12 10.4L9.6 8Z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />
+            <line x1="8" y1="3.5" x2="8" y2="12.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+        }
+        .into_any(),
+        IconKind::Document => view! {
+            <path d="M3.5,1.8 H9.6 L12.5,4.7 V14.2 H3.5 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+            <polyline points="9.4,1.9 9.4,4.9 12.4,4.9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />
+            <line x1="5.5" y1="7.6" x2="10.5" y2="7.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+            <line x1="5.5" y1="9.9" x2="10.5" y2="9.9" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+            <line x1="5.5" y1="12.2" x2="8.6" y2="12.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+        }
+        .into_any(),
+        IconKind::Complete => view! {
+            <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.3" />
+            <polyline points="5,8.3 7.1,10.4 11,6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        }
+        .into_any(),
         IconKind::Data => view! {
             <rect x="2.4" y="3" width="11.2" height="3.2" rx="1" stroke="currentColor" stroke-width="1.2" />
             <rect x="2.4" y="9.8" width="11.2" height="3.2" rx="1" stroke="currentColor" stroke-width="1.2" />
@@ -284,4 +310,12 @@ pub enum IconKind {
     Plus,
     Play,
     Spec,
+    /// A clock with an arrow turning back
+    History,
+    /// Events along a dotted line
+    Timeline,
+    /// A page of text
+    Document,
+    /// A tick in a circle
+    Complete,
 }

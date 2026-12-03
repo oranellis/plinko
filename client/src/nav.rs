@@ -28,8 +28,11 @@ impl Viewed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SpecTab {
     Requirements,
-    /// The events in order, or one event's page with its id
+    /// An event's page, where it is decided and completed; without one, the timeline over the
+    /// requirements
     Timeline,
+    /// An event's settings and review set, or a new event's without an id
+    EventEdit,
     History,
     Settings,
 }
@@ -40,6 +43,7 @@ impl SpecTab {
         match self {
             SpecTab::Requirements => "requirements",
             SpecTab::Timeline => "timeline",
+            SpecTab::EventEdit => "event-edit",
             SpecTab::History => "history",
             SpecTab::Settings => "settings",
         }
@@ -49,6 +53,7 @@ impl SpecTab {
         [
             SpecTab::Requirements,
             SpecTab::Timeline,
+            SpecTab::EventEdit,
             SpecTab::History,
             SpecTab::Settings,
         ]
@@ -266,6 +271,8 @@ mod tests {
             Route::Spec(plan, SpecTab::Settings, None),
             Route::Spec(plan, SpecTab::History, Some(item)),
             Route::Spec(plan, SpecTab::Timeline, Some(item)),
+            Route::Spec(plan, SpecTab::EventEdit, Some(item)),
+            Route::Spec(plan, SpecTab::EventEdit, None),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }

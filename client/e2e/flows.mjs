@@ -302,6 +302,7 @@ expect(await r.evaluate(() => document.querySelectorAll(".levelrow").length) ===
 const specAt = await r.evaluate(() => location.hash.replace("/settings", ""));
 await r.goto(`${base}/${specAt}`); await sleep(600);
 expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .emptyslot")), "an empty level has a space to add to");
+expect(await r.evaluate(() => document.querySelector(".reqcol.centre .colhead .small")?.textContent === "0 of 0"), "an empty level counts nothing, its space to add to aside");
 await r.keyboard.press("j"); await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
 await r.keyboard.type("The rover shall cross the crater"); await r.keyboard.press("Enter"); await sleep(800);
 await r.keyboard.type("The rover shall send pictures home"); await r.keyboard.press("Enter"); await sleep(800);
@@ -324,17 +325,33 @@ await r.keyboard.press("h"); await sleep(300);
 const rightKeys = await r.evaluate(() => [...document.querySelectorAll(".reqcol.down .reqkey")].map((k) => k.textContent).join());
 expect(rightKeys === "SYS-1", "moving up a level keeps it selected, and its parent's children show on the right");
 
-// a selected requirement's document is written a block at a time, and completing it lists the
-// plan work that shows it done, with how that work stands
+// the highlight stays on what a search shows, and escape lets go of it, showing every level whole
 await r.keyboard.press("Escape"); await sleep(200);
-// a click highlights a row, and a click on the highlighted one opens it
-for (let i = 0; i < 2 && !(await r.$(".reqdetails")); i++) {
+await r.keyboard.press("/"); await r.keyboard.type("pictures"); await sleep(400);
+expect(await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqrow")].filter((row) => row.classList.contains("at")).map((row) => row.querySelector(".reqkey").textContent).join() === "MIS-2"), "a search moves the highlight to what it shows");
+await r.evaluate(() => { const box = document.querySelector(".colsearch input"); box.value = ""; box.dispatchEvent(new Event("input", { bubbles: true })); box.blur(); }); await sleep(300);
+await r.keyboard.press("Escape"); await sleep(300);
+expect(await r.evaluate(() => !document.querySelector(".reqcol.centre .reqrow.at") && document.querySelectorAll(".reqcol.down .reqrow").length === 1), "escape lets go of the highlight, and the level below shows whole");
+
+// a selected requirement's card: its pencil starts editing, its owner is chosen by face, its
+// document is written in a window of its own, and the tick saves it all
+for (let i = 0; i < 2 && !(await r.$(".reqcard")); i++) {
   await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
 }
-await r.evaluate(() => document.querySelector(".reqdetails .docadd").click()); await r.waitForSelector(".docarea");
+expect(await r.evaluate(() => document.querySelector(".reqcard .ownerbtn").disabled), "out of editing, the card is shown only");
+await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Edit it']").click()); await r.waitForSelector(".reqcard.editing");
+expect(await r.evaluate(() => !!document.querySelector(".specpage .modestack .mode")), "editing shows the pencil at the top left");
+await r.evaluate(() => document.querySelector(".reqcard .ownerbtn").click()); await r.waitForSelector(".ownermenu");
+await r.evaluate(() => [...document.querySelectorAll(".ownermenu button")].find((b) => b.textContent.includes("Admin")).click()); await sleep(200);
+await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Its document']").click()); await r.waitForSelector(".modal .docadd");
+await r.evaluate(() => document.querySelector(".modal .docadd").click()); await r.waitForSelector(".docarea");
 await r.keyboard.type("It must **work** at night");
-await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keyboard.up("Control"); await sleep(800);
-expect(await r.evaluate(() => document.querySelector(".reqdetails .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
+await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keyboard.up("Control"); await sleep(300);
+expect(await r.evaluate(() => document.querySelector(".modal .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
+await r.evaluate(() => document.querySelector(".modal button[aria-label='Close']")?.click() ?? document.activeElement?.blur()); await sleep(200);
+if (await r.$(".modal")) { await r.keyboard.press("Escape"); await sleep(200); }
+await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Save']").click()); await sleep(800);
+expect(await r.evaluate(() => !document.querySelector(".reqcard.editing") && /work at night/.test(document.querySelector(".reqcard .cardpreview").textContent) && document.querySelector(".reqcard .ownername").textContent === "Admin"), "the tick saves its owner and document together");
 await r.evaluate(() => document.activeElement?.blur()); await r.keyboard.press("s"); await r.keyboard.press("c");
 await r.waitForSelector(".completewindow");
 await r.evaluate(() => document.querySelector(".completewindow .addblock button").click()); await sleep(100);
@@ -349,7 +366,7 @@ expect(await r.evaluate(() => !document.querySelector(".completewindow") && !!do
 await r.keyboard.press("e"); await r.waitForSelector(".reqeditor textarea");
 await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.up("Control");
 await r.keyboard.type("The rover shall cross any crater"); await r.keyboard.press("Enter"); await sleep(800);
-await r.evaluate(() => [...document.querySelectorAll(".reqdetails a")].find((a) => a.textContent === "History").click());
+await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Its history']").click());
 await r.waitForSelector(".entry"); await sleep(400);
 expect(await r.evaluate(() => /cross the crater.*cross any crater/s.test(document.querySelector(".entry")?.innerText ?? "")), "the history shows a statement's change, before and after");
 await r.evaluate(() => [...document.querySelectorAll(".entry button")].find((b) => b.textContent === "Undo").click()); await sleep(1200);
@@ -357,41 +374,56 @@ const statements = await r.evaluate(() => [...document.querySelectorAll(".entry"
 await r.evaluate(() => history.back()); await sleep(800);
 expect(statements >= 2 && (await text(r)).includes("The rover shall cross the crater"), "undoing puts it back, as a new entry");
 
-// the lifecycle: an event baselines a level when it is completed, in order, and the rows show it
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
-await r.waitForSelector(".eventlist");
-for (const name of ["SRR", "CDR"]) {
-  await r.type("input[placeholder^='New event']", name); await r.keyboard.press("Enter"); await sleep(500);
-}
-expect(await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].map((a) => a.textContent).join(",")) === "SRR,CDR", "events are added in order");
-await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "CDR").click());
-await r.waitForSelector(".eventpage");
-await r.evaluate(() => [...document.querySelectorAll(".eventpage button.picker")].find((b) => b.textContent.includes("Baseline")).click());
-await r.waitForSelector(".popover input.search"); await r.keyboard.type("Mission"); await r.keyboard.press("Enter"); await sleep(600);
+// the timeline comes in from the top; events are made in an editor of their own, their review
+// set chosen there, a baseline picked on the board
+const icon = (label) => r.evaluate((label) => document.querySelector(`.specicons button[aria-label='${label}']`).click(), label);
+const track = () => r.evaluate(() => [...document.querySelectorAll(".trackevent .eventname")].map((b) => b.textContent).join(","));
+const openEvent = async (name) => {
+  if (!(await r.$(".timelinepop"))) { await icon("Timeline"); await r.waitForSelector(".timelinepop"); }
+  await r.evaluate((name) => [...document.querySelectorAll(".trackevent .eventname")].find((b) => b.textContent === name).click(), name);
+  await r.waitForSelector(".eventpage"); await sleep(300);
+};
+const backToTimeline = async () => { await r.evaluate(() => document.querySelector(".eventhead button[aria-label='Back to the timeline']").click()); await r.waitForSelector(".timelinepop"); await sleep(300); };
+const newEvent = async (name) => {
+  await click(r, "New Event"); await r.waitForSelector(".eventeditor input[data-key='n']"); await sleep(200);
+  await r.type(".eventeditor input[data-key='n']", name);
+};
+await icon("Timeline"); await r.waitForSelector(".timelinepop");
+await newEvent("SRR"); await r.keyboard.press("Enter"); await r.waitForSelector(".timelinepop"); await sleep(400);
+await newEvent("CDR");
+await r.evaluate(() => document.querySelector(".eventeditor button.addreview").click()); await r.waitForSelector(".kindchoice");
+await r.evaluate(() => [...document.querySelectorAll(".kindchoice button")].find((b) => b.textContent.includes("Baseline")).click()); await sleep(200);
+await click(r, "Pick on the Board"); await r.waitForSelector(".pickbanner");
+expect(await r.evaluate(() => !document.querySelector(".reqcard") && !!document.querySelector(".reqcols.picking")), "picking on the board shows the requirements simply");
+await r.evaluate(() => [...document.querySelectorAll(".pickbanner button")].find((b) => b.textContent.includes("The Whole of")).click());
+await r.waitForSelector(".eventeditor .reviewrow.new");
+expect(await r.evaluate(() => (document.querySelector(".eventeditor input[data-key='n']").value === "CDR") && /Baseline: Mission/.test(document.querySelector(".eventeditor .reviewset").innerText)), "what is picked joins the review set of the event being made, kept as it was");
+await r.evaluate(() => document.querySelector(".eventeditor button[aria-label='Save']").click()); await r.waitForSelector(".timelinepop"); await sleep(500);
+expect(await track() === "SRR,CDR", "events are added in order");
+await openEvent("CDR");
 await r.evaluate(() => [...document.querySelectorAll(".reviewrow .segmented button")].find((b) => b.textContent === "Freeze").click()); await sleep(600);
 expect(await r.evaluate(() => [...document.querySelectorAll("button.primary")].find((b) => b.textContent === "Complete Event")?.disabled), "an event waits for those before it");
-await r.evaluate(() => [...document.querySelectorAll(".eventpage a")].find((a) => a.textContent === "The lifecycle").click()); await sleep(400);
-await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "SRR").click()); await r.waitForSelector(".eventpage");
+await backToTimeline(); await openEvent("SRR");
+await click(r, "Sign Off"); await sleep(400);
+expect((await text(r)).includes("Take Back My Sign Off"), "a sign off can be taken back");
+await click(r, "Take Back My Sign Off"); await sleep(400);
+expect(await r.evaluate(() => document.querySelectorAll(".signoffs li").length === 0), "taking it back takes it off the event");
 await click(r, "Sign Off"); await sleep(400);
 await click(r, "Complete Event"); await sleep(800);
-expect(/Completed.*Chain head [0-9a-f]{64}/.test(await text(r)), "a completed event shows the chain head it vouches for");
-await r.evaluate(() => [...document.querySelectorAll(".eventpage a")].find((a) => a.textContent === "The lifecycle").click()); await sleep(400);
-await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "CDR").click()); await r.waitForSelector(".eventpage");
-await sleep(300); await click(r, "Complete Event"); await sleep(800);
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
-await r.waitForSelector(".reqcol.centre .reqrow"); await sleep(400);
-expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .reqrow .frozen")), "a requirement of a baselined level shows it");
-await click(r, "Lifecycle"); await r.waitForSelector(".timelinestrip");
-expect(await r.evaluate(() => document.querySelectorAll(".stripevent.done").length === 2), "the lifecycle strip shows both events done");
+expect(/Completed.*Chain head [0-9a-f]{64}/s.test(await text(r)), "a completed event shows the chain head it vouches for");
+await backToTimeline(); await openEvent("CDR");
+await click(r, "Complete Event"); await sleep(800);
+await backToTimeline();
+expect(await r.evaluate(() => document.querySelectorAll(".trackevent.done").length === 2 && parseFloat(document.querySelector(".trackfill").style.width) > 50), "the timeline fills as its events are completed");
+await r.keyboard.press("t"); await sleep(300);
+expect(await r.evaluate(() => !document.querySelector(".timelinepop") && !!document.querySelector(".reqcol.centre .reqrow .frozen")), "t closes the timeline, and a requirement of a baselined level shows it");
 
 // an edit targeted at an event waits on it, shown as it will be, and is made when it is completed
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
-await r.waitForSelector(".eventlist");
-await r.type("input[placeholder^='New event']", "Rework"); await r.keyboard.press("Enter"); await sleep(500);
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
-await r.waitForSelector(".targetbar");
+await icon("Timeline"); await r.waitForSelector(".timelinepop");
+await newEvent("Rework"); await r.keyboard.press("Enter"); await r.waitForSelector(".timelinepop"); await sleep(400);
+await r.keyboard.press("t"); await sleep(300);
 const pickTarget = async (at, name) => {
-  await r.evaluate((at) => document.querySelectorAll(".targetbar .picker")[at].click(), at);
+  await r.evaluate((at) => document.querySelectorAll(".edittarget .picker")[at].click(), at);
   await r.waitForSelector(".popover input.search"); await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(500);
 };
 await pickTarget(0, "Rework");
@@ -403,21 +435,28 @@ expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow.cha
 await r.keyboard.press("Escape"); await sleep(200);
 await pickTarget(0, "Ad Hoc");
 expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow .reqstatement")?.textContent === "The rover shall cross the crater"), "the spec as it is now does not have it yet");
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
-await r.waitForSelector(".eventlist");
-await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "Rework").click()); await r.waitForSelector(".reviewrow");
+await openEvent("Rework");
 expect(/Changes MIS-1 its statement to “The rover shall cross every crater”/.test(await text(r)), "the event's review set lists the change");
 await r.evaluate(() => [...document.querySelectorAll(".reviewrow .segmented button")].find((b) => b.textContent === "Accept").click()); await sleep(600);
 await click(r, "Complete Event"); await sleep(800);
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
+await backToTimeline(); await r.keyboard.press("t");
 await r.waitForSelector(".reqcol.centre .reqrow"); await sleep(300);
 expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow .reqstatement")?.textContent === "The rover shall cross every crater"), "completing the event makes the change");
 await pickTarget(1, "CDR");
 expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .reqrow.changed .reqstatement.diffed")), "comparing with an earlier event shows what changed since");
-await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "History").click());
+await icon("History");
 await r.waitForSelector(".spechistory .segmented");
 await r.evaluate(() => [...document.querySelectorAll(".spechistory .segmented button")].find((b) => b.textContent === "By Event").click()); await sleep(400);
 expect(/Rework.*Changes MIS-1.*Made/s.test(await r.evaluate(() => document.querySelector(".spechistory").innerText)), "the history by event lists each event's changes and what became of them");
+
+// a level's cog opens its own settings
+await icon("History"); await r.waitForSelector(".reqcol.centre .colhead .cog");
+await r.evaluate(() => document.querySelector(".reqcol.centre .colhead .cog").click()); await r.waitForSelector(".levelwindow");
+expect(await r.evaluate(() => /Settings/.test(document.querySelector(".modal").innerText) && !!document.querySelector(".levelwindow .segmented")), "a level's cog opens its settings");
+await r.keyboard.press("Escape"); await sleep(300);
+await r.keyboard.press(","); await r.waitForSelector(".specsettings", { timeout: 3000 }).catch(() => {});
+expect(!!(await r.$(".specsettings")), ", opens the spec's settings from the keys");
+await r.keyboard.press(","); await sleep(400);
 
 // a milestone tied to an event of the spec says which, and how it stands
 await r.goto(`${base}/#/`); await sleep(600);

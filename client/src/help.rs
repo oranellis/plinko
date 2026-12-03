@@ -20,8 +20,12 @@ use crate::{
     rulecalendar::{HOURS_KEYS, WEEK_KEYS},
     settings::SETTINGS_KEYS,
     spec::{
-        columns::{ADD_KEYS as SPEC_ADD_KEYS, LINK_KEYS, MOVE_KEYS, SPEC_KEYS, STATE_KEYS},
+        columns::{
+            ADD_KEYS as SPEC_ADD_KEYS, LINK_KEYS, MOVE_KEYS, PICK_KEYS as SPEC_PICK_KEYS,
+            SPEC_KEYS, STATE_KEYS,
+        },
         settings::SPEC_SETTINGS_KEYS,
+        timeline::{ADD_REVIEW_KEYS, EVENT_EDIT_KEYS, EVENT_KEYS},
     },
     specs::SPECS_KEYS,
     tenant::TENANT_KEYS,
@@ -153,6 +157,27 @@ const PAGES: &[Page] = &[
                         &[Keys::Table(&LINK_KEYS)],
                     ),
                     (None, "In its settings", &[Keys::Table(&SPEC_SETTINGS_KEYS)]),
+                ],
+            ),
+            (
+                "Its timeline",
+                &[
+                    (None, "On an event's page", &[Keys::Table(&EVENT_KEYS)]),
+                    (
+                        None,
+                        "Making or changing an event",
+                        &[Keys::Table(&EVENT_EDIT_KEYS)],
+                    ),
+                    (
+                        None,
+                        "Adding to its review set",
+                        &[Keys::Table(&ADD_REVIEW_KEYS)],
+                    ),
+                    (
+                        None,
+                        "Picking on the board for it",
+                        &[Keys::Table(&SPEC_PICK_KEYS)],
+                    ),
                 ],
             ),
         ],

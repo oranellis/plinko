@@ -1,11 +1,13 @@
-//! A spec's lifecycle: the events in order, each event's page with its review set, and the strip
-//! that comes in over the requirements to show where the spec is in it.
+//! A spec's lifecycle: the timeline that comes in over the requirements to show where the spec
+//! is in it, each event's page where it is decided and completed, and the editor where an event
+//! is made or changed and its review set chosen.
 
 // modules {{{
 use leptos::prelude::*;
 use plinko::{
     common::{crud::Crud, short_id::ShortId},
     requirements::{
+        block::WebLink,
         spec::{Member, Spec, State},
         timeline::{
             Checked, Decision, Event, EventPatch, EventUpdate, Frozen, NewEvent, NewReviewItem,
@@ -16,10 +18,17 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use plinko::{
+    multitenancy::tenant_update::TenantUpdateType, requirements::update::SpecTenantUpdate,
+};
+
 use crate::{
-    nav::{Route, SpecTab, navigate},
-    spec::{blocks::LinksBlock, history::hex, markdown::DocumentEditor, settings::send},
-    ui::{Choice, Picker, Segmented, use_sync},
+    icons::{Icon, IconKind},
+    keyscope::{Kind, Scope, Table, marked},
+    nav::{Route, SpecTab},
+    spec::{SpecUi, blocks::LinksBlock, history::hex, markdown::DocumentEditor, settings::send},
+    sync::Sync,
+    ui::{Choice, KeyBadge, KeyLabel, Modal, Picker, Segmented, use_sync},
 };
 // }}}
 
@@ -43,6 +52,24 @@ pub fn glyph(icon: &str) -> &'static str {
 
 fn event_update(spec: ShortId, update: EventUpdate) {
     send(spec, SpecUpdate::Event(update));
+}
+
+fn to_spec(spec: ShortId, update: EventUpdate) -> TenantUpdateType {
+    TenantUpdateType::Spec(SpecTenantUpdate::Update(
+        spec,
+        Box::new(SpecUpdate::Event(update)),
+    ))
+}
+
+/// Sends an update that adds an event, then acts with the id the server gave it. The reply comes
+/// outside any owner, so what it does is given the connection rather than finding it.
+fn add_event_then(spec: ShortId, new: NewEvent, then: impl FnOnce(Sync, Uuid) + 'static) {
+    let sync = use_sync();
+    sync.send_then(to_spec(spec, EventUpdate::Add(new)), move |created| {
+        if let Some(plinko::protocol::Created::Item(id)) = created {
+            then(sync, id);
+        }
+    });
 }
 
 /// Whether you edit the whole spec, and whether you edit any of it
@@ -245,137 +272,338 @@ fn day(day: chrono::NaiveDate) -> String {
 }
 // }}}
 
-// TimelinePage {{{
-/// The Timeline tab: the events in order, or one event's page
-#[component]
-pub fn TimelinePage(spec: ShortId, #[prop(into)] event: Signal<Option<Uuid>>) -> impl IntoView {
-    view! {
-        {move || match event.get() {
-            Some(id) => view! { <EventPage spec=spec id=id /> }.into_any(),
-            None => view! { <EventList spec=spec /> }.into_any(),
-        }}
-    }
+// keys {{{
+pub static EVENT_KEYS: Table = Table {
+    name: "An event's page",
+    rows: &[
+        marked(&["e"], "Change the event and what its review set holds"),
+        marked(&["s"], "Sign it off, or take your sign off back"),
+        marked(
+            &["c"],
+            "Complete it, once every item of its review set is decided",
+        ),
+        marked(&["t"], "Back to the timeline"),
+    ],
+    parent: None,
+    leave: None,
+};
+
+pub static EVENT_EDIT_KEYS: Table = Table {
+    name: "Making or changing an event",
+    rows: &[
+        marked(&["n"], "Type its name"),
+        marked(
+            &["a"],
+            "Add to its review set: a check that something is satisfied, or a baseline",
+        ),
+        marked(&["s"], "Save it"),
+        crate::keyscope::doc(&["escape"], "Leave it as it was"),
+    ],
+    parent: None,
+    leave: None,
+};
+
+pub static ADD_REVIEW_KEYS: Table = Table {
+    name: "Adding to a review set",
+    rows: &[
+        marked(&["c"], "Check that something is satisfied"),
+        marked(&["b"], "Baseline a level or a group"),
+        marked(&["p"], "Pick it on the board"),
+        marked(&["f"], "Find it by name"),
+    ],
+    parent: None,
+    leave: None,
+};
+// }}}
+
+// EventDraft {{{
+/// What a review set is being given from the board
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickFor {
+    Satisfied,
+    Baseline,
 }
 
+/// An item of the review set being chosen: one there, with its id, or one to add
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DraftItem {
+    pub id: Option<Uuid>,
+    pub kind: ReviewKind,
+}
+
+/// An event being made, `id` `None`, or changed, kept until it is saved or left
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventDraft {
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub icon: String,
+    pub target: Option<chrono::NaiveDate>,
+    pub notes: String,
+    pub links: Vec<WebLink>,
+    /// The open event it comes after, `None` for first of those open
+    pub after: Option<Uuid>,
+    pub items: Vec<DraftItem>,
+    /// Saving or leaving it goes back to its page, rather than to the timeline
+    pub from_page: bool,
+}
+
+/// The open event before `id`, which it comes after
+fn after_of(spec: &Spec, id: Uuid) -> Option<Uuid> {
+    let at = spec.events().iter().position(|e| e.id() == id)?;
+    let before = spec.events()[..at].last()?;
+    before.completed().is_none().then(|| before.id())
+}
+
+impl EventDraft {
+    /// A draft of an open event, or of a new one last in the line
+    pub fn of(spec: &Spec, id: Option<Uuid>) -> Option<Self> {
+        let Some(id) = id else {
+            let last = spec.events().last();
+            return Some(Self {
+                id: None,
+                name: String::new(),
+                icon: "review".to_string(),
+                target: None,
+                notes: String::new(),
+                links: Vec::new(),
+                after: last.filter(|e| e.completed().is_none()).map(Event::id),
+                items: Vec::new(),
+                from_page: false,
+            });
+        };
+        let e = spec.event(id)?;
+        if e.completed().is_some() {
+            return None;
+        }
+        Some(Self {
+            id: Some(id),
+            name: e.name().to_string(),
+            icon: e.icon().to_string(),
+            target: e.target(),
+            notes: e.notes().to_string(),
+            links: e.links().to_vec(),
+            after: after_of(spec, id),
+            items: e
+                .items()
+                .iter()
+                .map(|i| DraftItem {
+                    id: Some(i.id),
+                    kind: i.kind,
+                })
+                .collect(),
+            from_page: false,
+        })
+    }
+
+    /// Adds an item, once
+    pub fn add(&mut self, kind: ReviewKind) {
+        if !self.items.iter().any(|i| i.kind == kind) {
+            self.items.push(DraftItem { id: None, kind });
+        }
+    }
+
+    /// Sends what the draft makes or changes: a new event's details and review set once the
+    /// server has given it its id
+    fn save(&self, spec: ShortId, now: &Spec) {
+        let Some(id) = self.id else {
+            let new = NewEvent {
+                id: Uuid::new_v4(),
+                name: self.name.clone(),
+                icon: self.icon.clone(),
+                after: self.after,
+                amends: None,
+            };
+            let draft = self.clone();
+            add_event_then(spec, new, move |sync, id| {
+                draft.send_rest(sync, spec, id, None, None);
+            });
+            return;
+        };
+        self.send_rest(use_sync(), spec, id, now.event(id), Some(now));
+    }
+
+    /// Sends the changes to an event there, or the details of one just added
+    fn send_rest(
+        &self,
+        sync: Sync,
+        spec: ShortId,
+        id: Uuid,
+        event: Option<&Event>,
+        now: Option<&Spec>,
+    ) {
+        let event_update = |_: ShortId, update: EventUpdate| sync.send(to_spec(spec, update));
+        let mut patch = EventPatch {
+            id,
+            ..Default::default()
+        };
+        let changed = |was: Option<&str>, to: &str| was != Some(to);
+        if let Some(e) = event {
+            if changed(Some(e.name()), &self.name) {
+                patch.name = Some(self.name.clone());
+            }
+            if changed(Some(e.icon()), &self.icon) {
+                patch.icon = Some(self.icon.clone());
+            }
+            if now.and_then(|now| after_of(now, id)) != self.after {
+                patch.after = Some(self.after);
+            }
+        }
+        if event.map_or(self.target.is_some(), |e| e.target() != self.target) {
+            patch.target = Some(self.target);
+        }
+        if changed(event.map(Event::notes), &self.notes)
+            && !(event.is_none() && self.notes.is_empty())
+        {
+            patch.notes = Some(self.notes.clone());
+        }
+        if event.map_or(!self.links.is_empty(), |e| {
+            e.links() != self.links.as_slice()
+        }) {
+            patch.links = Some(self.links.clone());
+        }
+        let untouched = EventPatch {
+            id,
+            ..Default::default()
+        };
+        if patch != untouched {
+            event_update(spec, EventUpdate::Update(patch));
+        }
+        // items taken out, then those put in
+        if let Some(e) = event {
+            for item in e.items() {
+                if !self.items.iter().any(|d| d.id == Some(item.id)) {
+                    event_update(spec, EventUpdate::Item(id, Crud::Remove(item.id)));
+                }
+            }
+        }
+        for item in self.items.iter().filter(|i| i.id.is_none()) {
+            event_update(
+                spec,
+                EventUpdate::Item(
+                    id,
+                    Crud::Add(NewReviewItem {
+                        id: Uuid::new_v4(),
+                        kind: item.kind,
+                    }),
+                ),
+            );
+        }
+    }
+}
+// }}}
+
+// TimelinePopover {{{
+/// The lifecycle as a line that comes in over the top of the requirements, filled as far as it
+/// is completed: each event opens its page, and its pencil its settings
 #[component]
-fn EventList(spec: ShortId) -> impl IntoView {
+pub fn TimelinePopover() -> impl IntoView {
+    let ui = expect_context::<SpecUi>();
+    let spec = ui.spec;
+    let sync = use_sync();
     let data = use_spec(spec);
     let (whole, _) = use_rights(spec);
     let events = Memo::new(move |_| {
         data.with(|d| d.as_ref().map(|d| d.events().to_vec()))
             .unwrap_or_default()
     });
-    let typed = RwSignal::new(String::new());
-    let add = move || {
-        let name = typed.get_untracked();
-        if name.trim().is_empty() {
-            return;
+    let done =
+        Memo::new(move |_| events.with(|e| e.iter().filter(|e| e.completed().is_some()).count()));
+    // filled to the middle of the last completed event
+    let filled = move || {
+        let all = events.with(Vec::len);
+        match (done.get(), all) {
+            (_, 0) | (0, _) => 0.0,
+            (done, all) => (done as f64 - 0.5) / all as f64 * 100.0,
         }
-        let last = events.with_untracked(|e| e.last().map(Event::id));
-        event_update(
-            spec,
-            EventUpdate::Add(NewEvent {
-                id: Uuid::new_v4(),
-                name,
-                icon: "review".to_string(),
-                after: last,
-                amends: None,
-            }),
-        );
-        typed.set(String::new());
     };
+    let today = move || sync.tenant.with(|t| t.as_ref().map(|t| t.today()));
     view! {
-        <div class="people eventlist">
-            <section>
-                <h2>"The Lifecycle"</h2>
-                <p class="small">
-                    "Reviews and baselines, in the order they happen, as SRR, PDR, CDR. Each is completed "
-                    "on its own page, in order, once its review set is decided."
-                </p>
-                <Show when=move || events.with(Vec::is_empty)>
-                    <p class="small">"No events yet."</p>
+        <div class="timelinepop" role="region" aria-label="Timeline">
+            <div class="popbar">
+                <Icon kind=IconKind::Timeline size=18 />
+                <strong>"Timeline"</strong>
+                <span class="small">{move || match events.with(Vec::len) {
+                    0 => "No events yet: reviews and baselines, in the order they happen, as SRR, PDR, CDR".to_string(),
+                    n => format!("{} of {n} completed", done.get()),
+                }}</span>
+                <Show when=move || whole.get()>
+                    <button type="button" class="newevent" on:click=move |_| ui.edit_event(None, false)>
+                        <Icon kind=IconKind::Plus size=14 />
+                        "New Event"
+                    </button>
                 </Show>
-                <ol class="events">
-                    <For each=move || events.get().into_iter().enumerate() key=|(i, e)| (*i, crate::ui::hashed(&format!("{e:?}"))) children=move |(at, e)| {
-                        let id = e.id();
-                        let open = e.completed().is_none();
-                        let href = Route::Spec(spec, SpecTab::Timeline, Some(id)).path();
-                        let neighbours = move || events.with_untracked(|all| {
-                            let up = (at >= 1).then(|| at.checked_sub(2).map(|i| all[i].id()));
-                            let down = all.get(at + 1).map(Event::id);
-                            (up, down)
-                        });
-                        let first_open = move || events.with(|all| all.iter().position(|e| e.completed().is_none()));
-                        view! {
-                            <li class="eventrow" class:done=!open>
-                                <span class="eventglyph">{glyph(e.icon())}</span>
-                                <a href=href>{e.name().to_string()}</a>
-                                {e.amends().map(|_| view! { <span class="small">"amendment"</span> })}
-                                <span class="small">{match (e.completed(), e.target()) {
+                <button type="button" class="plain popclose" title="Close" aria-label="Close" on:click=move |_| ui.timeline.set(false)>
+                    <Icon kind=IconKind::Close size=16 />
+                </button>
+            </div>
+            <Show when=move || events.with(|e| !e.is_empty())>
+                <div class="track" style=move || format!("--events:{}", events.with(Vec::len))>
+                    <div class="trackline"><div class="trackfill" style=move || format!("width:{}%", filled())></div></div>
+                    <ol class="trackevents">
+                        {move || {
+                            let today = today();
+                            let first_open = events.with(|e| e.iter().position(|e| e.completed().is_none()));
+                            events.get().into_iter().enumerate().map(|(at, e)| {
+                                let id = e.id();
+                                let open = e.completed().is_none();
+                                let decided = e.items().iter().filter(|i| i.decision.is_some()).count();
+                                let late = open && today.is_some_and(|t| e.target().is_some_and(|d| d < t));
+                                let when = match (e.completed(), e.target()) {
                                     (Some(c), _) => format!("Completed {}", day(c.day)),
                                     (None, Some(t)) => format!("Target {}", day(t)),
-                                    (None, None) => String::new(),
-                                }}</span>
-                                <span class="small">{format!("{} items", e.items().len())}</span>
-                                <Show when=move || whole.get() && open>
-                                    <button type="button" class="plain" title="Earlier" disabled=move || first_open() == Some(at) on:click=move |_| {
-                                        if let (Some(after), _) = neighbours() {
-                                            event_update(spec, EventUpdate::Update(EventPatch { id, after: Some(after), ..Default::default() }));
-                                        }
-                                    }>"↑"</button>
-                                    <button type="button" class="plain" title="Later" on:click=move |_| {
-                                        if let (_, Some(after)) = neighbours() {
-                                            event_update(spec, EventUpdate::Update(EventPatch { id, after: Some(Some(after)), ..Default::default() }));
-                                        }
-                                    }>"↓"</button>
-                                    <button type="button" class="plain" title="Delete the event" on:click=move |_| event_update(spec, EventUpdate::Remove(id))>"✕"</button>
-                                </Show>
-                            </li>
-                        }
-                    } />
-                </ol>
-                <Show when=move || whole.get()>
-                    <div class="row">
-                        <input
-                            type="text"
-                            placeholder="New event, as Preliminary Design Review"
-                            prop:value=move || typed.get()
-                            on:input=move |ev| typed.set(event_target_value(&ev))
-                            on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); add(); }
-                        />
-                        <button type="button" on:click=move |_| add()>"Add Event"</button>
-                    </div>
-                </Show>
-            </section>
+                                    (None, None) => "No target date".to_string(),
+                                };
+                                let stands = match (open, e.items().len()) {
+                                    (false, _) => String::new(),
+                                    (true, 0) => "Nothing to review".to_string(),
+                                    (true, n) => format!("{decided} of {n} decided"),
+                                };
+                                view! {
+                                    <li
+                                        class="trackevent"
+                                        class:done=!open
+                                        class:next=first_open == Some(at)
+                                        class:late=late
+                                        class:target=move || ui.target.get() == Some(id)
+                                    >
+                                        <button type="button" class="eventdot" title="Open its page" on:click=move |_| ui.open_event(id)>
+                                            <span class="eventglyph">{glyph(e.icon())}</span>
+                                        </button>
+                                        <button type="button" class="plain eventname" on:click=move |_| ui.open_event(id)>{e.name().to_string()}</button>
+                                        <span class="small">{when}</span>
+                                        <span class="small">{stands}</span>
+                                        <Show when=move || ui.target.get() == Some(id)>
+                                            <span class="small targeted">"Edits kept here"</span>
+                                        </Show>
+                                        {(open && whole.get_untracked()).then(|| view! {
+                                            <button type="button" class="plain eventpencil" title="Change it" aria-label="Change it" on:click=move |_| ui.edit_event(Some(id), false)>
+                                                <Icon kind=IconKind::Pencil size=14 />
+                                            </button>
+                                        })}
+                                    </li>
+                                }
+                            }).collect_view()
+                        }}
+                    </ol>
+                </div>
+            </Show>
         </div>
     }
 }
 // }}}
 
 // EventPage {{{
+/// An event where it is held: its review set decided, signed off, and completed
 #[component]
-fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
+pub fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
+    let ui = expect_context::<SpecUi>();
     let sync = use_sync();
     let data = use_spec(spec);
     let (whole, any) = use_rights(spec);
     let event = Memo::new(move |_| data.with(|d| d.as_ref()?.event(id).cloned()));
     let open =
         Memo::new(move |_| event.with(|e| e.as_ref().is_some_and(|e| e.completed().is_none())));
-    let editable = Signal::derive(move || whole.get() && open.get());
-    let patch = move |f: Box<dyn FnOnce(&mut EventPatch)>| {
-        let mut patch = EventPatch {
-            id,
-            ..Default::default()
-        };
-        f(&mut patch);
-        event_update(spec, EventUpdate::Update(patch));
-    };
-    let name = RwSignal::new(
-        event
-            .get_untracked()
-            .map(|e| e.name().to_string())
-            .unwrap_or_default(),
-    );
+    let decides = Signal::derive(move || whole.get() && open.get());
     let reason = Memo::new(move |_| {
         data.with(|d| {
             let d = d.as_ref()?;
@@ -393,16 +621,14 @@ fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
     });
     let amend = move |_| {
         let name = event.with_untracked(|e| e.as_ref().map(|e| format!("{} amendment", e.name())));
-        event_update(
-            spec,
-            EventUpdate::Add(NewEvent {
-                id: Uuid::new_v4(),
-                name: name.unwrap_or_default(),
-                icon: "change".to_string(),
-                after: None,
-                amends: Some(id),
-            }),
-        );
+        let new = NewEvent {
+            id: Uuid::new_v4(),
+            name: name.unwrap_or_default(),
+            icon: "change".to_string(),
+            after: None,
+            amends: Some(id),
+        };
+        add_event_then(spec, new, move |_, made| ui.open_event(made));
     };
     let signed = Memo::new(move |_| {
         let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
@@ -416,84 +642,55 @@ fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
             .with_untracked(|t| t.as_ref()?.users().get(&who).map(|u| u.name().to_string()))
             .unwrap_or_else(|| "Someone removed".to_string())
     };
+    let back = move || {
+        ui.timeline.set(true);
+        crate::nav::navigate(Route::Spec(spec, SpecTab::Requirements, None));
+    };
+    crate::keyscope::listen_page((), |_| Some(&EVENT_KEYS));
     view! {
         <Show when=move || event.with(Option::is_some) fallback=move || view! {
-            <div class="empty"><p>"That event is not there."</p><a href=Route::Spec(spec, SpecTab::Timeline, None).path()>"The lifecycle"</a></div>
+            <div class="empty"><p>"That event is not there."</p><button type="button" on:click=move |_| back()>"The timeline"</button></div>
         }>
             <div class="people eventpage">
-                <p class="small"><a href=Route::Spec(spec, SpecTab::Timeline, None).path()>"The lifecycle"</a></p>
-                <section>
+                <header class="eventhead">
+                    <button type="button" class="iconbtn" title="Back to the timeline" aria-label="Back to the timeline" data-key="t" on:click=move |_| back()>
+                        <Icon kind=IconKind::Back size=20 />
+                        <KeyBadge key="t" of=&EVENT_KEYS />
+                    </button>
+                    <span class="eventglyph big">{move || event.with(|e| glyph(e.as_ref().map_or("", |e| e.icon())))}</span>
                     <div class="eventtitle">
-                        <span class="eventglyph">{move || event.with(|e| glyph(e.as_ref().map_or("", |e| e.icon())))}</span>
-                        <input
-                            type="text"
-                            class="eventname"
-                            prop:value=move || name.get()
-                            readonly=move || !whole.get()
-                            on:input=move |ev| name.set(event_target_value(&ev))
-                            on:change=move |_| {
-                                let n = name.get_untracked();
-                                patch(Box::new(move |p| p.name = Some(n)));
-                            }
-                        />
+                        <h2>{move || event.with(|e| e.as_ref().map(|e| e.name().to_string()))}</h2>
+                        <span class="small">{move || event.with(|e| {
+                            let e = e.as_ref()?;
+                            Some(match (e.completed(), e.target(), e.amends().is_some()) {
+                                (Some(c), ..) => format!("Completed {} by {}", day(c.day), person(c.by)),
+                                (None, Some(t), amends) => format!("{}Target {}", if amends { "An amendment. " } else { "" }, day(t)),
+                                (None, None, true) => "An amendment".to_string(),
+                                (None, None, false) => "Open, with no target date".to_string(),
+                            })
+                        })}</span>
                     </div>
-                    {move || event.with(|e| e.as_ref().and_then(|e| e.completed().cloned())).map(|c| view! {
-                        <p class="eventdone">
-                            {format!("Completed {} by {}. ", day(c.day), person(c.by))}
-                            <span class="small chainhead" title="The head of the chain of spec histories as it was completed, which vouches for everything before it">
-                                {format!("Chain head {}", hex(&c.head))}
-                            </span>
-                        </p>
-                    })}
-                    <Show when=move || whole.get()>
-                        <div class="row">
-                            <Segmented
-                                value=Signal::derive(move || event.with(|e| e.as_ref().map(|e| e.icon().to_string())).unwrap_or_default())
-                                options=ICONS.iter().map(|(n, g)| (*n, *g)).collect()
-                                on_change=Callback::new(move |icon: String| patch(Box::new(move |p| p.icon = Some(icon))))
-                            />
-                            <Show when=move || open.get()>
-                                <label class="check">
-                                    "Target date"
-                                    <input
-                                        type="date"
-                                        prop:value=move || event.with(|e| e.as_ref().and_then(|e| e.target()).map(|d| d.to_string())).unwrap_or_default()
-                                        on:change=move |ev| {
-                                            let day = event_target_value(&ev).parse().ok();
-                                            patch(Box::new(move |p| p.target = Some(day)));
-                                        }
-                                    />
-                                </label>
-                            </Show>
-                        </div>
+                    <Show when=move || decides.get()>
+                        <button type="button" class="ctx" title="Change it" aria-label="Change it" data-key="e" on:click=move |_| ui.edit_event(Some(id), true)>
+                            <Icon kind=IconKind::Pencil size=20 />
+                            <KeyBadge key="e" of=&EVENT_KEYS />
+                        </button>
                     </Show>
-                    {move || data.with(|d| {
-                        let d = d.as_ref()?;
-                        order_warning(d, id)
-                    }).map(|warning| view! { <p class="problem small">{warning}</p> })}
-                </section>
+                </header>
+                {move || event.with(|e| e.as_ref().and_then(|e| e.completed().cloned())).map(|c| view! {
+                    <p class="small chainhead" title="The head of the chain of spec histories as it was completed, which vouches for everything before it">
+                        {format!("Chain head {}", hex(&c.head))}
+                    </p>
+                })}
+                {move || data.with(|d| {
+                    let d = d.as_ref()?;
+                    order_warning(d, id)
+                }).map(|warning| view! { <p class="problem small">{warning}</p> })}
                 <section>
                     <h2>"Review Set"</h2>
-                    <ReviewSet spec=spec id=id data=data editable=editable />
+                    <ReviewSet spec=spec id=id data=data decides=decides />
                 </section>
-                <section>
-                    <h2>"Notes"</h2>
-                    <DocumentEditor
-                        value=Signal::derive(move || event.with(|e| e.as_ref().map(|e| e.notes().to_string())).unwrap_or_default())
-                        readonly=Signal::derive(move || !whole.get())
-                        on_change=Callback::new(move |notes: String| patch(Box::new(move |p| p.notes = Some(notes))))
-                    />
-                </section>
-                <section>
-                    <h2>"Links"</h2>
-                    {move || {
-                        let links = event.with(|e| e.as_ref().map(|e| e.links().to_vec())).unwrap_or_default();
-                        view! {
-                            <LinksBlock links=links editable=whole on_change=Callback::new(move |links| patch(Box::new(move |p| p.links = Some(links)))) />
-                        }
-                    }}
-                </section>
-                <section>
+                <section class="eventsign">
                     <h2>"Sign Off"</h2>
                     <ul class="signoffs">
                         {move || event.with(|e| e.as_ref().map(|e| e.signoffs().to_vec())).unwrap_or_default().into_iter().map(|s| view! {
@@ -501,30 +698,47 @@ fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
                         }).collect_view()}
                     </ul>
                     <div class="row">
-                        <Show when=move || any.get() && open.get() && !signed.get()>
-                            <button type="button" on:click=move |_| event_update(spec, EventUpdate::Sign(id))>"Sign Off"</button>
+                        <Show when=move || any.get() && open.get()>
+                            <button type="button" data-key="s" on:click=move |_| match signed.get_untracked() {
+                                true => event_update(spec, EventUpdate::Unsign(id)),
+                                false => event_update(spec, EventUpdate::Sign(id)),
+                            }>
+                                {move || match signed.get() {
+                                    true => view! { <KeyLabel text="Take Back My Sign Off" key='S' /> }.into_any(),
+                                    false => view! { <KeyLabel text="Sign Off" key='S' /> }.into_any(),
+                                }}
+                            </button>
                         </Show>
-                        <Show when=move || whole.get() && open.get()>
+                        <Show when=move || decides.get()>
                             <button
                                 type="button"
                                 class="primary"
+                                data-key="c"
                                 disabled=move || reason.get().is_some()
                                 title=move || reason.get().unwrap_or("Complete it, freezing the baselines accepted")
                                 on:click=move |_| event_update(spec, EventUpdate::Complete { id, head: Vec::new() })
-                            >"Complete Event"</button>
+                            ><KeyLabel text="Complete Event" key='C' /></button>
                             <span class="small">{move || reason.get()}</span>
                         </Show>
                         <Show when=move || whole.get() && amendable.get()>
                             <button type="button" on:click=amend>"Amend"</button>
                         </Show>
-                        <Show when=move || whole.get() && open.get()>
-                            <button type="button" class="danger" on:click=move |_| {
-                                event_update(spec, EventUpdate::Remove(id));
-                                navigate(Route::Spec(spec, SpecTab::Timeline, None));
-                            }>"Delete Event"</button>
-                        </Show>
                     </div>
                 </section>
+                <Show when=move || event.with(|e| e.as_ref().is_some_and(|e| !e.notes().is_empty() || !e.links().is_empty()))>
+                    <section>
+                        <h2>"Notes"</h2>
+                        <DocumentEditor
+                            value=Signal::derive(move || event.with(|e| e.as_ref().map(|e| e.notes().to_string())).unwrap_or_default())
+                            readonly=Signal::stored(true)
+                            on_change=Callback::new(|_: String| {})
+                        />
+                        {move || {
+                            let links = event.with(|e| e.as_ref().map(|e| e.links().to_vec())).unwrap_or_default();
+                            view! { <LinksBlock links=links editable=Signal::stored(false) on_change=Callback::new(|_| {}) /> }
+                        }}
+                    </section>
+                </Show>
             </div>
         </Show>
     }
@@ -549,124 +763,33 @@ fn order_warning(spec: &Spec, id: Uuid) -> Option<String> {
     }
 }
 
+/// The review set where it is decided
 #[component]
 fn ReviewSet(
     spec: ShortId,
     id: Uuid,
     data: Memo<Option<Spec>>,
-    #[prop(into)] editable: Signal<bool>,
+    #[prop(into)] decides: Signal<bool>,
 ) -> impl IntoView {
+    let ui = expect_context::<SpecUi>();
     let items = Memo::new(move |_| {
         data.with(|d| d.as_ref()?.event(id).map(|e| e.items().to_vec()))
             .unwrap_or_default()
     });
-    let checks = Memo::new(move |_| {
-        data.with(|d| {
-            let Some(d) = d.as_ref() else {
-                return Vec::new();
-            };
-            let mut found: Vec<Choice> = d
-                .levels()
-                .iter()
-                .map(|l| {
-                    Choice::new(
-                        format!("l{}", l.id()),
-                        format!("Every requirement of {}", l.name()),
-                        "",
-                    )
-                })
-                .collect();
-            found.extend(d.groups().values().map(|g| {
-                Choice::new(
-                    format!("g{}", g.id()),
-                    format!("Everything in {}", g.name()),
-                    "",
-                )
-            }));
-            let mut reqs: Vec<Choice> = d
-                .requirements()
-                .values()
-                .map(|r| {
-                    Choice::new(
-                        format!("r{}", r.id()),
-                        format!("{} {}", r.key(), r.statement()),
-                        "",
-                    )
-                })
-                .collect();
-            reqs.sort_by(|a, b| a.label.cmp(&b.label));
-            found.extend(reqs);
-            found
-        })
-    });
-    let scopes =
-        Memo::new(move |_| {
-            data.with(|d| {
-                let Some(d) = d.as_ref() else {
-                    return Vec::new();
-                };
-                let mut found: Vec<Choice> = d
-                    .levels()
-                    .iter()
-                    .map(|l| Choice::new(format!("l{}", l.id()), format!("Level {}", l.name()), ""))
-                    .collect();
-                found.extend(d.groups().values().map(|g| {
-                    Choice::new(format!("g{}", g.id()), format!("Group {}", g.name()), "")
-                }));
-                found
-            })
-        });
-    let add = move |kind: ReviewKind| {
-        event_update(
-            spec,
-            EventUpdate::Item(
-                id,
-                Crud::Add(NewReviewItem {
-                    id: Uuid::new_v4(),
-                    kind,
-                }),
-            ),
-        );
-    };
-    let parse = |value: &str| -> Option<(char, Uuid)> {
-        let mut chars = value.chars();
-        let tag = chars.next()?;
-        Some((tag, chars.as_str().parse().ok()?))
-    };
     view! {
         <Show when=move || items.with(Vec::is_empty)>
-            <p class="small">"Nothing to review yet: add checks that what is needed is satisfied, and the levels or groups to baseline."</p>
+            <p class="small">
+                "Nothing to review. "
+                <Show when=move || decides.get()>
+                    <button type="button" class="plain link" on:click=move |_| ui.edit_event(Some(id), true)>"Choose what it reviews"</button>
+                </Show>
+            </p>
         </Show>
         <ul class="reviewset">
             <For each=move || items.get() key=|i| crate::ui::hashed(i) children=move |item| {
-                view! { <ReviewRow spec=spec event=id item=item data=data editable=editable /> }
+                view! { <ReviewRow spec=spec event=id item=item data=data decides=decides /> }
             } />
         </ul>
-        <Show when=move || editable.get()>
-            <div class="row">
-                <Picker
-                    value=Signal::stored(String::new())
-                    choices=checks
-                    placeholder="+ Check something is satisfied"
-                    on_change=Callback::new(move |v: String| match parse(&v) {
-                        Some(('l', id)) => add(ReviewKind::Satisfied(Checked::Level(id))),
-                        Some(('g', id)) => add(ReviewKind::Satisfied(Checked::Group(id))),
-                        Some(('r', id)) => add(ReviewKind::Satisfied(Checked::Requirement(id))),
-                        _ => {}
-                    })
-                />
-                <Picker
-                    value=Signal::stored(String::new())
-                    choices=scopes
-                    placeholder="+ Baseline a level or group"
-                    on_change=Callback::new(move |v: String| match parse(&v) {
-                        Some(('l', id)) => add(ReviewKind::Baseline(Frozen::Level(id))),
-                        Some(('g', id)) => add(ReviewKind::Baseline(Frozen::Group(id))),
-                        _ => {}
-                    })
-                />
-            </div>
-        </Show>
     }
 }
 
@@ -676,7 +799,7 @@ fn ReviewRow(
     event: Uuid,
     item: ReviewItem,
     data: Memo<Option<Spec>>,
-    #[prop(into)] editable: Signal<bool>,
+    #[prop(into)] decides: Signal<bool>,
 ) -> impl IntoView {
     let id = item.id;
     let kind = item.kind;
@@ -718,11 +841,12 @@ fn ReviewRow(
     let decided = item.decision.is_some();
     view! {
         <li class="reviewrow" class:decided=decided class:warned=move || described.with(|d| d.1.as_ref().is_some_and(|t| t.starts_with('⚠')))>
+            <span class="reviewkind">{kind_icon(kind)}</span>
             <div class="reviewwhat">
                 <span>{move || described.get().0}</span>
                 <span class="small">{move || described.get().1}</span>
             </div>
-            <Show when=move || editable.get() fallback=move || view! {
+            <Show when=move || decides.get() fallback=move || view! {
                 <span class="small">{match item.decision {
                     None => "Undecided",
                     Some(Decision::Accept) => match kind { ReviewKind::Baseline(_) => "Frozen", ReviewKind::Change(_) => "Accepted", _ => "Passed" },
@@ -730,65 +854,369 @@ fn ReviewRow(
                 }}</span>
             }>
                 <Segmented value=Signal::stored(value.to_string()) options=options.clone() on_change=Callback::new(decide) />
-                <button type="button" class="plain" title="Take it out" on:click=move |_| {
-                    event_update(spec, EventUpdate::Item(event, Crud::Remove(id)));
-                }>"✕"</button>
             </Show>
         </li>
     }
 }
+
+/// The icon of a kind of review item
+fn kind_icon(kind: ReviewKind) -> AnyView {
+    match kind {
+        ReviewKind::Satisfied(_) => view! { <Icon kind=IconKind::Complete size=16 /> }.into_any(),
+        ReviewKind::Baseline(_) => view! { <span class="glyph">"❄"</span> }.into_any(),
+        ReviewKind::Change(_) => view! { <Icon kind=IconKind::Pencil size=14 /> }.into_any(),
+    }
+}
 // }}}
 
-// TimelineStrip {{{
-/// The lifecycle as a line across the top of the requirements, each event at its place, the
-/// completed ones filled in; a click on one opens its page
+// EventEditor {{{
+/// Making an event or changing one: its name, icon, date and place, its notes and links, and
+/// what its review set holds, all saved at once with the tick
 #[component]
-pub fn TimelineStrip(spec: ShortId, on_close: Callback<()>) -> impl IntoView {
+pub fn EventEditor(spec: ShortId, id: Option<Uuid>) -> impl IntoView {
+    let ui = expect_context::<SpecUi>();
     let data = use_spec(spec);
-    let sync = use_sync();
-    let events = Memo::new(move |_| {
-        data.with(|d| d.as_ref().map(|d| d.events().to_vec()))
-            .unwrap_or_default()
+    let (whole, _) = use_rights(spec);
+    // a draft kept while picking on the board is taken up again
+    let kept = ui
+        .draft
+        .with_untracked(|d| d.as_ref().is_some_and(|d| d.id == id));
+    if !kept {
+        let fresh = data.with_untracked(|d| d.as_ref().and_then(|d| EventDraft::of(d, id)));
+        ui.draft.set(fresh);
+    }
+    let draft = ui.draft;
+    let set = move |f: Box<dyn FnOnce(&mut EventDraft)>| {
+        draft.update(|d| {
+            if let Some(d) = d {
+                f(d);
+            }
+        });
+    };
+    let read =
+        move |f: fn(&EventDraft) -> String| draft.with(|d| d.as_ref().map(f)).unwrap_or_default();
+    let adding = RwSignal::new(false);
+    let order = Memo::new(move |_| {
+        let mut all = vec![Choice::new(
+            String::new(),
+            "First of those open".to_string(),
+            "",
+        )];
+        data.with(|d| {
+            if let Some(d) = d.as_ref() {
+                all.extend(
+                    d.events()
+                        .iter()
+                        .filter(|e| e.completed().is_none() && Some(e.id()) != id)
+                        .map(|e| {
+                            Choice::new(e.id().to_string(), format!("After {}", e.name()), "")
+                        }),
+                );
+            }
+        });
+        all
     });
-    let today = move || sync.tenant.with(|t| t.as_ref().map(|t| t.today()));
+    let named =
+        Memo::new(move |_| draft.with(|d| d.as_ref().is_some_and(|d| !d.name.trim().is_empty())));
+    let save = move || {
+        if !named.get_untracked() || !whole.get_untracked() {
+            return;
+        }
+        draft.with_untracked(|d| {
+            data.with_untracked(|now| {
+                if let (Some(d), Some(now)) = (d.as_ref(), now.as_ref()) {
+                    d.save(spec, now);
+                }
+            });
+        });
+        ui.leave_draft(id);
+    };
+    let cancel = move || ui.leave_draft(None);
+    let remove = move |_| {
+        if let Some(id) = id {
+            event_update(spec, EventUpdate::Remove(id));
+        }
+        ui.draft.set(None);
+        ui.leave_draft(None);
+    };
+    Scope::new(Kind::Mode, || true, Callback::new(move |()| cancel()));
+    crate::keyscope::listen_page((), |_| Some(&EVENT_EDIT_KEYS));
+    let name_box = NodeRef::<leptos::html::Input>::new();
+    if id.is_none() && !kept {
+        crate::ui::focus_when_drawn(name_box);
+    }
     view! {
-        <div class="timelinestrip">
-            <div class="stripbar">
-                <strong>"Lifecycle"</strong>
-                <a href=Route::Spec(spec, SpecTab::Timeline, None).path()>"All events"</a>
-                <button type="button" class="plain" title="Close" on:click=move |_| on_close.run(())>"✕"</button>
+        <Show when=move || draft.with(Option::is_some) fallback=move || view! {
+            <div class="empty"><p>"That event is completed, or not there, so it is not changed."</p><button type="button" on:click=move |_| cancel()>"The timeline"</button></div>
+        }>
+            <div class="modestack" aria-live="polite">
+                <div class="mode fadein" style="--i:0" title=if id.is_some() { "Changing the event" } else { "Making an event" }>
+                    <Icon kind=if id.is_some() { IconKind::Pencil } else { IconKind::Plus } size=40 />
+                </div>
             </div>
-            <div class="stripline">
-                <Show when=move || events.with(Vec::is_empty)>
-                    <p class="small">"No events yet. Add reviews and baselines under All events."</p>
-                </Show>
-                <ol>
+            <div class="people eventeditor">
+                <header class="eventhead">
+                    <span class="eventglyph big">{move || glyph(&read(|d| d.icon.clone()))}</span>
+                    <div class="eventtitle">
+                        <h2>{move || match id {
+                            Some(_) => format!("Changing {}", read(|d| d.name.clone())),
+                            None => "New Event".to_string(),
+                        }}</h2>
+                        <span class="small">"Its review set is chosen here, and decided when the event is held."</span>
+                    </div>
+                    <div class="savebtns">
+                        {id.map(|_| view! {
+                            <button type="button" class="ctx danger" title="Delete the event" aria-label="Delete the event" on:click=remove>
+                                <Icon kind=IconKind::Bin size=20 />
+                            </button>
+                        })}
+                        <button type="button" class="ctx" title="Leave it as it was" aria-label="Cancel" on:click=move |_| cancel()>
+                            <Icon kind=IconKind::Close size=20 />
+                        </button>
+                        <button type="button" class="ctx save" title="Save" aria-label="Save" data-key="s" disabled=move || !named.get() || !whole.get() on:click=move |_| save()>
+                            <Icon kind=IconKind::Tick size=22 />
+                            <KeyBadge key="s" of=&EVENT_EDIT_KEYS />
+                        </button>
+                    </div>
+                </header>
+                <section class="eventfields">
+                    <label class="field">
+                        <span><KeyLabel text="Name" key='N' /></span>
+                        <input
+                            type="text"
+                            node_ref=name_box
+                            data-key="n"
+                            placeholder="As Preliminary Design Review"
+                            prop:value=move || read(|d| d.name.clone())
+                            on:input=move |ev| { let v = event_target_value(&ev); set(Box::new(move |d| d.name = v)); }
+                            on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); save(); }
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"Icon"</span>
+                        <Segmented
+                            value=Signal::derive(move || read(|d| d.icon.clone()))
+                            options=ICONS.iter().map(|(n, g)| (*n, *g)).collect()
+                            on_change=Callback::new(move |icon: String| set(Box::new(move |d| d.icon = icon)))
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"Target date"</span>
+                        <input
+                            type="date"
+                            prop:value=move || draft.with(|d| d.as_ref().and_then(|d| d.target).map(|t| t.to_string())).unwrap_or_default()
+                            on:change=move |ev| { let day = event_target_value(&ev).parse().ok(); set(Box::new(move |d| d.target = day)); }
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"In the line"</span>
+                        <Picker
+                            value=Signal::derive(move || draft.with(|d| d.as_ref().and_then(|d| d.after).map(|a| a.to_string())).unwrap_or_default())
+                            choices=order
+                            on_change=Callback::new(move |v: String| { let after = v.parse().ok(); set(Box::new(move |d| d.after = after)); })
+                        />
+                    </label>
+                </section>
+                <section>
+                    <h2>"Review Set"</h2>
+                    <Show when=move || draft.with(|d| d.as_ref().is_some_and(|d| d.items.is_empty()))>
+                        <p class="small">"Nothing to review yet: add checks that what is needed is satisfied, and the levels or groups to baseline."</p>
+                    </Show>
+                    <ul class="reviewset">
+                        {move || {
+                            let items = draft.with(|d| d.as_ref().map(|d| d.items.clone())).unwrap_or_default();
+                            items.into_iter().enumerate().map(|(at, item)| {
+                                let (what, stands) = data.with_untracked(|d| d.as_ref().map(|d| describe(d, item.kind))).unwrap_or_default();
+                                let staged = matches!(item.kind, ReviewKind::Change(_));
+                                view! {
+                                    <li class="reviewrow" class:new=item.id.is_none()>
+                                        <span class="reviewkind">{kind_icon(item.kind)}</span>
+                                        <div class="reviewwhat">
+                                            <span>{what}</span>
+                                            <span class="small">{match (staged, stands) {
+                                                (true, _) => Some("An edit kept on the event, taken off on the board".to_string()),
+                                                (false, stands) => stands,
+                                            }}</span>
+                                        </div>
+                                        {(!staged).then(|| view! {
+                                            <button type="button" class="plain" title="Take it out" aria-label="Take it out" on:click=move |_| set(Box::new(move |d| { d.items.remove(at); }))>
+                                                <Icon kind=IconKind::Close size=14 />
+                                            </button>
+                                        })}
+                                    </li>
+                                }
+                            }).collect_view()
+                        }}
+                    </ul>
+                    <button type="button" class="addreview" data-key="a" on:click=move |_| adding.set(true)>
+                        <Icon kind=IconKind::Plus size=14 />
+                        <KeyLabel text="Add to the Review Set" key='A' />
+                    </button>
+                </section>
+                <section>
+                    <h2>"Notes"</h2>
+                    <DocumentEditor
+                        value=Signal::derive(move || read(|d| d.notes.clone()))
+                        on_change=Callback::new(move |notes: String| set(Box::new(move |d| d.notes = notes)))
+                    />
+                </section>
+                <section>
+                    <h2>"Links"</h2>
                     {move || {
-                        let today = today();
-                        // where today falls: after the last event dated before it
-                        let mut marked = false;
-                        events.get().into_iter().map(|e| {
-                            let href = Route::Spec(spec, SpecTab::Timeline, Some(e.id())).path();
-                            let now = !marked && today.is_some_and(|t| e.completed().is_none() && e.target().is_none_or(|d| d >= t));
-                            marked |= now;
-                            view! {
-                                {now.then(|| view! { <li class="today" title="Today">"Today"</li> })}
-                                <li class="stripevent" class:done=e.completed().is_some()>
-                                    <a href=href>
-                                        <span class="eventglyph">{glyph(e.icon())}</span>
-                                        <span class="stripname">{e.name().to_string()}</span>
-                                        <span class="small">{match (e.completed(), e.target()) {
-                                            (Some(c), _) => day(c.day),
-                                            (None, Some(t)) => day(t),
-                                            _ => String::new(),
-                                        }}</span>
-                                    </a>
-                                </li>
-                            }
-                        }).collect_view()
+                        // drawn again only when the draft is taken up, so typing in a link keeps it
+                        let _ = kept;
+                        let links = draft.with_untracked(|d| d.as_ref().map(|d| d.links.clone())).unwrap_or_default();
+                        view! {
+                            <LinksBlock links=links editable=Signal::stored(true) on_change=Callback::new(move |links: Vec<WebLink>| set(Box::new(move |d| d.links = links))) />
+                        }
                     }}
-                </ol>
+                </section>
             </div>
+            <Show when=move || adding.get()>
+                <AddReview on_close=Callback::new(move |()| adding.set(false)) />
+            </Show>
+        </Show>
+    }
+}
+// }}}
+
+// AddReview {{{
+/// Adds to the draft's review set: first what kind of item, then what it is of, found by name
+/// or picked on the board
+#[component]
+fn AddReview(on_close: Callback<()>) -> impl IntoView {
+    let kind = RwSignal::new(None::<PickFor>);
+    let title = Signal::derive(move || match kind.get() {
+        None => "Add to the Review Set".to_string(),
+        Some(PickFor::Satisfied) => "Check It Is Satisfied".to_string(),
+        Some(PickFor::Baseline) => "Baseline".to_string(),
+    });
+    view! {
+        <Modal title=title on_close=on_close>
+            <AddReviewBody kind=kind on_close=on_close />
+        </Modal>
+    }
+}
+
+#[component]
+fn AddReviewBody(kind: RwSignal<Option<PickFor>>, on_close: Callback<()>) -> impl IntoView {
+    let ui = expect_context::<SpecUi>();
+    let data = use_spec(ui.spec);
+    crate::keyscope::listen_page((), |_| Some(&ADD_REVIEW_KEYS));
+    let typed = RwSignal::new(String::new());
+    let search = NodeRef::<leptos::html::Input>::new();
+    // what can be chosen for the kind, found by what is typed
+    let found = Memo::new(move |_| {
+        let Some(kind) = kind.get() else {
+            return Vec::new();
+        };
+        let typed = typed.get().to_lowercase();
+        data.with(|d| {
+            let Some(d) = d.as_ref() else {
+                return Vec::new();
+            };
+            let mut all: Vec<(ReviewKind, String, &'static str)> = Vec::new();
+            for level in d.levels() {
+                let item = match kind {
+                    PickFor::Satisfied => ReviewKind::Satisfied(Checked::Level(level.id())),
+                    PickFor::Baseline => ReviewKind::Baseline(Frozen::Level(level.id())),
+                };
+                all.push((item, level.name().to_string(), "Level"));
+            }
+            let mut groups: Vec<_> = d.groups().values().collect();
+            groups.sort_by(|a, b| a.name().cmp(b.name()));
+            for group in groups {
+                let item = match kind {
+                    PickFor::Satisfied => ReviewKind::Satisfied(Checked::Group(group.id())),
+                    PickFor::Baseline => ReviewKind::Baseline(Frozen::Group(group.id())),
+                };
+                all.push((item, group.name().to_string(), "Group"));
+            }
+            if kind == PickFor::Satisfied {
+                let mut reqs: Vec<_> = d.requirements().values().collect();
+                reqs.sort_by(|a, b| a.key().cmp(b.key()));
+                for r in reqs {
+                    let item = ReviewKind::Satisfied(Checked::Requirement(r.id()));
+                    all.push((
+                        item,
+                        format!("{} {}", r.key(), r.statement()),
+                        "Requirement",
+                    ));
+                }
+            }
+            all.retain(|(_, name, _)| typed.is_empty() || name.to_lowercase().contains(&typed));
+            all.truncate(60);
+            all
+        })
+    });
+    let choose = move |item: ReviewKind| {
+        ui.draft.update(|d| {
+            if let Some(d) = d {
+                d.add(item);
+            }
+        });
+        on_close.run(());
+    };
+    let start = move |k: PickFor| kind.set(Some(k));
+    // the search takes the keys once the kind is chosen and it is drawn
+    crate::ui::focus_when_drawn(search);
+    view! {
+        <div class="addreview">
+            <Show when=move || kind.get().is_none() fallback=move || view! {
+                <div class="row">
+                    <button type="button" data-key="p" on:click=move |_| {
+                        if let Some(k) = kind.get_untracked() {
+                            on_close.run(());
+                            ui.pick(k);
+                        }
+                    }>
+                        <Icon kind=IconKind::Search size=14 />
+                        <KeyLabel text="Pick on the Board" key='P' />
+                    </button>
+                    <span class="small">"or find it:"</span>
+                </div>
+                <input
+                    type="text"
+                    class="search"
+                    node_ref=search
+                    data-key="f"
+                    placeholder=move || match kind.get() {
+                        Some(PickFor::Satisfied) => "A level, a group or a requirement",
+                        _ => "A level or a group",
+                    }
+                    prop:value=move || typed.get()
+                    on:input=move |ev| typed.set(event_target_value(&ev))
+                    on:keydown=move |ev| if ev.key() == "Enter" {
+                        ev.prevent_default();
+                        if let Some((item, ..)) = found.with_untracked(|f| f.first().cloned()) {
+                            choose(item);
+                        }
+                    }
+                />
+                <ul class="reviewfound">
+                    {move || found.get().into_iter().map(|(item, name, what)| view! {
+                        <li>
+                            <button type="button" class="plain" on:click=move |_| choose(item)>
+                                <span class="small">{what}</span>
+                                <span>{name}</span>
+                            </button>
+                        </li>
+                    }).collect_view()}
+                </ul>
+            }>
+                <div class="kindchoice">
+                    <button type="button" data-key="c" on:click=move |_| start(PickFor::Satisfied)>
+                        <Icon kind=IconKind::Complete size=28 />
+                        <strong><KeyLabel text="Check Satisfied" key='C' /></strong>
+                        <span class="small">"That a level, a group or a requirement is satisfied by its rule"</span>
+                    </button>
+                    <button type="button" data-key="b" on:click=move |_| start(PickFor::Baseline)>
+                        <span class="glyph big">"❄"</span>
+                        <strong><KeyLabel text="Baseline" key='B' /></strong>
+                        <span class="small">"Freeze a level or a group as it stands, to change only through events"</span>
+                    </button>
+                </div>
+            </Show>
         </div>
     }
 }

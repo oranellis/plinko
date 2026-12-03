@@ -869,6 +869,18 @@ fn events_complete_in_order_once_every_item_is_decided() {
     assert!(complete(&mut w, srr).is_err(), "an item is undecided");
     // the review may pass a check that is not met
     decide(&mut w, srr, check, Decision::Accept);
+    // a sign off can be taken back while the event is open
+    w.send(w.root, SpecUpdate::Event(EventUpdate::Sign(srr)))
+        .unwrap();
+    w.send(w.root, SpecUpdate::Event(EventUpdate::Unsign(srr)))
+        .unwrap();
+    assert!(
+        w.tenant.specs()[&w.spec]
+            .event(srr)
+            .unwrap()
+            .signoffs()
+            .is_empty()
+    );
     w.send(w.root, SpecUpdate::Event(EventUpdate::Sign(srr)))
         .unwrap();
     complete(&mut w, srr).unwrap();
@@ -876,6 +888,11 @@ fn events_complete_in_order_once_every_item_is_decided() {
     let done = spec.event(srr).unwrap();
     assert_eq!(done.completed().unwrap().head, vec![1, 2, 3]);
     assert_eq!(done.signoffs().len(), 1);
+    // and once completed, the sign off is kept
+    assert!(
+        w.send(w.root, SpecUpdate::Event(EventUpdate::Unsign(srr)))
+            .is_err()
+    );
     // a completed event keeps its place and is changed no more
     let moved = EventPatch {
         id: srr,

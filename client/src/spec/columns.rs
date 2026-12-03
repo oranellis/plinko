@@ -12,7 +12,7 @@ use plinko::{
     protocol::Created,
     requirements::{
         spec::{Member, Place, Spec, State},
-        timeline::{self, EventUpdate, Mark},
+        timeline::{self, Checked, EventUpdate, Frozen, Mark, ReviewKind},
         update::{
             GroupPatch, NewGroup, NewRequirement, RequirementPatch, SpecTenantUpdate, SpecUpdate,
         },
@@ -20,7 +20,10 @@ use plinko::{
 };
 use uuid::Uuid;
 
+use crate::spec::timeline::PickFor;
+
 use crate::{
+    icons::{Icon, IconKind},
     keyscope::{Action, Binding, Kind, Scope, Table, doc},
     spec::rows::{self, Node, Stop, Tie},
     sync::Sync,
@@ -38,11 +41,14 @@ pub enum Side {
     Down,
 }
 
-/// Something being written: a requirement's statement and document, or a group's name
+/// Something being written: a requirement's statement, document, owner and data, or a group's
+/// name
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Text {
     pub statement: String,
     pub document: String,
+    pub owner: Option<Uuid>,
+    pub info: Vec<plinko::requirements::block::Block>,
 }
 
 /// What a draft makes or changes
@@ -151,15 +157,12 @@ impl Diff {
 #[derive(Clone, Copy)]
 pub struct Cols {
     pub spec: ShortId,
+    pub ui: crate::spec::SpecUi,
     sync: Sync,
-    /// The spec as it is now
-    pub real: Memo<Option<Spec>>,
     /// The spec as shown: as it will be after the targeted event, if one is
     pub data: Memo<Option<Spec>>,
     /// The event edits go to, Ad Hoc for none
     pub target: RwSignal<Option<Uuid>>,
-    /// The event the spec is compared with
-    pub compare: RwSignal<Option<Uuid>>,
     /// How what is shown differs from what it is compared with
     pub diff: Memo<Diff>,
     /// Whether each requirement is satisfied
@@ -199,29 +202,8 @@ impl Cols {
             sync.tenant
                 .with(|t| t.as_ref()?.specs().get(&spec).cloned())
         });
-        let target = RwSignal::new(None::<Uuid>);
-        let compare = RwSignal::new(None::<Uuid>);
-        // an event that is gone, or completed, is no longer a target
-        Effect::new(move |_| {
-            let open = |e: Option<Uuid>| {
-                e.is_none_or(|e| {
-                    real.with(|r| {
-                        r.as_ref()
-                            .and_then(|r| r.event(e))
-                            .is_some_and(|e| e.completed().is_none())
-                    })
-                })
-            };
-            if !open(target.get()) {
-                target.set(None);
-            }
-            if compare
-                .get()
-                .is_some_and(|e| real.with(|r| r.as_ref().is_none_or(|r| r.event(e).is_none())))
-            {
-                compare.set(None);
-            }
-        });
+        let ui = expect_context::<crate::spec::SpecUi>();
+        let (target, compare) = (ui.target, ui.compare);
         let data = Memo::new(move |_| {
             let at = target.get();
             real.with(|r| {
@@ -259,11 +241,10 @@ impl Cols {
         });
         Self {
             spec,
+            ui,
             sync,
-            real,
             data,
             target,
-            compare,
             diff,
             satisfaction,
             centre: RwSignal::new(start),
@@ -395,20 +376,7 @@ fn centre_tree(c: Cols) -> Memo<Vec<Node>> {
             let Some(d) = d.as_ref() else {
                 return Vec::new();
             };
-            let keep = (!typed.trim().is_empty() && c.linking.get().is_none()).then(|| {
-                let found: Vec<&plinko::requirements::spec::Requirement> = d
-                    .requirements()
-                    .values()
-                    .filter(|r| r.place().level == level)
-                    .collect();
-                let ranked = crate::fuzzy::ranked(&typed, &found, |r| r.statement());
-                let mut by_key = crate::fuzzy::ranked(&typed, &found, |r| r.key());
-                by_key.extend(ranked);
-                by_key
-                    .into_iter()
-                    .map(|r| (Member::Requirement(r.id()), Tie::Direct))
-                    .collect::<BTreeMap<_, _>>()
-            });
+            let keep = found(d, level, &typed, c.linking.get().is_some());
             let nodes = rows::tree(d, level, keep.as_ref(), &collapsed);
             match c.making.get() {
                 Some(
@@ -418,6 +386,27 @@ fn centre_tree(c: Cols) -> Memo<Vec<Node>> {
             }
         })
     })
+}
+
+/// What a search of the middle column finds, while it is not finding links
+fn found(d: &Spec, level: Uuid, typed: &str, linking: bool) -> Option<BTreeMap<Member, Tie>> {
+    if typed.trim().is_empty() || linking {
+        return None;
+    }
+    let found: Vec<&plinko::requirements::spec::Requirement> = d
+        .requirements()
+        .values()
+        .filter(|r| r.place().level == level)
+        .collect();
+    let ranked = crate::fuzzy::ranked(typed, &found, |r| r.statement());
+    let mut by_key = crate::fuzzy::ranked(typed, &found, |r| r.key());
+    by_key.extend(ranked);
+    Some(
+        by_key
+            .into_iter()
+            .map(|r| (Member::Requirement(r.id()), Tie::Direct))
+            .collect(),
+    )
 }
 
 /// What is looked at: the selected item, or else the highlighted one
@@ -487,6 +476,10 @@ fn side_tree(
                         .collect::<BTreeMap<_, _>>()
                 });
                 return rows::tree(d, level, keep.as_ref(), &collapsed);
+            }
+            // with nothing looked at, a level shows all of itself
+            if looked.is_empty() {
+                return rows::tree(d, level, None, &collapsed);
             }
             // what is looked at shows in its own column too, as the middle moves away from it
             let mut keep = ties.get();
@@ -592,6 +585,55 @@ impl Cols {
         }
     }
 
+    /// Picks a requirement or a group for the review set of the event being made
+    fn pick_member(self, member: Member) -> bool {
+        let Some(kind) = self.ui.picking.get_untracked() else {
+            return false;
+        };
+        let group_of = |id| {
+            self.data
+                .with_untracked(|d| d.as_ref()?.place_of(Member::Requirement(id))?.group)
+        };
+        let item = match (kind, member) {
+            (PickFor::Satisfied, Member::Requirement(id)) => {
+                ReviewKind::Satisfied(Checked::Requirement(id))
+            }
+            (PickFor::Satisfied, Member::Group(id)) => ReviewKind::Satisfied(Checked::Group(id)),
+            (PickFor::Baseline, Member::Group(id)) => ReviewKind::Baseline(Frozen::Group(id)),
+            // a requirement is baselined with its group
+            (PickFor::Baseline, Member::Requirement(id)) => match group_of(id) {
+                Some(group) => ReviewKind::Baseline(Frozen::Group(group)),
+                None => return false,
+            },
+        };
+        self.ui.picked(item);
+        true
+    }
+
+    fn pick_highlighted(self) -> bool {
+        match self.highlight.get_untracked() {
+            Some(Stop::Empty(Place {
+                group: Some(group), ..
+            })) => self.pick_member(Member::Group(group)),
+            Some(stop) => stop.member().is_some_and(|m| self.pick_member(m)),
+            None => false,
+        }
+    }
+
+    /// Picks the level in the middle
+    fn pick_level(self) -> bool {
+        let (Some(kind), Some(level)) =
+            (self.ui.picking.get_untracked(), self.centre.get_untracked())
+        else {
+            return false;
+        };
+        self.ui.picked(match kind {
+            PickFor::Satisfied => ReviewKind::Satisfied(Checked::Level(level)),
+            PickFor::Baseline => ReviewKind::Baseline(Frozen::Level(level)),
+        });
+        true
+    }
+
     /// Starts writing something new where it goes
     fn start_new(self, group: bool) -> bool {
         let Some((place, after)) = self.new_place() else {
@@ -610,7 +652,7 @@ impl Cols {
     }
 
     /// Edits the requirement or group acted on
-    fn edit(self) -> bool {
+    pub fn edit(self) -> bool {
         let target = match self.targets().as_slice() {
             [one] => *one,
             _ => match self.highlight.get_untracked().and_then(Stop::member) {
@@ -624,10 +666,12 @@ impl Cols {
                 Member::Requirement(id) => d.requirements().get(&id).map(|r| Text {
                     statement: r.statement().to_string(),
                     document: r.document().to_string(),
+                    owner: r.owner(),
+                    info: r.info().to_vec(),
                 }),
                 Member::Group(id) => d.groups().get(&id).map(|g| Text {
                     statement: g.name().to_string(),
-                    document: String::new(),
+                    ..Text::default()
                 }),
             }
         });
@@ -662,6 +706,8 @@ impl Cols {
                         id,
                         statement: (text.statement != was.statement).then_some(text.statement),
                         document: (text.document != was.document).then_some(text.document),
+                        owner: (text.owner != was.owner).then_some(text.owner),
+                        info: (text.info != was.info).then_some(text.info),
                         ..Default::default()
                     };
                     self.send(SpecUpdate::Requirement(Crud::Update(patch)));
@@ -860,9 +906,14 @@ fn centre_tree_now(c: Cols) -> Vec<Node> {
         return Vec::new();
     };
     let collapsed = c.collapsed.get_untracked();
+    let typed = c.filter.get_untracked();
+    let linking = c.linking.get_untracked().is_some();
     c.data.with_untracked(|d| {
         d.as_ref()
-            .map(|d| rows::tree(d, level, None, &collapsed))
+            .map(|d| {
+                let keep = found(d, level, &typed, linking);
+                rows::tree(d, level, keep.as_ref(), &collapsed)
+            })
             .unwrap_or_default()
     })
 }
@@ -1221,6 +1272,27 @@ pub static SPEC_KEYS: Table<Cols> = Table {
             inherit: false,
         },
         Binding {
+            keys: &["t"],
+            also: &[],
+            about: "Open the timeline over the page, or close it",
+            action: Action::Run(|c, _| c.ui.toggle_timeline()),
+            inherit: false,
+        },
+        Binding {
+            keys: &["i"],
+            also: &[],
+            about: "The spec's history",
+            action: Action::Run(|c, _| c.ui.toggle_tab(crate::nav::SpecTab::History)),
+            inherit: false,
+        },
+        Binding {
+            keys: &[","],
+            also: &[],
+            about: "The spec's settings",
+            action: Action::Run(|c, _| c.ui.toggle_tab(crate::nav::SpecTab::Settings)),
+            inherit: false,
+        },
+        Binding {
             keys: &["a"],
             also: &[],
             about: "Add: then r a requirement, g a group, in the group of what is highlighted",
@@ -1482,6 +1554,71 @@ pub static LINK_KEYS: Table<Cols> = Table {
     leave: None,
 };
 
+pub static PICK_KEYS: Table<Cols> = Table {
+    name: "Picking what an event reviews",
+    rows: &[
+        Binding {
+            keys: &["j", "↓"],
+            also: &[],
+            about: "Highlight the next requirement",
+            action: Action::Run(|c, _| c.step(1)),
+            inherit: false,
+        },
+        Binding {
+            keys: &["k", "↑"],
+            also: &[],
+            about: "Highlight the one before",
+            action: Action::Run(|c, _| c.step(-1)),
+            inherit: false,
+        },
+        Binding {
+            keys: &["h", "←"],
+            also: &[],
+            about: "Move the middle up a level",
+            action: Action::Run(|c, _| c.shift(-1)),
+            inherit: false,
+        },
+        Binding {
+            keys: &["l", "→"],
+            also: &[],
+            about: "Move the middle down a level",
+            action: Action::Run(|c, _| c.shift(1)),
+            inherit: false,
+        },
+        Binding {
+            keys: &["o"],
+            also: &[],
+            about: "Highlight the group around what is highlighted",
+            action: Action::Run(|c, _| c.outer()),
+            inherit: false,
+        },
+        Binding {
+            keys: &["enter"],
+            also: &[],
+            about: "Pick what is highlighted: a requirement, or a group",
+            action: Action::Run(|c, _| c.pick_highlighted()),
+            inherit: false,
+        },
+        Binding {
+            keys: &["w"],
+            also: &[],
+            about: "Pick the whole level in the middle",
+            action: Action::Run(|c, _| c.pick_level()),
+            inherit: false,
+        },
+        Binding {
+            keys: &["/"],
+            also: &[],
+            about: "Find requirements of the middle level by key or statement",
+            action: Action::Run(|c, _| c.search.get_untracked().is_some_and(|s| s.focus().is_ok())),
+            inherit: false,
+        },
+        doc(&["escape"], "Back to the event, picking nothing"),
+    ],
+    parent: None,
+    leave: None,
+};
+
 /// The table in use, by the mode the columns are in
 fn table(c: &Cols) -> Option<&'static Table<Cols>> {
     if c.making.get_untracked().is_some()
@@ -1489,6 +1626,9 @@ fn table(c: &Cols) -> Option<&'static Table<Cols>> {
         || c.grouping.get_untracked()
     {
         return None;
+    }
+    if c.ui.picking.get_untracked().is_some() {
+        return Some(&PICK_KEYS);
     }
     Some(
         match (
@@ -1515,11 +1655,23 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
     // modes escape leaves, innermost first
     Scope::new(
         Kind::Mode,
-        move || c.picked.with(|p| !p.is_empty()) || c.selected.get().is_some(),
+        move || c.ui.picking.get().is_some(),
+        Callback::new(move |()| c.ui.stop_picking()),
+    );
+    // letting go of the highlight too shows every level whole
+    Scope::new(
+        Kind::Mode,
+        move || {
+            c.ui.picking.get().is_none()
+                && (c.picked.with(|p| !p.is_empty())
+                    || c.selected.get().is_some()
+                    || c.highlight.get().is_some())
+        },
         Callback::new(move |()| {
             c.picked.set(BTreeSet::new());
             c.ranging.set(None);
             c.selected.set(None);
+            c.highlight.set(None);
         }),
     );
     Scope::new(
@@ -1597,6 +1749,20 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
         }
     });
     let centre = centre_tree(c);
+    // a search keeps the highlight on what it shows
+    Effect::new(move |_| {
+        let stops = rows::stops(&centre.get());
+        if c.filter.with_untracked(|f| f.trim().is_empty()) {
+            return;
+        }
+        let shown = c
+            .highlight
+            .get_untracked()
+            .is_some_and(|h| stops.contains(&h));
+        if !shown {
+            c.highlight.set(stops.first().copied());
+        }
+    });
     let focus = focus(c);
     let ties = ties(c, focus, centre);
     let up = side_tree(c, Side::Up, ties, focus);
@@ -1613,8 +1779,24 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
                 <a href=crate::nav::Route::Spec(spec, crate::nav::SpecTab::Settings, None).path()>"Open the settings"</a>
             </div>
         }>
-            <TargetBar />
-            <div class="reqcols" class:linkingup=move || c.linking.get() == Some(Side::Up) class:linkingdown=move || c.linking.get() == Some(Side::Down)>
+            <PickBanner />
+            {move || {
+                let (icon, said) = match c.making.get()? {
+                    Making::Requirement(_) => (IconKind::Pencil, "Editing the requirement"),
+                    Making::Group(_) => (IconKind::Pencil, "Renaming the group"),
+                    Making::NewRequirement { .. } => (IconKind::Plus, "Writing a requirement"),
+                    Making::NewGroup { .. } => (IconKind::AddGroup, "Making a group"),
+                };
+                Some(view! {
+                    <div class="modestack" aria-live="polite">
+                        <div class="mode fadein" style="--i:0" title=said aria-label=said>
+                            <Icon kind=icon size=40 />
+                        </div>
+                    </div>
+                })
+            }}
+
+            <div class="reqcols" class:picking=move || c.ui.picking.get().is_some() class:linkingup=move || c.linking.get() == Some(Side::Up) class:linkingdown=move || c.linking.get() == Some(Side::Down)>
                 <Column side=Side::Up nodes=up ties=ties />
                 <Column side=Side::Centre nodes=centre ties=ties />
                 <Column side=Side::Down nodes=down ties=ties />
@@ -1651,7 +1833,11 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
     };
     let count = move || {
         let level = level.get()?;
-        let shown = rows::stops(&nodes.get()).len();
+        // only requirements count, not the empty space to add to
+        let shown = rows::stops(&nodes.get())
+            .into_iter()
+            .filter(|s| matches!(s, Stop::Requirement(_)))
+            .count();
         let all = c.data.with(|d| {
             d.as_ref().map(|d| {
                 d.requirements()
@@ -1671,8 +1857,12 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
         Side::Centre => c.linking.get().is_none(),
         other => c.linking.get() == Some(other),
     };
+    let settings = RwSignal::new(None::<Uuid>);
     view! {
         <section class=class class:none=move || level.get().is_none() class:linking=move || side != Side::Centre && c.linking.get() == Some(side)>
+            {move || settings.get().map(|id| view! {
+                <crate::spec::settings::LevelWindow spec=c.spec id=id on_close=Callback::new(move |()| settings.set(None)) />
+            })}
             <header
                 class="colhead"
                 on:click=move |_| {
@@ -1681,6 +1871,20 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
                     }
                 }
             >
+                <Show when=move || level.get().is_some()>
+                    <button
+                        type="button"
+                        class="plain cog"
+                        title="The level's settings"
+                        aria-label="The level's settings"
+                        on:click=move |ev| {
+                            ev.stop_propagation();
+                            settings.set(level.get_untracked());
+                        }
+                    >
+                        <Icon kind=IconKind::Settings size=15 />
+                    </button>
+                </Show>
                 <strong>{move || name().unwrap_or_else(|| match side {
                     Side::Up => "Top level".to_string(),
                     Side::Down => "Bottom level".to_string(),
@@ -1740,106 +1944,6 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
                 }}
             </div>
         </section>
-    }
-}
-
-/// Where edits go, Ad Hoc or an upcoming event, and what the spec is compared with
-#[component]
-fn TargetBar() -> impl IntoView {
-    let c = expect_context::<Cols>();
-    let events = Memo::new(move |_| {
-        c.real.with(|r| {
-            r.as_ref()
-                .map(|r| {
-                    r.events()
-                        .iter()
-                        .map(|e| (e.id(), e.name().to_string(), e.completed().is_some()))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
-    });
-    let targets = Memo::new(move |_| {
-        let mut all = vec![crate::ui::Choice::new(
-            String::new(),
-            "Ad Hoc".to_string(),
-            "",
-        )];
-        all.extend(
-            events
-                .get()
-                .into_iter()
-                .filter(|(_, _, done)| !done)
-                .map(|(id, name, _)| crate::ui::Choice::new(id.to_string(), name, "")),
-        );
-        all
-    });
-    let compared = Memo::new(move |_| {
-        let mut all = vec![crate::ui::Choice::new(
-            String::new(),
-            "Nothing".to_string(),
-            "",
-        )];
-        all.extend(events.get().into_iter().map(|(id, name, done)| {
-            let label = match done {
-                true => format!("{name}, as it left the spec"),
-                false => format!("{name}, as it will leave it"),
-            };
-            crate::ui::Choice::new(id.to_string(), label, "")
-        }));
-        all
-    });
-    let name = move |id: Uuid| {
-        events
-            .with(|e| e.iter().find(|e| e.0 == id).map(|e| e.1.clone()))
-            .unwrap_or_default()
-    };
-    let shown = move || -> Option<String> {
-        match (c.target.get(), c.compare.get()) {
-            (_, Some(against)) => Some(format!(
-                "Compared with {}: added green, changed blue, removed struck through.",
-                name(against)
-            )),
-            (Some(target), None) => {
-                let (met, lost) = c.diff.with(|d| (d.met, d.lost));
-                let mut said = format!(
-                    "Edits are kept on {} until it is completed. The spec shows as it will be after it.",
-                    name(target)
-                );
-                if met > 0 {
-                    said.push_str(&format!(" ⚠ {met} of its changes met by later ones."));
-                }
-                if lost > 0 {
-                    said.push_str(&format!(" ⚠ {lost} can no longer be made."));
-                }
-                Some(said)
-            }
-            (None, None) => None,
-        }
-    };
-    let parse = |v: String| v.parse::<Uuid>().ok();
-    view! {
-        <Show when=move || events.with(|e| !e.is_empty())>
-            <div class="targetbar" class:on=move || c.target.get().is_some()>
-                <label>
-                    "Edits go to"
-                    <crate::ui::Picker
-                        value=Signal::derive(move || c.target.get().map(|t| t.to_string()).unwrap_or_default())
-                        choices=targets
-                        on_change=Callback::new(move |v| c.target.set(parse(v)))
-                    />
-                </label>
-                <label>
-                    "Compare with"
-                    <crate::ui::Picker
-                        value=Signal::derive(move || c.compare.get().map(|t| t.to_string()).unwrap_or_default())
-                        choices=compared
-                        on_change=Callback::new(move |v| c.compare.set(parse(v)))
-                    />
-                </label>
-                <span class="small targetsaid">{shown}</span>
-            </div>
-        </Show>
     }
 }
 
@@ -1950,6 +2054,9 @@ fn view_nodes(
                             on:click=move |ev| {
                                 ev.stop_propagation();
                                 match side {
+                                    Side::Centre if c.ui.picking.get_untracked().is_some() => {
+                                        c.pick_member(member);
+                                    }
                                     Side::Centre => {
                                         c.highlight.set(Some(Stop::Group(id)));
                                         c.selected.set(Some(member));
@@ -2079,6 +2186,11 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                 if editing() {
                     return;
                 }
+                if side == Side::Centre && c.ui.picking.get_untracked().is_some() {
+                    c.highlight.set(Some(stop));
+                    c.pick_member(member);
+                    return;
+                }
                 match side {
                     Side::Centre => {
                         if ev.shift_key() || ev.ctrl_key() || ev.meta_key() {
@@ -2147,9 +2259,9 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                         })
                     }}
                 </div>
-                <Show when=move || side == Side::Centre && selected()>
-                    <crate::spec::card::Details id=id />
-                </Show>
+            </Show>
+            <Show when=move || side == Side::Centre && selected() && c.ui.picking.get().is_none()>
+                <crate::spec::card::Details id=id />
             </Show>
         </div>
         <MoveMarker place=c.data.with_untracked(|d| d.as_ref().and_then(|d| d.place_of(member))).unwrap_or(Place { level: Uuid::nil(), group: None }) after=Some(member) side=side />
@@ -2196,6 +2308,8 @@ fn Editor() -> impl IntoView {
             Some(Making::NewRequirement { .. } | Making::NewGroup { .. })
         )
     };
+    // a requirement being changed has its card below, with its document, data and tick
+    let carded = move || matches!(c.making.get(), Some(Making::Requirement(_)));
     // it has the keys from the moment it is drawn, so nothing typed goes to the page's keys
     let statement = NodeRef::<leptos::html::Textarea>::new();
     crate::ui::focus_when_drawn(statement);
@@ -2218,7 +2332,7 @@ fn Editor() -> impl IntoView {
                     }
                 }
             ></textarea>
-            <Show when=move || !group()>
+            <Show when=move || !group() && !carded()>
                 <crate::spec::markdown::DocumentEditor
                     value=Signal::derive(move || c.text.with(|t| t.document.clone()))
                     on_change=Callback::new(move |v: String| c.text.update(|t| t.document = v))
@@ -2232,7 +2346,7 @@ fn Editor() -> impl IntoView {
                     <button type="button" on:click=move |_| c.asking.set(false)>"Keep Editing"</button>
                 </div>
             </Show>
-            <div class="editbar">
+            <div class="editbar" class:hidden=carded>
                 <span class="small">
                     {move || if new() && !group() {
                         "Enter saves and starts the next; shift+enter for a new line; escape leaves"
@@ -2244,6 +2358,51 @@ fn Editor() -> impl IntoView {
                 <button type="button" class="primary" on:click=move |_| c.save(false)>"Save"</button>
             </div>
         </div>
+    }
+}
+// }}}
+
+// PickBanner {{{
+/// What the board is picking for an event's review set, and the ways out
+#[component]
+fn PickBanner() -> impl IntoView {
+    let c = expect_context::<Cols>();
+    let level = move || {
+        let level = c.centre.get()?;
+        c.data
+            .with(|d| d.as_ref()?.level(level).map(|l| l.name().to_string()))
+    };
+    let event = move || {
+        c.ui.draft.with(|d| {
+            d.as_ref().map(|d| match d.name.trim() {
+                "" => "the new event".to_string(),
+                name => name.to_string(),
+            })
+        })
+    };
+    view! {
+        {move || c.ui.picking.get().map(|kind| {
+            let said = match kind {
+                PickFor::Satisfied => "Pick what to check is satisfied: a requirement or a group, with a click or enter",
+                PickFor::Baseline => "Pick what to baseline: a group, with a click or enter, or a requirement for its group",
+            };
+            view! {
+                <div class="pickbanner">
+                    <div class="picksaid">
+                        <strong>{move || format!("For {}", event().unwrap_or_default())}</strong>
+                        <span class="small">{said}</span>
+                    </div>
+                    <button type="button" on:click=move |_| { c.pick_level(); }>
+                        {move || format!("The Whole of {}", level().unwrap_or_default())}
+                        <KeyBadge key="w" of=&PICK_KEYS />
+                    </button>
+                    <button type="button" class="plain" on:click=move |_| c.ui.stop_picking()>
+                        "Back"
+                        <KeyBadge key="escape" of=&PICK_KEYS />
+                    </button>
+                </div>
+            }
+        })}
     }
 }
 // }}}

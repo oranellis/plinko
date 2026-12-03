@@ -183,7 +183,8 @@ impl Tenant {
             | SpecUpdate::Access(_)
             | SpecUpdate::Bin { .. }
             | SpecUpdate::Level(_) => whole,
-            SpecUpdate::Pin(..) | SpecUpdate::Event(EventUpdate::Sign(_)) => {
+            SpecUpdate::Pin(..)
+            | SpecUpdate::Event(EventUpdate::Sign(_) | EventUpdate::Unsign(_)) => {
                 self.edits_any_of(spec, user)
             }
             // staging needs what the edit itself would, or the whole spec
