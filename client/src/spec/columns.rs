@@ -3,7 +3,7 @@
 //! highlighted or selected.
 
 // modules {{{
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use leptos::prelude::*;
 use plinko::{
@@ -12,6 +12,7 @@ use plinko::{
     protocol::Created,
     requirements::{
         spec::{Member, Place, Spec, State},
+        timeline::{self, EventUpdate, Mark},
         update::{
             GroupPatch, NewGroup, NewRequirement, RequirementPatch, SpecTenantUpdate, SpecUpdate,
         },
@@ -67,13 +68,100 @@ pub enum Menu {
     State,
 }
 
+// Diff {{{
+/// How the spec shown differs from what it is compared with
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Diff {
+    pub marks: HashMap<Member, Mark>,
+    /// Changed by the events stacked under the targeted one, shown fainter
+    pub faint: HashSet<Member>,
+    /// What was removed, by level: its key or name, and its statement
+    pub removed: Vec<(Uuid, String, String)>,
+    /// The targeted event's changes that another change met since they were staged, and those
+    /// that can no longer be made
+    pub met: usize,
+    pub lost: usize,
+}
+
+impl Diff {
+    fn new(real: &Spec, shown: &Spec, target: Option<Uuid>, against: Option<Uuid>) -> Self {
+        let (base, faint) = match (against, target) {
+            (Some(against), _) => (real.at_event(against), HashSet::new()),
+            (None, Some(target)) => {
+                let before = real.before_event(target);
+                let faint = timeline::compare(real, &before).into_keys().collect();
+                (Some(before), faint)
+            }
+            (None, None) => (None, HashSet::new()),
+        };
+        let Some(base) = base else {
+            return Self::default();
+        };
+        let marks = timeline::compare(&base, shown);
+        let mut removed: Vec<(Uuid, String, String)> = marks
+            .iter()
+            .filter(|(_, m)| **m == Mark::Removed)
+            .filter_map(|(member, _)| match member {
+                Member::Requirement(id) => base.requirements().get(id).map(|r| {
+                    (
+                        r.place().level,
+                        r.key().to_string(),
+                        r.statement().to_string(),
+                    )
+                }),
+                Member::Group(id) => base
+                    .groups()
+                    .get(id)
+                    .map(|g| (g.place().level, "Group".to_string(), g.name().to_string())),
+            })
+            .collect();
+        removed.sort();
+        let (met, lost) = match target {
+            Some(target) => {
+                let own: HashSet<Uuid> = real
+                    .event(target)
+                    .map(|e| e.staged().iter().map(|s| s.id).collect())
+                    .unwrap_or_default();
+                let projection = real.projected(Some(target));
+                let met: HashSet<Uuid> = projection.met.iter().map(|(id, _)| *id).collect();
+                (
+                    met.intersection(&own).count(),
+                    projection.lost.iter().filter(|id| own.contains(id)).count(),
+                )
+            }
+            None => (0, 0),
+        };
+        Self {
+            marks,
+            faint,
+            removed,
+            met,
+            lost,
+        }
+    }
+
+    fn of(&self, member: Member) -> Option<&Mark> {
+        self.marks.get(&member)
+    }
+}
+// }}}
+
 // Cols {{{
 /// Everything the columns share, which the keys act on
 #[derive(Clone, Copy)]
 pub struct Cols {
     pub spec: ShortId,
     sync: Sync,
+    /// The spec as it is now
+    pub real: Memo<Option<Spec>>,
+    /// The spec as shown: as it will be after the targeted event, if one is
     pub data: Memo<Option<Spec>>,
+    /// The event edits go to, Ad Hoc for none
+    pub target: RwSignal<Option<Uuid>>,
+    /// The event the spec is compared with
+    pub compare: RwSignal<Option<Uuid>>,
+    /// How what is shown differs from what it is compared with
+    pub diff: Memo<Diff>,
     /// Whether each requirement is satisfied
     pub satisfaction:
         Memo<std::collections::HashMap<Uuid, plinko::requirements::spec::Satisfaction>>,
@@ -107,9 +195,57 @@ pub struct Cols {
 
 impl Cols {
     fn new(spec: ShortId, sync: Sync, selected: Option<Uuid>) -> Self {
-        let data = Memo::new(move |_| {
+        let real = Memo::new(move |_| {
             sync.tenant
                 .with(|t| t.as_ref()?.specs().get(&spec).cloned())
+        });
+        let target = RwSignal::new(None::<Uuid>);
+        let compare = RwSignal::new(None::<Uuid>);
+        // an event that is gone, or completed, is no longer a target
+        Effect::new(move |_| {
+            let open = |e: Option<Uuid>| {
+                e.is_none_or(|e| {
+                    real.with(|r| {
+                        r.as_ref()
+                            .and_then(|r| r.event(e))
+                            .is_some_and(|e| e.completed().is_none())
+                    })
+                })
+            };
+            if !open(target.get()) {
+                target.set(None);
+            }
+            if compare
+                .get()
+                .is_some_and(|e| real.with(|r| r.as_ref().is_none_or(|r| r.event(e).is_none())))
+            {
+                compare.set(None);
+            }
+        });
+        let data = Memo::new(move |_| {
+            let at = target.get();
+            real.with(|r| {
+                let r = r.as_ref()?;
+                Some(match at {
+                    Some(at) => r.projected(Some(at)).spec,
+                    None => r.clone(),
+                })
+            })
+        });
+        // `real` before `data`, which reads it: see AGENTS.md
+        let diff = Memo::new(move |_| {
+            let (at, against) = (target.get(), compare.get());
+            real.with(|r| {
+                let Some(r) = r.as_ref() else {
+                    return Diff::default();
+                };
+                data.with(|d| {
+                    let Some(d) = d.as_ref() else {
+                        return Diff::default();
+                    };
+                    Diff::new(r, d, at, against)
+                })
+            })
         });
         let start = data.with_untracked(|d| {
             let d = d.as_ref()?;
@@ -124,7 +260,11 @@ impl Cols {
         Self {
             spec,
             sync,
+            real,
             data,
+            target,
+            compare,
+            diff,
             satisfaction,
             centre: RwSignal::new(start),
             highlight: RwSignal::new(selected.map(Stop::Requirement)),
@@ -149,11 +289,28 @@ impl Cols {
     }
 
     pub fn send(self, update: SpecUpdate) {
-        self.sync.send(to_spec(self.spec, update));
+        self.sync.send(to_spec(self.spec, self.staged(update)));
     }
 
     pub fn send_then(self, update: SpecUpdate, then: impl FnOnce(Option<Created>) + 'static) {
-        self.sync.send_then(to_spec(self.spec, update), then);
+        self.sync
+            .send_then(to_spec(self.spec, self.staged(update)), then);
+    }
+
+    /// An edit goes to the targeted event, if one is and the edit is of what is staged
+    fn staged(self, update: SpecUpdate) -> SpecUpdate {
+        let stageable = matches!(
+            update,
+            SpecUpdate::Requirement(_) | SpecUpdate::Group(_) | SpecUpdate::Move { .. }
+        );
+        match self.target.get_untracked() {
+            Some(event) if stageable => SpecUpdate::Event(EventUpdate::Stage {
+                event,
+                id: Uuid::new_v4(),
+                update: Box::new(update),
+            }),
+            _ => update,
+        }
     }
 
     /// The level `delta` from the middle
@@ -1456,6 +1613,7 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
                 <a href=crate::nav::Route::Spec(spec, crate::nav::SpecTab::Settings, None).path()>"Open the settings"</a>
             </div>
         }>
+            <TargetBar />
             <div class="reqcols" class:linkingup=move || c.linking.get() == Some(Side::Up) class:linkingdown=move || c.linking.get() == Some(Side::Down)>
                 <Column side=Side::Up nodes=up ties=ties />
                 <Column side=Side::Centre nodes=centre ties=ties />
@@ -1575,12 +1733,138 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
                     view! {
                         <div class="reqlist" style=format!("padding-left:{pad}px;padding-right:{pad}px")>
                             {view_nodes(nodes, Place { level, group: None }, side, 0, gutters, None, ties)}
+                            {(side == Side::Centre).then(|| view! { <Removed level=level /> })}
                         </div>
                     }
                     .into_any()
                 }}
             </div>
         </section>
+    }
+}
+
+/// Where edits go, Ad Hoc or an upcoming event, and what the spec is compared with
+#[component]
+fn TargetBar() -> impl IntoView {
+    let c = expect_context::<Cols>();
+    let events = Memo::new(move |_| {
+        c.real.with(|r| {
+            r.as_ref()
+                .map(|r| {
+                    r.events()
+                        .iter()
+                        .map(|e| (e.id(), e.name().to_string(), e.completed().is_some()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    });
+    let targets = Memo::new(move |_| {
+        let mut all = vec![crate::ui::Choice::new(
+            String::new(),
+            "Ad Hoc".to_string(),
+            "",
+        )];
+        all.extend(
+            events
+                .get()
+                .into_iter()
+                .filter(|(_, _, done)| !done)
+                .map(|(id, name, _)| crate::ui::Choice::new(id.to_string(), name, "")),
+        );
+        all
+    });
+    let compared = Memo::new(move |_| {
+        let mut all = vec![crate::ui::Choice::new(
+            String::new(),
+            "Nothing".to_string(),
+            "",
+        )];
+        all.extend(events.get().into_iter().map(|(id, name, done)| {
+            let label = match done {
+                true => format!("{name}, as it left the spec"),
+                false => format!("{name}, as it will leave it"),
+            };
+            crate::ui::Choice::new(id.to_string(), label, "")
+        }));
+        all
+    });
+    let name = move |id: Uuid| {
+        events
+            .with(|e| e.iter().find(|e| e.0 == id).map(|e| e.1.clone()))
+            .unwrap_or_default()
+    };
+    let shown = move || -> Option<String> {
+        match (c.target.get(), c.compare.get()) {
+            (_, Some(against)) => Some(format!(
+                "Compared with {}: added green, changed blue, removed struck through.",
+                name(against)
+            )),
+            (Some(target), None) => {
+                let (met, lost) = c.diff.with(|d| (d.met, d.lost));
+                let mut said = format!(
+                    "Edits are kept on {} until it is completed. The spec shows as it will be after it.",
+                    name(target)
+                );
+                if met > 0 {
+                    said.push_str(&format!(" ⚠ {met} of its changes met by later ones."));
+                }
+                if lost > 0 {
+                    said.push_str(&format!(" ⚠ {lost} can no longer be made."));
+                }
+                Some(said)
+            }
+            (None, None) => None,
+        }
+    };
+    let parse = |v: String| v.parse::<Uuid>().ok();
+    view! {
+        <Show when=move || events.with(|e| !e.is_empty())>
+            <div class="targetbar" class:on=move || c.target.get().is_some()>
+                <label>
+                    "Edits go to"
+                    <crate::ui::Picker
+                        value=Signal::derive(move || c.target.get().map(|t| t.to_string()).unwrap_or_default())
+                        choices=targets
+                        on_change=Callback::new(move |v| c.target.set(parse(v)))
+                    />
+                </label>
+                <label>
+                    "Compare with"
+                    <crate::ui::Picker
+                        value=Signal::derive(move || c.compare.get().map(|t| t.to_string()).unwrap_or_default())
+                        choices=compared
+                        on_change=Callback::new(move |v| c.compare.set(parse(v)))
+                    />
+                </label>
+                <span class="small targetsaid">{shown}</span>
+            </div>
+        </Show>
+    }
+}
+
+/// What was removed from a level since what it is compared with, struck through
+#[component]
+fn Removed(level: Uuid) -> impl IntoView {
+    let c = expect_context::<Cols>();
+    let gone = Memo::new(move |_| {
+        c.diff.with(|d| {
+            d.removed
+                .iter()
+                .filter(|(l, ..)| *l == level)
+                .map(|(_, key, text)| (key.clone(), text.clone()))
+                .collect::<Vec<_>>()
+        })
+    });
+    view! {
+        <Show when=move || gone.with(|g| !g.is_empty())>
+            <div class="removedlist">
+                <p class="small">"Removed"</p>
+                {move || gone.get().into_iter().map(|(key, text)| view! {
+                    <div class="reqline removed"><span class="reqkey">{key}</span><span class="reqstatement">{text}</span></div>
+                }).collect_view()}
+            </div>
+        </Show>
     }
 }
 
@@ -1654,6 +1938,8 @@ fn view_nodes(
                         class:picked=move || c.picked.with(|p| p.contains(&member))
                         class:direct=move || side != Side::Centre && tie() == Some(Tie::Direct)
                         class:moving=move || c.moving.with(|m| m.as_ref().is_some_and(|m| m.items.contains(&member)))
+                        class:added=move || c.diff.with(|d| d.of(member) == Some(&Mark::Added))
+                        class:changed=move || c.diff.with(|d| matches!(d.of(member), Some(Mark::Changed(_))))
                         style=format!(
                             "--hue:{hue};margin-left:-{margin}px;margin-right:-{margin}px;padding-left:{p}px;padding-right:{p}px",
                             p = margin - 1.0,
@@ -1785,6 +2071,9 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
             class:moving=move || c.moving.with(|m| m.as_ref().is_some_and(|m| m.items.contains(&member)))
             class:done=move || state.get() == State::Completed
             class:dropped=move || state.get() == State::Dropped
+            class:added=move || c.diff.with(|d| d.of(member) == Some(&Mark::Added))
+            class:changed=move || c.diff.with(|d| matches!(d.of(member), Some(Mark::Changed(_))))
+            class:faint=move || c.diff.with(|d| d.of(member).is_none() && d.faint.contains(&member))
             data-req=id.to_string()
             on:click=move |ev| {
                 if editing() {
@@ -1831,7 +2120,7 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                         State::Dropped => "Dropped",
                     }></span>
                     <span class="reqkey">{key}</span>
-                    <span class="reqstatement">{statement}</span>
+                    <span class="reqstatement" class:diffed=move || c.diff.with(|d| matches!(d.of(member), Some(Mark::Changed(f)) if f.contains(&"statement")))>{statement}</span>
                     <span class="reqcounts" title="Parents; and children satisfied, of all it links down to">
                         {move || {
                             let (up, _) = counts.get();

@@ -26,21 +26,21 @@ pub const MAX_DOCUMENT: usize = 200_000;
 pub const MAX_DESCRIPTOR: usize = 60;
 // }}}
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SpecTenantUpdate {
     Add(NewSpec),
     Remove(ShortId),
     Update(ShortId, Box<SpecUpdate>),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewSpec {
     pub id: ShortId,
     pub name: String,
     pub access: Access,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SpecUpdate {
     Rename(String),
     Describe(String),
@@ -80,7 +80,7 @@ pub enum Scope {
     Group(Uuid),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewLevel {
     pub id: Uuid,
     pub name: String,
@@ -89,7 +89,7 @@ pub struct NewLevel {
     pub after: Option<Uuid>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LevelPatch {
     pub id: Uuid,
     pub name: Option<String>,
@@ -104,7 +104,7 @@ pub struct LevelPatch {
     pub after: Option<Option<Uuid>>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewGroup {
     pub id: Uuid,
     pub name: String,
@@ -112,14 +112,14 @@ pub struct NewGroup {
     pub after: Option<Member>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GroupPatch {
     pub id: Uuid,
     pub name: Option<String>,
     pub rules: Option<Overrides>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewRequirement {
     pub id: Uuid,
     pub statement: String,
@@ -130,7 +130,7 @@ pub struct NewRequirement {
     pub after: Option<Member>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RequirementPatch {
     pub id: Uuid,
     pub statement: Option<String>,

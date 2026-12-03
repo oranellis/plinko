@@ -255,8 +255,23 @@ pub fn SpecHistory(spec: ShortId, item: Option<Uuid>) -> impl IntoView {
                 .or_else(|| s.groups().get(&item).map(|g| g.name().to_string()))
         })
     };
+    // the changes in the order made, or by the event each was staged on
+    let mode = RwSignal::new("made".to_string());
     view! {
         <div class="spechistory">
+            <Show when=move || item.is_none() && version.with(|v| v.as_ref().is_some_and(|v| !v.events().is_empty()))>
+                <div class="row">
+                    <crate::ui::Segmented
+                        value=mode
+                        options=vec![("made", "As Made"), ("events", "By Event")]
+                        on_change=Callback::new(move |v| mode.set(v))
+                    />
+                </div>
+            </Show>
+            <Show when=move || mode.get() == "events" && item.is_none()>
+                <ByEvent id=spec spec=version />
+            </Show>
+            <Show when=move || mode.get() == "made" || item.is_some()>
             {move || item.map(|_| view! {
                 <p class="historyfor">
                     "The history of "<strong>{item_label().unwrap_or_else(|| "a deleted item".to_string())}</strong>" · "
@@ -279,7 +294,71 @@ pub fn SpecHistory(spec: ShortId, item: Option<Uuid>) -> impl IntoView {
                     "Chain head "{move || head.with(|h| hex(h))}
                 </p>
             </Show>
+            </Show>
         </div>
+    }
+}
+
+/// Each event's staged changes, with what became of them
+#[component]
+fn ByEvent(id: ShortId, spec: Memo<Option<plinko::requirements::spec::Spec>>) -> impl IntoView {
+    use plinko::requirements::timeline::Outcome;
+    let groups = Memo::new(move |_| {
+        spec.with(|s| {
+            let Some(s) = s.as_ref() else {
+                return Vec::new();
+            };
+            let ahead = s.projected(None);
+            s.events()
+                .iter()
+                .map(|e| {
+                    let changes: Vec<(String, String)> = e
+                        .staged()
+                        .iter()
+                        .map(|c| {
+                            let what =
+                                crate::spec::timeline::describe_update(&ahead.spec, s, &c.update);
+                            let stands = match c.outcome {
+                                Some(Outcome::Made) => "Made",
+                                Some(Outcome::Rejected) => "Rejected",
+                                Some(Outcome::Lost) => "Lost",
+                                None if ahead.lost.contains(&c.id) => "⚠ Can no longer be made",
+                                None if ahead.met.iter().any(|(id, _)| *id == c.id) => {
+                                    "⚠ Met by another change"
+                                }
+                                None => "Staged",
+                            };
+                            (what, stands.to_string())
+                        })
+                        .collect();
+                    (
+                        e.id(),
+                        e.name().to_string(),
+                        e.completed().is_some(),
+                        changes,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    view! {
+        <ol class="entries">
+            {move || groups.get().into_iter().map(|(event, name, done, changes)| {
+                let empty = changes.is_empty();
+                view! {
+                    <li class="entry">
+                        <header>
+                            <a href=Route::Spec(id, SpecTab::Timeline, Some(event)).path()><strong>{name}</strong></a>
+                            <span class="small">{if done { "Completed" } else { "Open" }}</span>
+                        </header>
+                        {empty.then(|| view! { <p class="small">"No changes staged on it."</p> })}
+                        {changes.into_iter().map(|(what, stands)| view! {
+                            <div class="change"><div class="changehead"><span>{what}</span><span class="small">{stands}</span></div></div>
+                        }).collect_view()}
+                    </li>
+                }
+            }).collect_view()}
+        </ol>
     }
 }
 

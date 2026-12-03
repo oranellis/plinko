@@ -380,5 +380,40 @@ expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .reqrow .
 await click(r, "Lifecycle"); await r.waitForSelector(".timelinestrip");
 expect(await r.evaluate(() => document.querySelectorAll(".stripevent.done").length === 2), "the lifecycle strip shows both events done");
 
+// an edit targeted at an event waits on it, shown as it will be, and is made when it is completed
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
+await r.waitForSelector(".eventlist");
+await r.type("input[placeholder^='New event']", "Rework"); await r.keyboard.press("Enter"); await sleep(500);
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
+await r.waitForSelector(".targetbar");
+const pickTarget = async (at, name) => {
+  await r.evaluate((at) => document.querySelectorAll(".targetbar .picker")[at].click(), at);
+  await r.waitForSelector(".popover input.search"); await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(500);
+};
+await pickTarget(0, "Rework");
+await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(200);
+await r.keyboard.press("e"); await r.waitForSelector(".reqeditor textarea");
+await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.up("Control");
+await r.keyboard.type("The rover shall cross every crater"); await r.keyboard.press("Enter"); await sleep(800);
+expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow.changed .reqstatement.diffed")?.textContent === "The rover shall cross every crater"), "an edit kept on an event shows, in bold blue, as the spec will be");
+await r.keyboard.press("Escape"); await sleep(200);
+await pickTarget(0, "Ad Hoc");
+expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow .reqstatement")?.textContent === "The rover shall cross the crater"), "the spec as it is now does not have it yet");
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Timeline").click());
+await r.waitForSelector(".eventlist");
+await r.evaluate(() => [...document.querySelectorAll(".eventrow a")].find((a) => a.textContent === "Rework").click()); await r.waitForSelector(".reviewrow");
+expect(/Changes MIS-1 its statement to “The rover shall cross every crater”/.test(await text(r)), "the event's review set lists the change");
+await r.evaluate(() => [...document.querySelectorAll(".reviewrow .segmented button")].find((b) => b.textContent === "Accept").click()); await sleep(600);
+await click(r, "Complete Event"); await sleep(800);
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "Requirements").click());
+await r.waitForSelector(".reqcol.centre .reqrow"); await sleep(300);
+expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow .reqstatement")?.textContent === "The rover shall cross every crater"), "completing the event makes the change");
+await pickTarget(1, "CDR");
+expect(await r.evaluate(() => !!document.querySelector(".reqcol.centre .reqrow.changed .reqstatement.diffed")), "comparing with an earlier event shows what changed since");
+await r.evaluate(() => [...document.querySelectorAll(".spectabs a")].find((a) => a.textContent === "History").click());
+await r.waitForSelector(".spechistory .segmented");
+await r.evaluate(() => [...document.querySelectorAll(".spechistory .segmented button")].find((b) => b.textContent === "By Event").click()); await sleep(400);
+expect(/Rework.*Changes MIS-1.*Made/s.test(await r.evaluate(() => document.querySelector(".spechistory").innerText)), "the history by event lists each event's changes and what became of them");
+
 console.log("errors:", errors);
 await browser.close();

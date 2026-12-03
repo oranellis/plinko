@@ -114,7 +114,14 @@ fn diff(
 pub fn changes(before: Option<&Spec>, after: Option<&Spec>) -> Vec<Change> {
     let mut found = Vec::new();
     // what the spec has as maps and lists is compared item by item below
-    let parts = ["levels", "groups", "requirements", "events", "baselines"];
+    let parts = [
+        "levels",
+        "groups",
+        "requirements",
+        "events",
+        "baselines",
+        "snapshots",
+    ];
     let whole = |s: Option<&Spec>| s.map(fields);
     let (was, is) = (whole(before), whole(after));
     let op = match (before, after) {

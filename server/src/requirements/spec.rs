@@ -39,6 +39,9 @@ pub struct Spec {
     /// What the completed events froze, a scope once each
     #[serde(default)]
     pub(crate) baselines: Vec<crate::requirements::timeline::Baseline>,
+    /// The spec as each completed event left it, to compare with
+    #[serde(default)]
+    pub(crate) snapshots: HashMap<Uuid, Spec>,
 }
 
 // Spec supporting types {{{
@@ -457,6 +460,7 @@ impl Spec {
             descriptors: BTreeSet::new(),
             events: Vec::new(),
             baselines: Vec::new(),
+            snapshots: HashMap::new(),
         }
     }
 

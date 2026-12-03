@@ -17,8 +17,8 @@ use plinko::{
         history::{Kind, Op},
         spec::{Access, Member, Overrides, Place, Rule, Rules, State, Who},
         timeline::{
-            Checked, Decision, EventPatch, EventUpdate, Frozen, NewEvent, NewReviewItem,
-            ReviewKind, ReviewPatch,
+            Checked, Decision, EventPatch, EventUpdate, Frozen, Mark, NewEvent, NewReviewItem,
+            Outcome, ReviewKind, ReviewPatch, compare,
         },
         update::{
             GroupPatch, LevelPatch, NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch,
@@ -969,3 +969,177 @@ fn a_frozen_scope_with_a_lock_changes_only_through_an_event() {
     edit(&mut w, outside, "Send pictures home").unwrap();
 }
 // }}}
+
+// edit targets {{{
+fn stage(w: &mut World, event: Uuid, update: SpecUpdate) -> PlinkoResult<Uuid> {
+    let id = Uuid::new_v4();
+    let update = EventUpdate::Stage {
+        event,
+        id,
+        update: Box::new(update),
+    };
+    w.send(w.root, SpecUpdate::Event(update))?;
+    Ok(id)
+}
+
+fn restate(id: Uuid, text: &str) -> SpecUpdate {
+    SpecUpdate::Requirement(Crud::Update(RequirementPatch {
+        id,
+        statement: Some(text.to_string()),
+        ..Default::default()
+    }))
+}
+
+fn decide_change(w: &mut World, event: Uuid, change: Uuid, decision: Decision) {
+    let item = w.tenant.specs()[&w.spec]
+        .event(event)
+        .unwrap()
+        .items()
+        .iter()
+        .find(|i| i.kind == ReviewKind::Change(change))
+        .unwrap()
+        .id;
+    decide(w, event, item, decision);
+}
+
+#[test]
+fn a_staged_edit_waits_for_its_event_with_its_key_kept() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let crater = w.requirement(level, None, "Cross the crater");
+    let cdr = event(&mut w, "CDR", None, None).unwrap();
+    let edit = stage(&mut w, cdr, restate(crater, "Cross any crater")).unwrap();
+    let added = Uuid::new_v4();
+    let new = NewRequirement {
+        id: added,
+        statement: "Climb the ridge".to_string(),
+        document: String::new(),
+        place: Place { level, group: None },
+        after: None,
+    };
+    let add = stage(&mut w, cdr, SpecUpdate::Requirement(Crud::Add(new))).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    assert_eq!(spec.requirements()[&crater].statement(), "Cross the crater");
+    assert!(!spec.requirements().contains_key(&added));
+    let ahead = spec.projected(Some(cdr)).spec;
+    assert_eq!(
+        ahead.requirements()[&crater].statement(),
+        "Cross any crater"
+    );
+    assert_eq!(ahead.requirements()[&added].key(), "MIS-2");
+    // the staged key is kept from what is made at once
+    let now = w.requirement(level, None, "Send pictures");
+    assert_eq!(
+        w.tenant.specs()[&w.spec].requirements()[&now].key(),
+        "MIS-3"
+    );
+    decide_change(&mut w, cdr, edit, Decision::Reject);
+    decide_change(&mut w, cdr, add, Decision::Accept);
+    complete(&mut w, cdr).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    assert_eq!(spec.requirements()[&crater].statement(), "Cross the crater");
+    assert_eq!(spec.requirements()[&added].key(), "MIS-2");
+    let outcomes: Vec<_> = spec
+        .event(cdr)
+        .unwrap()
+        .staged()
+        .iter()
+        .map(|s| s.outcome)
+        .collect();
+    assert_eq!(outcomes, vec![Some(Outcome::Rejected), Some(Outcome::Made)]);
+    // the spec as the event left it is kept to compare with
+    let then = spec.at_event(cdr).unwrap();
+    assert!(then.requirements().contains_key(&added));
+    let marks = compare(&then, spec);
+    assert_eq!(
+        marks.get(&Member::Requirement(now)),
+        None,
+        "made before the event"
+    );
+}
+
+#[test]
+fn a_change_that_meets_another_warns_and_a_deletion_wins() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let crater = w.requirement(level, None, "Cross the crater");
+    let pdr = event(&mut w, "PDR", None, None).unwrap();
+    let cdr = event(&mut w, "CDR", Some(pdr), None).unwrap();
+    let later = stage(&mut w, cdr, restate(crater, "Cross any crater")).unwrap();
+    // an edit at once meets the staged one
+    w.send(w.root, restate(crater, "Cross the big crater"))
+        .unwrap();
+    let projection = w.tenant.specs()[&w.spec].projected(None);
+    assert_eq!(projection.met, vec![(later, Member::Requirement(crater))]);
+    assert!(projection.lost.is_empty());
+    // an earlier event deletes it: the later edit can no longer be made
+    stage(&mut w, pdr, SpecUpdate::Requirement(Crud::Remove(crater))).unwrap();
+    let projection = w.tenant.specs()[&w.spec].projected(None);
+    assert_eq!(projection.lost, vec![later]);
+    assert!(!projection.spec.requirements().contains_key(&crater));
+    let marks = compare(&w.tenant.specs()[&w.spec], &projection.spec);
+    assert_eq!(
+        marks.get(&Member::Requirement(crater)),
+        Some(&Mark::Removed)
+    );
+    // staging on what an earlier event deletes is refused
+    assert!(stage(&mut w, cdr, restate(crater, "Again")).is_err());
+}
+
+#[test]
+fn what_is_locked_changes_through_a_staged_edit() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let group = w.group(level, None, "Mobility");
+    let crater = w.requirement(level, Some(group), "Cross the crater");
+    let srr = event(&mut w, "SRR", None, None).unwrap();
+    let freeze = item(&mut w, srr, ReviewKind::Baseline(Frozen::Group(group)));
+    decide(&mut w, srr, freeze, Decision::Accept);
+    complete(&mut w, srr).unwrap();
+    let lock = GroupPatch {
+        id: group,
+        rules: Some(Overrides {
+            satisfaction: None,
+            lock_baselined: Some(true),
+        }),
+        ..Default::default()
+    };
+    w.send(w.root, SpecUpdate::Group(Crud::Update(lock)))
+        .unwrap();
+    assert!(w.send(w.root, restate(crater, "Cross any crater")).is_err());
+    let cdr = event(&mut w, "CDR", None, None).unwrap();
+    let edit = stage(&mut w, cdr, restate(crater, "Cross any crater")).unwrap();
+    // settings are not staged
+    assert!(stage(&mut w, cdr, SpecUpdate::Rename("Other".to_string())).is_err());
+    decide_change(&mut w, cdr, edit, Decision::Accept);
+    complete(&mut w, cdr).unwrap();
+    let spec = &w.tenant.specs()[&w.spec];
+    assert_eq!(spec.requirements()[&crater].statement(), "Cross any crater");
+    let marks = compare(&spec.at_event(srr).unwrap(), spec);
+    assert_eq!(
+        marks.get(&Member::Requirement(crater)),
+        Some(&Mark::Changed(vec!["statement"]))
+    );
+}
+// }}}
+
+#[test]
+fn every_copy_of_a_spec_stages_an_edit_alike() {
+    let mut w = World::new();
+    let level = w.level("Mission", "MIS");
+    let crater = w.requirement(level, None, "Cross the crater");
+    let cdr = event(&mut w, "CDR", None, None).unwrap();
+    // the server and each client apply the same update to their own copy
+    let mut other = w.tenant.clone();
+    let update = to_spec(
+        w.spec,
+        SpecUpdate::Event(EventUpdate::Stage {
+            event: cdr,
+            id: Uuid::new_v4(),
+            update: Box::new(restate(crater, "Cross any crater")),
+        }),
+    );
+    apply(&mut w.tenant, w.root, update.clone()).unwrap();
+    apply(&mut other, w.root, update).unwrap();
+    assert_eq!(w.tenant.specs()[&w.spec], other.specs()[&w.spec]);
+}

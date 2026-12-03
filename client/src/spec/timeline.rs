@@ -6,10 +6,10 @@ use leptos::prelude::*;
 use plinko::{
     common::{crud::Crud, short_id::ShortId},
     requirements::{
-        spec::{Spec, State},
+        spec::{Member, Spec, State},
         timeline::{
             Checked, Decision, Event, EventPatch, EventUpdate, Frozen, NewEvent, NewReviewItem,
-            ReviewItem, ReviewKind, ReviewPatch,
+            Outcome, ReviewItem, ReviewKind, ReviewPatch,
         },
         update::SpecUpdate,
     },
@@ -77,6 +77,91 @@ fn use_spec(spec: ShortId) -> Memo<Option<Spec>> {
     })
 }
 
+/// A staged edit in words, with the names of things as `ahead` has them
+pub fn describe_update(ahead: &Spec, before: &Spec, update: &SpecUpdate) -> String {
+    let requirement = |id: &Uuid| {
+        ahead
+            .requirements()
+            .get(id)
+            .or_else(|| before.requirements().get(id))
+            .map_or("a requirement".to_string(), |r| r.key().to_string())
+    };
+    let group = |id: &Uuid| {
+        ahead
+            .groups()
+            .get(id)
+            .or_else(|| before.groups().get(id))
+            .map_or("a group".to_string(), |g| format!("group {}", g.name()))
+    };
+    let member = |m: &Member| match m {
+        Member::Requirement(id) => requirement(id),
+        Member::Group(id) => group(id),
+    };
+    match update {
+        SpecUpdate::Requirement(Crud::Add(new)) => {
+            format!("Adds {}: {}", requirement(&new.id), new.statement)
+        }
+        SpecUpdate::Requirement(Crud::Update(p)) => {
+            let mut what = Vec::new();
+            if let Some(statement) = &p.statement {
+                what.push(format!("its statement to “{statement}”"));
+            }
+            if p.document.is_some() {
+                what.push("its document".to_string());
+            }
+            if p.owner.is_some() {
+                what.push("its owner".to_string());
+            }
+            if p.links.is_some() {
+                what.push("its links".to_string());
+            }
+            if p.info.is_some() {
+                what.push("its information".to_string());
+            }
+            format!("Changes {} {}", requirement(&p.id), what.join(", "))
+        }
+        SpecUpdate::Requirement(Crud::Remove(id)) => format!("Deletes {}", requirement(id)),
+        SpecUpdate::Group(Crud::Add(new)) => format!("Adds group {}", new.name),
+        SpecUpdate::Group(Crud::Update(p)) => match &p.name {
+            Some(name) => format!("Renames {} to {name}", group(&p.id)),
+            None => format!("Changes {}", group(&p.id)),
+        },
+        SpecUpdate::Group(Crud::Remove(id)) => format!("Deletes {}", group(id)),
+        SpecUpdate::Move { items, .. } => format!(
+            "Moves {}",
+            items.iter().map(member).collect::<Vec<_>>().join(", ")
+        ),
+        _ => "Changes the spec".to_string(),
+    }
+}
+
+/// A staged change in words, and how it stands: met by another change, or lost
+fn describe_change(spec: &Spec, change: Uuid) -> (String, Option<String>) {
+    let staged = spec
+        .events()
+        .iter()
+        .flat_map(|e| e.staged())
+        .find(|s| s.id == change);
+    let Some(staged) = staged else {
+        return ("A change taken off".to_string(), None);
+    };
+    let projection = spec.projected(None);
+    let what = describe_update(&projection.spec, spec, &staged.update);
+    let stands = match staged.outcome {
+        Some(Outcome::Made) => Some("Made".to_string()),
+        Some(Outcome::Rejected) => Some("Not made".to_string()),
+        Some(Outcome::Lost) => Some("Lost: what it changed was deleted first".to_string()),
+        None if projection.lost.contains(&change) => {
+            Some("⚠ It can no longer be made: what it changes is deleted first".to_string())
+        }
+        None if projection.met.iter().any(|(id, _)| *id == change) => {
+            Some("⚠ Another change has met it since it was staged".to_string())
+        }
+        None => None,
+    };
+    (what, stands)
+}
+
 /// What an item of a review set is of, and how it stands now
 fn describe(spec: &Spec, kind: ReviewKind) -> (String, Option<String>) {
     let level = |id| {
@@ -107,6 +192,7 @@ fn describe(spec: &Spec, kind: ReviewKind) -> (String, Option<String>) {
         format!("{done} of {} satisfied", open.len())
     };
     match kind {
+        ReviewKind::Change(change) => describe_change(spec, change),
         ReviewKind::Satisfied(Checked::Requirement(id)) => {
             let r = spec.requirements().get(&id);
             let name = r.map_or("A deleted requirement".to_string(), |r| {
@@ -210,7 +296,7 @@ fn EventList(spec: ShortId) -> impl IntoView {
                     <p class="small">"No events yet."</p>
                 </Show>
                 <ol class="events">
-                    <For each=move || events.get().into_iter().enumerate() key=|(i, e)| (*i, crate::ui::hashed(e)) children=move |(at, e)| {
+                    <For each=move || events.get().into_iter().enumerate() key=|(i, e)| (*i, crate::ui::hashed(&format!("{e:?}"))) children=move |(at, e)| {
                         let id = e.id();
                         let open = e.completed().is_none();
                         let href = Route::Spec(spec, SpecTab::Timeline, Some(id)).path();
@@ -599,6 +685,13 @@ fn ReviewRow(
             .unwrap_or_default()
     });
     let options: Vec<(&'static str, &'static str)> = match kind {
+        ReviewKind::Change(_) => {
+            vec![
+                ("", "Undecided"),
+                ("accept", "Accept"),
+                ("reject", "Reject"),
+            ]
+        }
         ReviewKind::Satisfied(_) => vec![("", "Undecided"), ("accept", "Pass"), ("reject", "Fail")],
         ReviewKind::Baseline(_) => {
             vec![("", "Undecided"), ("accept", "Freeze"), ("reject", "Leave")]
@@ -624,7 +717,7 @@ fn ReviewRow(
     };
     let decided = item.decision.is_some();
     view! {
-        <li class="reviewrow" class:decided=decided>
+        <li class="reviewrow" class:decided=decided class:warned=move || described.with(|d| d.1.as_ref().is_some_and(|t| t.starts_with('⚠')))>
             <div class="reviewwhat">
                 <span>{move || described.get().0}</span>
                 <span class="small">{move || described.get().1}</span>
@@ -632,8 +725,8 @@ fn ReviewRow(
             <Show when=move || editable.get() fallback=move || view! {
                 <span class="small">{match item.decision {
                     None => "Undecided",
-                    Some(Decision::Accept) => if matches!(kind, ReviewKind::Baseline(_)) { "Frozen" } else { "Passed" },
-                    Some(Decision::Reject) => if matches!(kind, ReviewKind::Baseline(_)) { "Left" } else { "Failed" },
+                    Some(Decision::Accept) => match kind { ReviewKind::Baseline(_) => "Frozen", ReviewKind::Change(_) => "Accepted", _ => "Passed" },
+                    Some(Decision::Reject) => match kind { ReviewKind::Baseline(_) => "Left", ReviewKind::Change(_) => "Rejected", _ => "Failed" },
                 }}</span>
             }>
                 <Segmented value=Signal::stored(value.to_string()) options=options.clone() on_change=Callback::new(decide) />

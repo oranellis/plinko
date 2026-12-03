@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::traits::identified::Identified;
 // }}}
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Crud<N, P> {
     Add(N),
     Update(P),

@@ -1122,3 +1122,20 @@ ul.results button.at { background: var(--raised); }
 .stripevent:not(.done) .stripname { color: var(--muted); }
 .stripline .today { align-self: stretch; border-left: 2px solid var(--danger); padding: 0 4px; font-size: 11px; color: var(--danger-text); }
 .striptoggle.active { color: var(--title); text-decoration: underline; }
+
+/* edit targets and comparing */
+.targetbar { display: flex; gap: 16px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.targetbar.on { background: rgba(74, 144, 217, .12); border-bottom-color: #4a90d9; }
+.targetbar label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.targetbar .picker { min-width: 180px; }
+.targetsaid { flex: 1; min-width: 200px; }
+.reqrow.added { box-shadow: inset 3px 0 0 var(--ok); background: rgba(129, 199, 132, .08); }
+.reqrow.added .reqstatement { color: #81c784; }
+.reqrow.changed { box-shadow: inset 3px 0 0 #4a90d9; }
+.reqrow.changed .reqstatement.diffed { color: #6aaef0; font-weight: 700; }
+.reqrow.faint { box-shadow: inset 3px 0 0 rgba(74, 144, 217, .35); }
+.reqgroup.added > .grouphead .groupname { color: #81c784; }
+.reqgroup.changed > .grouphead .groupname { color: #6aaef0; font-weight: 700; }
+.removedlist { margin-top: 10px; opacity: .9; }
+.reqline.removed { text-decoration: line-through; color: var(--danger-text); padding: 2px 8px; }
+.reviewrow.warned { border-left-color: #e0a030; }

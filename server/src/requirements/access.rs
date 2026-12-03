@@ -186,6 +186,10 @@ impl Tenant {
             SpecUpdate::Pin(..) | SpecUpdate::Event(EventUpdate::Sign(_)) => {
                 self.edits_any_of(spec, user)
             }
+            // staging needs what the edit itself would, or the whole spec
+            SpecUpdate::Event(EventUpdate::Stage { update, .. }) => {
+                whole || self.may(spec, user, update)
+            }
             SpecUpdate::Event(_) => whole,
             SpecUpdate::Group(Crud::Add(new)) => place(new.place),
             SpecUpdate::Group(Crud::Update(patch)) => match patch.rules {
@@ -210,6 +214,9 @@ impl Tenant {
             Who::User(id) => self.users.contains_key(&id),
             Who::Group(id) => self.user_groups.contains_key(&id),
         };
+        if let SpecUpdate::Event(EventUpdate::Stage { update, .. }) = update {
+            return self.check_who(spec, update);
+        }
         match update {
             SpecUpdate::Bin {
                 scope,
