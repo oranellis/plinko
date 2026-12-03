@@ -25,6 +25,7 @@ builds it, installs it under `/opt/plinko`, and runs a systemd service for the t
 - `docs/layout.md` the folders, the source layout of the `plinko` crate, and its conventions.
 - `docs/scheduler.md` the scheduler's spec, how it decides, and how it is built and measured.
 - `docs/client.md` the client and server stack, how updates sync, storage, auth, and what is left.
+- `docs/requirements.md` the decisions for requirements management, which is not built yet.
 - `docs/plinko1-ui.md` how the first version's web client looked and behaved: theme, layout, the Gantt, and the other views.
 
 ## Legacy
@@ -38,3 +39,4 @@ This is the second version of the plinko project, the original repository is sti
 - [x] Organisation default calendar, plan default override, per task affinity chain
 - [x] Allow workers to be swapped between individuals, collections, and placeholders
 - [x] Shared milestones between plans
+- [ ] A worker chosen by group or tag can ask for one person or for everyone in the plan who matches, toggled in its menu
