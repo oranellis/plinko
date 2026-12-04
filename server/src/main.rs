@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use plinko::{
     common::short_id::ShortId,
+    example,
     multitenancy::{
         tenant::Tenant,
         user::{Role, TenantLoginUser},
@@ -41,11 +42,15 @@ async fn main() {
         );
         let id = *admin.id();
         let today = chrono::Utc::now().date_naive();
-        let tenant = Tenant::new_with_login(ShortId::new(), name, today, admin);
-        store.create(&tenant).expect("the tenant saves");
-        store
-            .set_password(id, &password)
-            .expect("the password saves");
+        if setting("PLINKO_EXAMPLE").is_some() {
+            example::rover(&store, name, admin, &password, today).expect("the example saves");
+        } else {
+            let tenant = Tenant::new_with_login(ShortId::new(), name, today, admin);
+            store.create(&tenant).expect("the tenant saves");
+            store
+                .set_password(id, &password)
+                .expect("the password saves");
+        }
     }
     let handle = actor::start(store).expect("the tenant loads");
     // a tenant that was down over midnight catches up on its clock

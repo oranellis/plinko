@@ -1,6 +1,8 @@
 pub mod availability;
 pub mod codec;
 pub mod common;
+#[cfg(feature = "server")]
+pub mod example;
 pub mod helpers;
 pub mod multitenancy;
 #[cfg(feature = "server")]

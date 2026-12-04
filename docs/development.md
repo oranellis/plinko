@@ -18,6 +18,18 @@ sets the stamp instead, for a build outside git.
 
 `cargo build` makes the server only: `client/dist` comes from `client/build.sh`.
 
+## The Rover example
+
+`PLINKO_TENANT=Rover PLINKO_EXAMPLE=1 ./run_debug.sh` makes a tenant with every part of the app in
+use, to try it out or show it: people in groups with tags, a spec of three levels with groups,
+links, blocks and owners, a lifecycle of reviews with two done (baselines, a lock, decided and
+rejected changes) and CDR under way with changes kept on it, and two plans whose milestones are
+tied to the reviews and share one between them. It is made as the updates a team would have made
+over the six weeks up to today, so its history is real. The admin logs in as usual, and everyone
+else as `<first name>@rover.example` (`ada`, `ben`, `chiara`, `dev`, `elena`, `farid`) with the
+admin's password, to see it as they do. The code is `server/src/example.rs`. Delete `data/Rover`
+to make it again as of today.
+
 ## Settings
 
 The server reads the environment, and `run_debug.sh` passes these on if they are set.
@@ -25,6 +37,8 @@ The server reads the environment, and `run_debug.sh` passes these on if they are
 - `PLINKO_TENANT` the tenant's name, always needed. Its files are in `data/<name>` under the folder
   the server runs from. A name is letters, digits, `-` and `_`.
 - `PLINKO_ADMIN_EMAIL`, `PLINKO_ADMIN_PASSWORD` the first admin, read only when the tenant is made.
+- `PLINKO_EXAMPLE=1` makes a new tenant as the Rover example instead of empty (see below). Read
+  only when the tenant is made.
 - `PLINKO_LISTEN` the address, default `0.0.0.0:3000` so every interface (set it to `127.0.0.1:3000` to keep it to this machine, or if the port is taken).
 - `PLINKO_FILES` the client build, default `client/dist` under where it runs.
 - `PLINKO_INSECURE_COOKIES=1` lets the session cookie go over plain HTTP. Never set it when hosting.
