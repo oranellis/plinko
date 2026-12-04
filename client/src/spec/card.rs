@@ -184,7 +184,7 @@ pub fn Details(id: Uuid) -> impl IntoView {
     };
     let key = move || standing.with(|s| s.key.clone());
     view! {
-        <div class="reqcard" class:editing=editing on:click=|ev| ev.stop_propagation() on:dblclick=|ev| ev.stop_propagation()>
+        <div class="reqcard" class:editing=editing on:click=|ev| ev.stop_propagation()>
             <div class="cardmain">
                 <div class="cardowner">
                     <button
@@ -384,7 +384,7 @@ pub fn GroupCard(id: Uuid) -> impl IntoView {
         c.leave();
     };
     view! {
-        <div class="reqcard groupcard" class:editing=editing on:click=|ev| ev.stop_propagation() on:dblclick=|ev| ev.stop_propagation()>
+        <div class="reqcard groupcard" class:editing=editing on:click=|ev| ev.stop_propagation()>
             <Show when=move || editing.get()>
                 <input
                     type="text"

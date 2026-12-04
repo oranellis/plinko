@@ -7,8 +7,10 @@ use plinko::{
     common::{crud::Crud, short_id::ShortId},
     requirements::{
         block::Block,
+        block::WebLink,
         history::{Change, Field, Kind, Op, Stored},
-        spec::{Member, Place, Spec, State},
+        spec::{Access, Bin, Member, Overrides, Place, Rule, Rules, Spec, State},
+        timeline::{Completion, Decision, Outcome, ReviewItem, ReviewKind, Signoff, Staged},
         update::{GroupPatch, NewRequirement, RequirementPatch, SpecUpdate},
     },
 };
@@ -17,14 +19,25 @@ use uuid::Uuid;
 
 use crate::{
     nav::{Route, SpecTab},
-    spec::{markdown, settings::send},
+    spec::{
+        markdown,
+        settings::send,
+        timeline::{describe, describe_update, glyph},
+    },
     ui::use_sync,
 };
 // }}}
 
 // decoding {{{
+/// Read as it was written, by the codec: `rmpv`'s own reading takes enums in another form
 fn decode<T: DeserializeOwned>(value: &Option<rmpv::Value>) -> Option<T> {
-    rmpv::ext::from_value(value.clone()?).ok()
+    let mut bytes = Vec::new();
+    rmpv::encode::write_value(&mut bytes, value.as_ref()?).ok()?;
+    plinko::codec::decode(&bytes).ok()
+}
+
+fn list<T: DeserializeOwned>(value: &Option<rmpv::Value>) -> Vec<T> {
+    decode(value).unwrap_or_default()
 }
 
 fn field<'a>(change: &'a Change, name: &str) -> Option<&'a Field> {
@@ -80,9 +93,208 @@ fn said(
                 .collect::<Vec<_>>()
                 .join(", "),
         }),
+        "editors" | "viewers" => decode::<Bin>(value).map(|bin| {
+            let people = bin.users.iter().map(|id| {
+                tenant
+                    .users()
+                    .get(id)
+                    .map_or("someone removed".to_string(), |u| u.name().to_string())
+            });
+            let groups = bin.groups.iter().map(|id| {
+                tenant
+                    .user_groups()
+                    .get(id)
+                    .map_or("a removed group".to_string(), |g| g.name().to_string())
+            });
+            let all: Vec<String> = people.chain(groups).collect();
+            match all.is_empty() {
+                true => "no one".to_string(),
+                false => all.join(", "),
+            }
+        }),
+        "rules" => {
+            let rule = |r: Rule| match r {
+                Rule::Own => "by itself",
+                Rule::Below => "by what is below",
+                Rule::Both => "by itself and what is below",
+            };
+            let lock = |l: bool| match l {
+                true => "locked once baselined",
+                false => "not locked",
+            };
+            decode::<Rules>(value)
+                .map(|r| {
+                    format!(
+                        "Satisfied {}, {}",
+                        rule(r.satisfaction),
+                        lock(r.lock_baselined)
+                    )
+                })
+                .or_else(|| {
+                    decode::<Overrides>(value).map(|o| {
+                        let said: Vec<String> = [
+                            o.satisfaction.map(|r| format!("satisfied {}", rule(r))),
+                            o.lock_baselined.map(|l| lock(l).to_string()),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                        match said.is_empty() {
+                            true => "as its level".to_string(),
+                            false => said.join(", "),
+                        }
+                    })
+                })
+        }
+        "access" => decode::<Access>(value).map(|a| format!("{a:?}")),
+        "descriptors" => decode::<Vec<String>>(value).map(|d| match d.is_empty() {
+            true => "none".to_string(),
+            false => d.join(", "),
+        }),
         _ => None,
     };
     text.unwrap_or_else(|| value.as_ref().map(|v| v.to_string()).unwrap_or_default())
+}
+
+/// A line of what changed of an event: what it says, and `ins`, `del` or nothing for a change
+type Line = (&'static str, String);
+
+/// What changed of an event's field, line by line, for the fields that are lists or records.
+/// `None` for a field that reads well enough as a value.
+fn event_lines(
+    spec: &Spec,
+    tenant: &plinko::multitenancy::tenant::Tenant,
+    name: &str,
+    before: &Option<rmpv::Value>,
+    after: &Option<rmpv::Value>,
+) -> Option<Vec<Line>> {
+    let who = |id: &Uuid| {
+        tenant
+            .users()
+            .get(id)
+            .map_or("Someone removed".to_string(), |u| u.name().to_string())
+    };
+    let mut lines: Vec<Line> = Vec::new();
+    match name {
+        "items" => {
+            let (was, is): (Vec<ReviewItem>, Vec<ReviewItem>) = (list(before), list(after));
+            let what = |i: &ReviewItem| describe(spec, i.kind).0;
+            let decided = |d: Option<Decision>| match d {
+                Some(Decision::Accept) => "accepted",
+                Some(Decision::Reject) => "rejected",
+                None => "undecided",
+            };
+            for item in &is {
+                match was.iter().find(|w| w.id == item.id) {
+                    // a staged change brings its own item, which its line says
+                    None if matches!(item.kind, ReviewKind::Change(_)) => {}
+                    None => lines.push(("ins", format!("To review: {}", what(item)))),
+                    Some(old) => {
+                        if old.decision != item.decision {
+                            let line = format!("{}: {}", what(item), decided(item.decision));
+                            lines.push(("", line));
+                        }
+                        if old.note != item.note && !item.note.is_empty() {
+                            lines.push(("", format!("{}: “{}”", what(item), item.note)));
+                        }
+                    }
+                }
+            }
+            let gone = was.iter().filter(|w| !is.iter().any(|i| i.id == w.id));
+            for item in gone.filter(|i| !matches!(i.kind, ReviewKind::Change(_))) {
+                lines.push(("del", format!("To review: {}", what(item))));
+            }
+        }
+        "signoffs" => {
+            let (was, is): (Vec<Signoff>, Vec<Signoff>) = (list(before), list(after));
+            for s in is.iter().filter(|s| !was.iter().any(|w| w.who == s.who)) {
+                lines.push(("ins", format!("{} signed it off", who(&s.who))));
+            }
+            for s in was.iter().filter(|w| !is.iter().any(|s| s.who == w.who)) {
+                lines.push(("del", format!("{} signed it off", who(&s.who))));
+            }
+        }
+        "staged" => {
+            let (was, is): (Vec<Staged>, Vec<Staged>) = (list(before), list(after));
+            let ahead = spec.projected(None).spec;
+            let what = |s: &Staged| describe_update(&ahead, spec, &s.update);
+            for staged in &is {
+                match was.iter().find(|w| w.id == staged.id) {
+                    None => {
+                        let line = format!("{} kept a change: {}", who(&staged.by), what(staged));
+                        lines.push(("ins", line));
+                    }
+                    Some(old) if old.outcome != staged.outcome => {
+                        let outcome = match staged.outcome {
+                            Some(Outcome::Made) => "made",
+                            Some(Outcome::Rejected) => "not made",
+                            Some(Outcome::Lost) => "lost, as what it changed was deleted",
+                            None => "waiting",
+                        };
+                        lines.push(("", format!("{}: {outcome}", what(staged))));
+                    }
+                    Some(_) => {}
+                }
+            }
+            for staged in was.iter().filter(|w| !is.iter().any(|s| s.id == w.id)) {
+                lines.push(("del", format!("Kept change: {}", what(staged))));
+            }
+        }
+        "completed" => {
+            let done = |v: &Option<rmpv::Value>| decode::<Option<Completion>>(v).flatten();
+            match (done(before), done(after)) {
+                (None, Some(c)) => {
+                    let day = c.day.format("%e %b %Y").to_string();
+                    let line = format!("Completed on {} by {}", day.trim(), who(&c.by));
+                    lines.push(("ins", line));
+                }
+                (Some(_), None) => lines.push(("del", "Completed".to_string())),
+                _ => {}
+            }
+        }
+        "links" => {
+            let (was, is): (Vec<WebLink>, Vec<WebLink>) = (list(before), list(after));
+            for l in is.iter().filter(|l| !was.contains(l)) {
+                lines.push(("ins", format!("{} ({})", l.label, l.url)));
+            }
+            for l in was.iter().filter(|l| !is.contains(l)) {
+                lines.push(("del", format!("{} ({})", l.label, l.url)));
+            }
+        }
+        "target" => {
+            let day = |v: &Option<rmpv::Value>| {
+                decode::<Option<chrono::NaiveDate>>(v)
+                    .flatten()
+                    .map_or("none".to_string(), |d| d.format("%e %b %Y").to_string())
+            };
+            let (was, is) = (day(before), day(after));
+            if was != is {
+                lines.push(("del", was.trim().to_string()));
+                lines.push(("ins", is.trim().to_string()));
+            }
+        }
+        "icon" => {
+            let icon = |v: &Option<rmpv::Value>| {
+                let name: String = decode(v).unwrap_or_default();
+                format!("{} {name}", glyph(&name))
+            };
+            lines.push(("del", icon(before)));
+            lines.push(("ins", icon(after)));
+        }
+        "amends" => {
+            let event = |v: &Option<rmpv::Value>| {
+                decode::<Option<Uuid>>(v).flatten().map(|id| {
+                    spec.event(id)
+                        .map_or("a deleted event".to_string(), |e| e.name().to_string())
+                })
+            };
+            if let Some(name) = event(after) {
+                lines.push(("ins", format!("Amends {name}")));
+            }
+        }
+        _ => return None,
+    }
+    Some(lines)
 }
 
 /// What the item a change is about is called now, or was called
@@ -380,15 +592,38 @@ fn EntryView(spec: ShortId, stored: Stored) -> impl IntoView {
         })
         .unwrap_or_else(|| "Someone removed".to_string());
     let when = entry.time.format("%e %b %Y, %H:%M UTC").to_string();
+    // a change that only moved things along, such as a level keeping a key for a staged
+    // requirement, is left out beside one that says more, but kept on its own, as for a move
+    let mut changes = entry.changes;
+    if changes.iter().any(says_something) {
+        changes.retain(says_something);
+    }
     view! {
         <li class="entry">
             <header>
                 <strong>{who}</strong>
                 <span class="small">{when}</span>
             </header>
-            {entry.changes.into_iter().map(|change| view! { <ChangeView spec=spec change=change /> }).collect_view()}
+            {changes.into_iter().map(|change| view! { <ChangeView spec=spec change=change /> }).collect_view()}
         </li>
     }
+}
+
+/// The fields of a change worth showing
+fn shown_fields(change: &Change) -> Vec<Field> {
+    change
+        .fields
+        .iter()
+        // what only says where it is among the others is left out
+        .filter(|f| !matches!(f.name.as_str(), "id" | "order" | "next" | "members"))
+        .filter(|f| change.op == Op::Changed || f.name != "key")
+        .cloned()
+        .collect()
+}
+
+/// Whether a change shows anything but its name
+fn says_something(change: &Change) -> bool {
+    change.op != Op::Changed || !shown_fields(change).is_empty()
 }
 
 #[component]
@@ -432,15 +667,8 @@ fn ChangeView(spec: ShortId, change: Change) -> impl IntoView {
         _ => None,
     });
     let op = change.with_value(|c| c.op);
-    let shown: Vec<Field> = change.with_value(|c| {
-        c.fields
-            .iter()
-            // what only says where it is among the others is left out
-            .filter(|f| !matches!(f.name.as_str(), "id" | "order" | "next" | "members"))
-            .filter(|f| op == Op::Changed || f.name != "key")
-            .cloned()
-            .collect()
-    });
+    let kind = change.with_value(|c| c.kind);
+    let shown: Vec<Field> = change.with_value(shown_fields);
     view! {
         <div class="change" class:added=op == Op::Added class:removed=op == Op::Removed>
             <div class="changehead">
@@ -455,17 +683,41 @@ fn ChangeView(spec: ShortId, change: Change) -> impl IntoView {
                 </Show>
             </div>
             <dl class="fields">
-                {shown.into_iter().map(|f| view! { <FieldView spec=spec field=f op=op /> }).collect_view()}
+                {shown.into_iter().map(|f| view! { <FieldView spec=spec field=f op=op kind=kind /> }).collect_view()}
             </dl>
         </div>
     }
 }
 
 #[component]
-fn FieldView(spec: ShortId, field: Field, op: Op) -> impl IntoView {
+fn FieldView(spec: ShortId, field: Field, op: Op, kind: Kind) -> impl IntoView {
     let sync = use_sync();
     let name = field.name.clone();
-    let body = if name == "document" {
+    let lines = (kind == Kind::Event)
+        .then(|| {
+            sync.tenant.with_untracked(|t| {
+                let t = t.as_ref()?;
+                let s = t.specs().get(&spec)?;
+                event_lines(s, t, &name, &field.before, &field.after)
+            })
+        })
+        .flatten();
+    if let Some(lines) = lines {
+        // a field of a new event with nothing in it says nothing
+        return (!lines.is_empty())
+            .then(|| {
+                view! {
+                    <dt>{field.name}</dt>
+                    <dd>
+                        {lines.into_iter().map(|(class, text)| view! {
+                            <div class=class>{text}</div>
+                        }).collect_view()}
+                    </dd>
+                }
+            })
+            .into_any();
+    }
+    let body = if name == "document" || (kind == Kind::Event && name == "notes") {
         let before: String = decode(&field.before).unwrap_or_default();
         let after: String = decode(&field.after).unwrap_or_default();
         view! { <DocumentDiff before=before after=after /> }.into_any()
@@ -493,6 +745,7 @@ fn FieldView(spec: ShortId, field: Field, op: Op) -> impl IntoView {
         <dt>{field.name}</dt>
         <dd>{body}</dd>
     }
+    .into_any()
 }
 
 /// A document's blocks, those taken out struck through in red and those put in green, with the

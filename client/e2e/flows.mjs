@@ -338,8 +338,16 @@ expect(await r.evaluate(() => !document.querySelector(".reqcol.centre .reqrow.at
 
 // a selected requirement's card: its pencil starts editing, its owner is chosen by face, its
 // document is written in a window of its own, and the tick saves it all
-for (let i = 0; i < 2 && !(await r.$(".reqcard")); i++) {
-  await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
+await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
+expect(!!(await r.$(".reqcard")), "one click opens a requirement's card");
+// past when it could be the second click of a double click
+await sleep(400);
+await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
+expect(!(await r.$(".reqcard")), "and another closes it");
+{
+  const row = await r.$(".reqcol.centre .reqrow .reqstatement");
+  await row.click({ clickCount: 1 }); await row.click({ clickCount: 2 }); await sleep(400);
+  expect(!!(await r.$(".reqcard")) && !(await r.$(".reqcard.editing")) && !(await r.$(".reqeditor")), "a double click opens it without editing it");
 }
 expect(await r.evaluate(() => document.querySelector(".reqcard .ownerbtn").disabled), "out of editing, the card is shown only");
 await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Edit it']").click()); await r.waitForSelector(".reqcard.editing");
@@ -451,6 +459,12 @@ await icon("History");
 await r.waitForSelector(".spechistory .segmented");
 await r.evaluate(() => [...document.querySelectorAll(".spechistory .segmented button")].find((b) => b.textContent === "By Event").click()); await sleep(400);
 expect(/Rework.*Changes MIS-1.*Made/s.test(await r.evaluate(() => document.querySelector(".spechistory").innerText)), "the history by event lists each event's changes and what became of them");
+await r.evaluate(() => [...document.querySelectorAll(".spechistory .segmented button")].find((b) => b.textContent === "As Made").click()); await sleep(400);
+{
+  const said = await r.evaluate(() => document.querySelector(".spechistory").innerText);
+  expect(/Completed on .* by Admin/.test(said) && /Changes MIS-1 its statement to .*: accepted/.test(said), "the history says in words how an event changed");
+  expect(!/\[\d+, \d+|"who":|"kind":/.test(said), "and shows no raw data of it");
+}
 
 // a level's cog opens its own settings
 await icon("History"); await r.waitForSelector(".reqcol.centre .colhead .cog");
@@ -473,6 +487,13 @@ if (!(await r.$("button.item"))) { await click(r, "View options"); await click(r
 await r.evaluate(() => [...document.querySelectorAll("button.item")].find((b) => b.textContent.includes("Design reviewed")).click());
 await r.waitForSelector(".contextbar");
 await click(r, "Data"); await r.waitForSelector(".tiesection");
+// a block's rows fit in the window, and a row just added takes the typing
+await r.evaluate(() => [...document.querySelectorAll(".databar button")].find((b) => b.textContent.includes("Add block")).click()); await sleep(200);
+await r.evaluate(() => [...document.querySelectorAll(".blockmenu button")].find((b) => b.textContent === "Links").click()); await r.waitForSelector(".data .block button.add");
+await r.evaluate(() => document.querySelector(".data .block button.add").click()); await sleep(800);
+await r.keyboard.type("Review notes"); await r.keyboard.press("Tab"); await r.keyboard.type("https://example.com/a/long/address/of/the/review/notes"); await r.keyboard.press("Tab"); await sleep(600);
+expect(await r.evaluate(() => [...document.querySelectorAll(".data .block .row.line input")].map((i) => i.value).join(" ").includes("Review notes")), "a link just added takes what is typed");
+expect(await r.evaluate(() => { const win = document.querySelector(".modal").getBoundingClientRect(); return [...document.querySelectorAll(".data .block .row.line > *")].every((e) => e.getBoundingClientRect().right <= win.right); }), "a link's row fits in the data window");
 await r.evaluate(() => document.querySelector(".tiesection button.picker").click());
 await r.waitForSelector(".popover input.search"); await r.keyboard.type("CDR"); await r.keyboard.press("Enter"); await sleep(800);
 expect(/Rover › CDR, completed/.test(await r.evaluate(() => document.querySelector(".tiesection").innerText)), "a milestone tied to an event says which and how it stands");

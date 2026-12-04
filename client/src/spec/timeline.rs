@@ -190,7 +190,7 @@ fn describe_change(spec: &Spec, change: Uuid) -> (String, Option<String>) {
 }
 
 /// What an item of a review set is of, and how it stands now
-fn describe(spec: &Spec, kind: ReviewKind) -> (String, Option<String>) {
+pub(crate) fn describe(spec: &Spec, kind: ReviewKind) -> (String, Option<String>) {
     let level = |id| {
         spec.level(id)
             .map_or("a deleted level", |l| l.name())

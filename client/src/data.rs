@@ -195,7 +195,7 @@ fn Requirements(plan: ShortId, node: PlanNode) -> impl IntoView {
     view! {
         <Show when=move || listed.with(|l| !l.is_empty())>
             <section class="block reqlisted">
-                <header><span class="blocktitle">"Requirements"</span></header>
+                <header><strong>"Requirements"</strong></header>
                 <ul>
                     <For each=move || listed.get() key=|l| l.clone() children=move |l| {
                         let href = crate::nav::Route::Spec(l.spec, crate::nav::SpecTab::Requirements, Some(l.requirement)).path();
@@ -392,9 +392,12 @@ fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<RowUpdate>) -> impl Int
     let typing = follow(incoming, items);
     let item = move |id: Uuid| items.with(|l| l.iter().find(|t| t.id == id).cloned());
     let patch = move |patch: TodoPatch| send.run(RowUpdate::Update(RowPatch::Todo(patch)));
+    let fresh = StoredValue::new(false);
     view! {
         <div class="list">
-            <For each=move || ids(items) key=|id| *id children=move |id| view! {
+            <For each=move || ids(items) key=|id| *id children=move |id| {
+                let text = focus_if_fresh(fresh);
+                view! {
                 <div class="row line">
                     <label class="tick">
                         <input
@@ -409,6 +412,7 @@ fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<RowUpdate>) -> impl Int
                     </label>
                     <input
                         type="text"
+                        node_ref=text
                         prop:value=move || item(id).map(|t| t.text).unwrap_or_default()
                         on:input=move |ev| typed(items, typing, id, Field::Text, event_target_value(&ev))
                         on:change=move |ev| {
@@ -420,9 +424,11 @@ fn Todos(incoming: Signal<Vec<TodoItem>>, send: Callback<RowUpdate>) -> impl Int
                         send.run(RowUpdate::Remove(id));
                     }) />
                 </div>
+                }
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
+            fresh.set_value(true);
             let new = TodoItem { id: Uuid::nil(), text: String::new(), done: false };
             send.run(RowUpdate::Add { after: last(items), row: Row::Todo(new) });
         }>"+ Add item"</button>
@@ -454,12 +460,16 @@ fn Links(incoming: Signal<Vec<Link>>, send: Callback<RowUpdate>) -> impl IntoVie
         };
         send.run(RowUpdate::Update(RowPatch::Link(patch)));
     };
+    let fresh = StoredValue::new(false);
     view! {
         <div class="list">
-            <For each=move || ids(links) key=|id| *id children=move |id| view! {
+            <For each=move || ids(links) key=|id| *id children=move |id| {
+                let name = focus_if_fresh(fresh);
+                view! {
                 <div class="row line">
                     <input
                         type="text"
+                        node_ref=name
                         placeholder="Name"
                         prop:value=move || link(id).map(|t| t.name).unwrap_or_default()
                         on:input=move |ev| typed(links, typing, id, Field::Name, event_target_value(&ev))
@@ -476,9 +486,11 @@ fn Links(incoming: Signal<Vec<Link>>, send: Callback<RowUpdate>) -> impl IntoVie
                         send.run(RowUpdate::Remove(id));
                     }) />
                 </div>
+                }
             } />
         </div>
         <button type="button" class="add" on:click=move |_| {
+            fresh.set_value(true);
             let new = Link { id: Uuid::nil(), name: String::new(), url: String::new() };
             send.run(RowUpdate::Add { after: last(links), row: Row::Link(new) });
         }>"+ Add link"</button>
@@ -487,6 +499,21 @@ fn Links(incoming: Signal<Vec<Link>>, send: Callback<RowUpdate>) -> impl IntoVie
 // }}}
 
 // helpers {{{
+/// A box for a row's text, which takes the focus if the row is the one just asked for with its
+/// list's add button
+fn focus_if_fresh(fresh: StoredValue<bool>) -> NodeRef<leptos::html::Input> {
+    let input = NodeRef::<leptos::html::Input>::new();
+    if fresh.get_value() {
+        fresh.set_value(false);
+        request_animation_frame(move || {
+            if let Some(el) = input.get_untracked() {
+                let _ = el.focus();
+            }
+        });
+    }
+    input
+}
+
 /// Money is kept in minor units; shown as the main unit with two decimals
 fn shown(minor: i64) -> String {
     let sign = if minor < 0 { "-" } else { "" };

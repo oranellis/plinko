@@ -574,6 +574,11 @@ button.setbtn { min-width: 84px; display: inline-flex; align-items: center; just
 textarea.description { min-height: 90px; }
 .block { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: grid; gap: 8px; }
 .block > header { display: flex; justify-content: space-between; align-items: center; }
+/* a row's boxes share its width, as at their own width a link's two would be wider than the
+   window */
+.data, .block, .data .list { grid-template-columns: minmax(0, 1fr); }
+.data .row.line > input[type=text] { flex: 1 1 0; min-width: 0; }
+.data .block > button.add { justify-self: start; }
 
 /* the bar under the selected item of the chart */
 /* under an item the bar is a quarter see-through, coming to #181818 over the chart; docked it is solid */
@@ -1048,6 +1053,8 @@ ul.results button.at { background: var(--raised); }
 .completewindow { display: grid; gap: 10px; }
 .completewindow h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
 .reqlisted ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.reqlisted li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+.reqlisted li .reqkey { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
 .reqlisted a { color: var(--text); text-decoration: none; }
 .reqlisted a:hover { color: var(--accent-hover); }
 .completewindow { align-content: start; }

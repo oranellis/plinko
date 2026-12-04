@@ -2350,7 +2350,7 @@ fn view_nodes(
                                     }
                                     Side::Centre => {
                                         c.highlight.set(Some(Stop::Group(id)));
-                                        c.selected.set(Some(member));
+                                        toggle_open(c, &ev, member);
                                     }
                                     other => {
                                         if c.linking.get_untracked() == Some(other) {
@@ -2412,6 +2412,27 @@ fn MoveMarker(place: Place, after: Option<Member>, side: Side) -> impl IntoView 
     }
 }
 
+thread_local! {
+    /// When a click last opened an item's card, in the page's milliseconds
+    static OPENED: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::MIN) };
+}
+
+/// A click opens an item's card and another closes it, but not the second click of a double
+/// click, which is told by its count or, as not every browser counts a synthetic one, by how
+/// soon it follows the click that opened it
+fn toggle_open(c: Cols, ev: &web_sys::MouseEvent, member: Member) {
+    let now = ev.time_stamp();
+    if c.selected.get_untracked() != Some(member) {
+        OPENED.with(|t| t.set(now));
+        c.selected.set(Some(member));
+        return;
+    }
+    let soon = OPENED.with(|t| now - t.get() < 500.0);
+    if ev.detail() <= 1 && !soon {
+        c.selected.set(None);
+    }
+}
+
 /// A handle that moves its item, or what is picked with it, as it is dragged
 #[component]
 fn Grab(member: Member) -> impl IntoView {
@@ -2426,7 +2447,6 @@ fn Grab(member: Member) -> impl IntoView {
                 class="grab"
                 title="Drag to move it; or m, then j k and enter"
                 on:click=|ev| ev.stop_propagation()
-                on:dblclick=|ev| ev.stop_propagation()
                 on:pointerdown=move |ev: web_sys::PointerEvent| {
                     if ev.button() != 0 {
                         return;
@@ -2639,11 +2659,8 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                             c.toggle_pick();
                             return;
                         }
-                        let again = c.highlight.get_untracked() == Some(stop);
                         c.highlight.set(Some(stop));
-                        if again {
-                            c.choose();
-                        }
+                        toggle_open(c, &ev, member);
                     }
                     other => match c.linking.get_untracked() == Some(other) {
                         true => c.toggle_link(other, member),
@@ -2654,13 +2671,6 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                             c.selected.set(Some(member));
                         }
                     },
-                }
-            }
-            on:dblclick=move |_| {
-                if side == Side::Centre {
-                    c.highlight.set(Some(stop));
-                    c.selected.set(Some(member));
-                    c.edit();
                 }
             }
         >
