@@ -2,7 +2,7 @@
 //! what is connected to an item through the links up and down.
 
 // modules {{{
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use plinko::requirements::spec::{Member, Place, Spec};
 use uuid::Uuid;
@@ -22,15 +22,19 @@ pub enum Node {
     Empty(Place),
     /// Something being made, where it will go
     Draft,
+    /// The end of a level with something in it, to add after everything
+    End(Place),
 }
 
 /// Where the highlight can be
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stop {
     Requirement(Uuid),
-    /// A group that is collapsed, or one asked for
+    /// A group's head, open or collapsed
     Group(Uuid),
     Empty(Place),
+    /// After everything in a level
+    End(Place),
 }
 
 // impl Stop {{{
@@ -39,7 +43,7 @@ impl Stop {
         match self {
             Stop::Requirement(id) => Some(Member::Requirement(id)),
             Stop::Group(id) => Some(Member::Group(id)),
-            Stop::Empty(_) => None,
+            Stop::Empty(_) | Stop::End(_) => None,
         }
     }
 
@@ -78,6 +82,8 @@ pub fn tree(
         .any(|m| matches!(m, Member::Requirement(_)));
     if keep.is_none() && !any_requirement {
         nodes.push(Node::Empty(place));
+    } else if keep.is_none() {
+        nodes.push(Node::End(place));
     }
     nodes
 }
@@ -210,20 +216,25 @@ pub fn slots(nodes: &[Node], here: Place, moving: &[Member]) -> Vec<(Place, Opti
     found
 }
 
-/// Where the highlight stops, in order: each requirement, each empty space and each collapsed
-/// group
+/// Where the highlight stops, in order: each requirement, each empty space, each group's head
+/// and then what is open in it, and the end of the level
 pub fn stops(nodes: &[Node]) -> Vec<Stop> {
     let mut found = Vec::new();
     for node in nodes {
         match node {
             Node::Requirement(id) => found.push(Stop::Requirement(*id)),
             Node::Empty(place) => found.push(Stop::Empty(*place)),
+            Node::End(place) => found.push(Stop::End(*place)),
             Node::Group {
                 id,
-                collapsed: true,
-                ..
-            } => found.push(Stop::Group(*id)),
-            Node::Group { children, .. } => found.extend(stops(children)),
+                collapsed,
+                children,
+            } => {
+                found.push(Stop::Group(*id));
+                if !collapsed {
+                    found.extend(stops(children));
+                }
+            }
             Node::Draft => {}
         }
     }
@@ -338,16 +349,52 @@ fn linked_items(spec: &Spec, link: Member) -> Vec<Member> {
 // }}}
 
 // colours {{{
-/// A group's hue, from its id, kept apart from the hue of the group around it
-pub fn hue(id: Uuid, around: Option<u32>) -> u32 {
-    let mut hue = (id.as_u128() % 360) as u32;
-    if let Some(around) = around {
-        let apart = hue.abs_diff(around).min(360 - hue.abs_diff(around));
-        if apart < 50 {
-            hue = (hue + 137) % 360;
+/// How far apart two hues are, round the wheel
+fn apart(a: u32, b: u32) -> u32 {
+    let d = a.abs_diff(b);
+    d.min(360 - d)
+}
+
+/// The hue of each group of a level, kept apart from the hues of the groups before it
+pub fn hues(spec: &Spec, level: Uuid) -> HashMap<Uuid, u32> {
+    fn walk(spec: &Spec, place: Place, found: &mut Vec<Uuid>, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        for member in spec.members_of(place) {
+            if let Member::Group(id) = *member {
+                found.push(id);
+                let inside = Place {
+                    level: place.level,
+                    group: Some(id),
+                };
+                walk(spec, inside, found, depth + 1);
+            }
         }
     }
-    hue
+    let mut ids = Vec::new();
+    walk(spec, Place { level, group: None }, &mut ids, 0);
+    let hues = spread(&ids);
+    ids.into_iter().zip(hues).collect()
+}
+
+/// Hues for groups in order. Each starts from its id, and is turned by the golden angle until it
+/// stands well apart from those before it, or, with too many groups for that, goes where it
+/// stands furthest from them.
+fn spread(ids: &[Uuid]) -> Vec<u32> {
+    let mut used: Vec<u32> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let start = (id.as_u128() % 360) as u32;
+        let nearest = |hue: u32| used.iter().map(|u| apart(hue, *u)).min().unwrap_or(180);
+        let tries = (0..9).map(|n| (start + n * 137) % 360);
+        let hue = tries
+            .clone()
+            .find(|h| nearest(*h) >= 45)
+            .or_else(|| tries.max_by_key(|h| nearest(*h)))
+            .unwrap_or(start);
+        used.push(hue);
+    }
+    used
 }
 
 /// How far each border of nested groups stands out from the items, from the outermost in: the
@@ -375,14 +422,20 @@ mod tests {
     }
 
     #[test]
-    fn a_nested_group_takes_a_hue_well_apart_from_the_one_around_it() {
+    fn a_few_groups_take_hues_well_apart_even_when_their_ids_agree() {
         for n in 0..200u128 {
-            let id = Uuid::from_u128(n * 7919);
-            let around = (n * 13 % 360) as u32;
-            let h = hue(id, Some(around));
-            let apart = h.abs_diff(around).min(360 - h.abs_diff(around));
-            assert!(apart >= 50, "{n}");
+            // ids that all start at the same hue
+            let ids: Vec<Uuid> = (0..5)
+                .map(|k| Uuid::from_u128(n * 360 * 7 + k * 360 + 11))
+                .collect();
+            let hues = spread(&ids);
+            for (i, a) in hues.iter().enumerate() {
+                for b in &hues[..i] {
+                    assert!(apart(*a, *b) >= 45, "{n}: {hues:?}");
+                }
+            }
         }
+        assert_eq!(spread(&[Uuid::from_u128(400)]), vec![40]);
     }
 }
 // }}}

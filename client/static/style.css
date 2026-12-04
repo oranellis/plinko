@@ -1217,3 +1217,16 @@ button.link { color: var(--accent); min-height: 0; padding: 0; text-decoration: 
 .cardbtns { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
 .cardbtns .cardhint { margin-right: auto; }
 .ctxcount { position: absolute; right: -5px; top: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; }
+
+/* the end of a level, a place to add after everything */
+.endslot { min-height: 14px; border: 1px dashed transparent; border-radius: 6px; padding: 2px 8px; font-size: 12px; color: var(--faint); margin-top: 2px; }
+.endslot:hover { border-color: var(--line); }
+.endslot.at { border-color: var(--accent); color: var(--text); padding: 5px 8px; }
+
+/* a handle to drag an item to another place */
+.grab { cursor: grab; color: var(--faint); opacity: 0; padding: 0 2px; touch-action: none; user-select: none; font-size: 13px; line-height: 1; }
+.reqrow:hover .grab, .reqrow.at .grab, .grouphead:hover .grab, .reqgroup.at > .grouphead .grab { opacity: 1; }
+.grab:hover { color: var(--text); }
+.reqcols.dragging, .reqcols.dragging * { cursor: grabbing; user-select: none; }
+/* while dragging, the marker takes no room, so nothing jumps under the pointer */
+.reqcols.dragging .movemarker { height: 0; padding: 0; border: 0; font-size: 0; box-shadow: 0 0 0 1px var(--amber); position: relative; z-index: 1; }

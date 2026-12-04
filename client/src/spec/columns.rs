@@ -185,6 +185,8 @@ pub struct Cols {
     /// Escape was pressed on a changed draft, which asks first
     pub asking: RwSignal<bool>,
     pub moving: RwSignal<Option<Moving>>,
+    /// The move is following the pointer, from a grab handle
+    pub dragging: RwSignal<bool>,
     /// The side column whose links are being picked
     pub linking: RwSignal<Option<Side>>,
     pub link_at: RwSignal<Option<Member>>,
@@ -258,6 +260,7 @@ impl Cols {
             was: RwSignal::new(Text::default()),
             asking: RwSignal::new(false),
             moving: RwSignal::new(None),
+            dragging: RwSignal::new(false),
             linking: RwSignal::new(None),
             link_at: RwSignal::new(None),
             filter: RwSignal::new(String::new()),
@@ -326,12 +329,26 @@ impl Cols {
         one.into_iter().collect()
     }
 
-    /// Where something new goes: in the group of what is highlighted, after it, or in the group
+    /// Where something new goes: at the top of the group whose head is highlighted, at the end of
+    /// the level from its end, in the group of what is highlighted after it, or in the group
     /// selected
     fn new_place(self) -> Option<(Place, Option<Member>)> {
         let level = self.centre.get_untracked()?;
         self.data.with_untracked(|d| {
             let d = d.as_ref()?;
+            match self.highlight.get_untracked() {
+                Some(Stop::Group(group)) if d.level_of(Member::Group(group)) == Some(level) => {
+                    let place = Place {
+                        level,
+                        group: Some(group),
+                    };
+                    return Some((place, None));
+                }
+                Some(Stop::End(place)) if place.level == level => {
+                    return Some((place, d.members_of(place).last().copied()));
+                }
+                _ => {}
+            }
             if let Some(Member::Group(group)) = self.selected.get_untracked()
                 && d.level_of(Member::Group(group)) == Some(level)
             {
@@ -575,7 +592,7 @@ impl Cols {
     /// Selects what is highlighted, or makes something in the empty space highlighted
     fn choose(self) -> bool {
         match self.highlight.get_untracked() {
-            Some(Stop::Empty(_)) => self.start_new(false),
+            Some(Stop::Empty(_) | Stop::End(_)) => self.start_new(false),
             Some(stop) => {
                 let member = stop.member();
                 let again = self.selected.get_untracked() == member;
@@ -832,8 +849,13 @@ impl Cols {
                 let around = self.data.with_untracked(|d| {
                     let d = d.as_ref()?;
                     match self.highlight.get_untracked()? {
-                        Stop::Group(id) if !shut => Some(id),
-                        Stop::Empty(place) => place.group,
+                        // a group's head shuts that group, or once shut, the one around it
+                        Stop::Group(id)
+                            if !shut || !self.collapsed.with_untracked(|c| c.contains(&id)) =>
+                        {
+                            Some(id)
+                        }
+                        Stop::Empty(place) | Stop::End(place) => place.group,
                         stop => d.place_of(stop.member()?)?.group,
                     }
                 });
@@ -862,7 +884,7 @@ impl Cols {
         let around = self.data.with_untracked(|d| {
             let d = d.as_ref()?;
             match self.highlight.get_untracked()? {
-                Stop::Empty(place) => place.group,
+                Stop::Empty(place) | Stop::End(place) => place.group,
                 stop => d.place_of(stop.member()?)?.group,
             }
         });
@@ -929,7 +951,10 @@ fn scroll_to_highlight() {
             .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
     };
     let (Some(at), Some(body)) = (
-        found(".reqcol.centre .at"),
+        // a group's head, rather than the whole of a long group
+        found(
+            ".reqcol.centre .reqgroup.at > .grouphead, .reqcol.centre .reqrow.at, .reqcol.centre .at",
+        ),
         found(".reqcol.centre .colbody"),
     ) else {
         return;
@@ -950,7 +975,10 @@ fn scroll_to_highlight() {
 // moving {{{
 impl Cols {
     fn start_move(self) -> bool {
-        let items = self.targets();
+        self.move_items(self.targets())
+    }
+
+    fn move_items(self, items: Vec<Member>) -> bool {
         if items.is_empty() {
             return false;
         }
@@ -1019,6 +1047,62 @@ impl Cols {
             to: (place, last),
             ..moving
         }));
+        true
+    }
+
+    /// Moves where the items would go to the place in the middle column nearest the pointer
+    fn drag_to(self, y: f64) -> bool {
+        let Some(moving) = self.moving.get_untracked() else {
+            return false;
+        };
+        let Some(level) = self.centre.get_untracked() else {
+            return false;
+        };
+        let tree = centre_tree_now(self);
+        let slots = rows::slots(&tree, Place { level, group: None }, &moving.items);
+        let doc = document();
+        let rect = |selector: String| {
+            doc.query_selector(&selector)
+                .ok()
+                .flatten()
+                .map(|e| e.get_bounding_client_rect())
+        };
+        // each place sits under what it comes after, or at the top of its group
+        let nearest = slots
+            .iter()
+            .filter_map(|slot| {
+                let at = match *slot {
+                    (Place { group: None, .. }, None) => {
+                        rect(".reqcol.centre .reqlist".to_string())?.top()
+                    }
+                    (Place { group: Some(g), .. }, None) => {
+                        rect(format!(".reqcol.centre [data-group=\"{g}\"] > .grouphead"))?.bottom()
+                    }
+                    (_, Some(Member::Requirement(id))) => {
+                        rect(format!(".reqcol.centre [data-req=\"{id}\"]"))?.bottom()
+                    }
+                    (_, Some(Member::Group(g))) => {
+                        rect(format!(".reqcol.centre [data-group=\"{g}\"]"))?.bottom()
+                    }
+                };
+                Some((*slot, (at - y).abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(slot, _)| slot);
+        if let Some(to) = nearest
+            && to != moving.to
+        {
+            self.moving.set(Some(Moving { to, ..moving }));
+        }
+        // near the column's top or bottom, it scrolls
+        if let Some(body) = doc.query_selector(".reqcol.centre .colbody").ok().flatten() {
+            let r = body.get_bounding_client_rect();
+            if y < r.top() + 32.0 {
+                body.set_scroll_top(body.scroll_top() - 14);
+            } else if y > r.bottom() - 32.0 {
+                body.set_scroll_top(body.scroll_top() + 14);
+            }
+        }
         true
     }
 
@@ -1764,6 +1848,8 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
             c.highlight.set(None);
         }
     });
+    let slide = RwSignal::new((0.0_f64, false));
+    let swipe = swiping(c, slide);
     let focus = focus(c);
     let ties = ties(c, focus, centre);
     let up = side_tree(c, Side::Up, ties, focus);
@@ -1797,7 +1883,21 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
                 })
             }}
 
-            <div class="reqcols" class:picking=move || c.ui.picking.get().is_some() class:linkingup=move || c.linking.get() == Some(Side::Up) class:linkingdown=move || c.linking.get() == Some(Side::Down)>
+            <div
+                class="reqcols"
+                class:dragging=move || c.dragging.get()
+                style=move || {
+                    let (px, glide) = slide.get();
+                    match (px == 0.0, glide) {
+                        (true, false) => String::new(),
+                        _ => format!(
+                            "transform:translateX({px}px);transition:{}",
+                            if glide { "transform .22s ease-out" } else { "none" },
+                        ),
+                    }
+                }
+                on:wheel=swipe
+                class:picking=move || c.ui.picking.get().is_some() class:linkingup=move || c.linking.get() == Some(Side::Up) class:linkingdown=move || c.linking.get() == Some(Side::Down)>
                 <Column side=Side::Up nodes=up ties=ties />
                 <Column side=Side::Centre nodes=centre ties=ties />
                 <Column side=Side::Down nodes=down ties=ties />
@@ -1813,6 +1913,88 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
                 <crate::spec::complete::CompleteWindow requirement=id on_close=Callback::new(move |()| c.completing.set(None)) />
             })}
         </Show>
+    }
+}
+// }}}
+
+// swiping {{{
+/// Sideways scrolling, by trackpad or a shifted wheel, which slides the columns with it and, past a
+/// little way, takes the middle a level along. One swipe goes one level: what follows of it, as a
+/// trackpad's momentum, is let go of until it stops.
+fn swiping(c: Cols, slide: RwSignal<(f64, bool)>) -> impl Fn(web_sys::WheelEvent) + Copy {
+    // how far the swipe has gone, whether it has taken the middle along, and when it last moved
+    let state = StoredValue::new((0.0_f64, false, 0.0_f64));
+    const FAR: f64 = 120.0;
+    move |ev: web_sys::WheelEvent| {
+        let (dx, dy) = (ev.delta_x(), ev.delta_y());
+        let dx = match ev.shift_key() && dx == 0.0 {
+            true => dy,
+            false => dx,
+        };
+        if dx == 0.0 || (!ev.shift_key() && dx.abs() <= dy.abs()) {
+            return;
+        }
+        ev.prevent_default();
+        let now = js_sys::Date::now();
+        let (gone, done, _) = state.get_value();
+        state.set_value((gone, done, now));
+        // once the swipe stops, the columns glide back into place
+        set_timeout(
+            move || {
+                let (_, _, last) = state.get_value();
+                if js_sys::Date::now() - last >= 140.0 {
+                    state.set_value((0.0, false, 0.0));
+                    slide.set((0.0, true));
+                    set_timeout(
+                        move || slide.set((0.0, false)),
+                        std::time::Duration::from_millis(240),
+                    );
+                }
+            },
+            std::time::Duration::from_millis(150),
+        );
+        if done {
+            return;
+        }
+        let gone = gone + dx;
+        if gone.abs() < FAR {
+            state.set_value((gone, false, now));
+            slide.set((-gone * 0.6, false));
+            return;
+        }
+        let delta = if gone > 0.0 { 1 } else { -1 };
+        state.set_value((0.0, true, now));
+        let step = column_step();
+        let moved = match c.moving.get_untracked() {
+            Some(_) => c.move_level(delta),
+            None => c.shift(delta),
+        };
+        match moved {
+            // the new middle starts where the old one's neighbour stood, and glides in
+            true => {
+                slide.set((delta as f64 * step - gone * 0.6, false));
+                // a frame drawn where it starts, before it glides
+                request_animation_frame(move || {
+                    request_animation_frame(move || slide.set((0.0, true)))
+                });
+            }
+            false => slide.set((0.0, true)),
+        }
+    }
+}
+
+/// How far apart the middle column and the one beside it stand
+fn column_step() -> f64 {
+    let left = |selector: &str| {
+        document()
+            .query_selector(selector)
+            .ok()
+            .flatten()
+            .map(|e| e.get_bounding_client_rect().left())
+    };
+    match (left(".reqcol.centre"), left(".reqcol.up")) {
+        (Some(a), Some(b)) => a - b,
+        _ => 0.0,
     }
 }
 // }}}
@@ -1928,6 +2110,10 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
                     let Some(level) = level.get() else {
                         return ().into_any();
                     };
+                    // the groups change only with the tree, so the hues are read without tracking
+                    let hues = std::rc::Rc::new(
+                        c.data.with_untracked(|d| d.as_ref().map(|d| rows::hues(d, level)).unwrap_or_default()),
+                    );
                     if nodes.is_empty() && side != Side::Centre {
                         let hint = match side {
                             Side::Up => "Nothing here links down to it",
@@ -1937,7 +2123,7 @@ fn Column(side: Side, nodes: Memo<Vec<Node>>, ties: Memo<BTreeMap<Member, Tie>>)
                     }
                     view! {
                         <div class="reqlist" style=format!("padding-left:{pad}px;padding-right:{pad}px")>
-                            {view_nodes(nodes, Place { level, group: None }, side, 0, gutters, None, ties)}
+                            {view_nodes(nodes, Place { level, group: None }, side, 0, gutters, hues, ties)}
                             {(side == Side::Centre).then(|| view! { <Removed level=level /> })}
                         </div>
                     }
@@ -1980,7 +2166,7 @@ fn view_nodes(
     side: Side,
     depth: usize,
     gutters: std::rc::Rc<Vec<f64>>,
-    around: Option<u32>,
+    hues: std::rc::Rc<std::collections::HashMap<Uuid, u32>>,
     ties: Memo<BTreeMap<Member, Tie>>,
 ) -> AnyView {
     let c = expect_context::<Cols>();
@@ -1989,6 +2175,25 @@ fn view_nodes(
         .map(|node| match node {
             Node::Requirement(id) => view! { <RequirementRow id=id side=side ties=ties /> }.into_any(),
             Node::Draft => view! { <Editor /> }.into_any(),
+            Node::End(_) if side != Side::Centre => ().into_any(),
+            Node::End(at) => {
+                let here = Stop::End(at);
+                let lit = move || side == Side::Centre && c.highlight.get() == Some(here);
+                view! {
+                    <div
+                        class="endslot"
+                        class:at=lit
+                        on:click=move |_| c.highlight.set(Some(here))
+                        on:dblclick=move |_| {
+                            c.highlight.set(Some(here));
+                            c.start_new(false);
+                        }
+                    >
+                        {move || lit().then_some("End: enter or a, r to add a requirement after everything")}
+                    </div>
+                }
+                .into_any()
+            }
             Node::Empty(at) => {
                 let here = Stop::Empty(at);
                 view! {
@@ -2020,7 +2225,7 @@ fn view_nodes(
                 collapsed,
                 children,
             } => {
-                let hue = rows::hue(id, around);
+                let hue = hues.get(&id).copied().unwrap_or(210);
                 let margin = gutters.get(depth).copied().unwrap_or(4.0);
                 let inside = Place {
                     level: place.level,
@@ -2034,10 +2239,11 @@ fn view_nodes(
                 let count = rows::stops(&children).len();
                 let member = Member::Group(id);
                 let tie = move || ties.with(|t| t.get(&member).copied());
-                let shown = view_nodes(children, inside, side, depth + 1, gutters.clone(), Some(hue), ties);
+                let shown = view_nodes(children, inside, side, depth + 1, gutters.clone(), hues.clone(), ties);
                 view! {
                     <div
                         class="reqgroup"
+                        data-group=id.to_string()
                         class:at=move || side == Side::Centre && c.highlight.get() == Some(Stop::Group(id))
                         class:selected=move || c.selected.get() == Some(member)
                         class:picked=move || c.picked.with(|p| p.contains(&member))
@@ -2083,6 +2289,7 @@ fn view_nodes(
                                     });
                                 }
                             >{if collapsed { "▸" } else { "▾" }}</button>
+                            {(side == Side::Centre).then(|| view! { <Grab member=member /> })}
                             <span class="groupname">{name}</span>
                             {collapsed.then(|| view! { <span class="small">{format!("{count} inside")}</span> })}
                             {(side == Side::Down).then(|| view! { <LinkTick side=side other=member /> })}
@@ -2120,6 +2327,65 @@ fn MoveMarker(place: Place, after: Option<Member>, side: Side) -> impl IntoView 
     }
 }
 // }}}
+
+/// A handle that moves its item, or what is picked with it, as it is dragged
+#[component]
+fn Grab(member: Member) -> impl IntoView {
+    use wasm_bindgen::JsCast;
+    let c = expect_context::<Cols>();
+    let shown = move || {
+        c.making.get().is_none() && c.ui.picking.get().is_none() && c.linking.get().is_none()
+    };
+    let end = move |put: bool| {
+        if c.dragging.get_untracked() {
+            c.dragging.set(false);
+            match put {
+                true => {
+                    c.finish_move();
+                }
+                false => c.moving.set(None),
+            }
+        }
+    };
+    view! {
+        <Show when=shown>
+            <span
+                class="grab"
+                title="Drag to move it; or m, then j k and enter"
+                on:click=|ev| ev.stop_propagation()
+                on:dblclick=|ev| ev.stop_propagation()
+                on:pointerdown=move |ev: web_sys::PointerEvent| {
+                    if ev.button() != 0 {
+                        return;
+                    }
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    let items: Vec<Member> = match c.picked.with_untracked(|p| p.contains(&member)) {
+                        true => c.picked.get_untracked().into_iter().collect(),
+                        false => {
+                            c.picked.set(BTreeSet::new());
+                            vec![member]
+                        }
+                    };
+                    c.highlight.set(Some(Stop::of(member)));
+                    if c.move_items(items) {
+                        c.dragging.set(true);
+                        if let Some(el) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+                            let _ = el.set_pointer_capture(ev.pointer_id());
+                        }
+                    }
+                }
+                on:pointermove=move |ev: web_sys::PointerEvent| {
+                    if c.dragging.get_untracked() {
+                        c.drag_to(f64::from(ev.client_y()));
+                    }
+                }
+                on:pointerup=move |_| end(true)
+                on:pointercancel=move |_| end(false)
+            >"⠿"</span>
+        </Show>
+    }
+}
 
 // RequirementRow {{{
 #[component]
@@ -2226,6 +2492,7 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
         >
             <Show when=move || !editing() fallback=move || view! { <Editor /> }>
                 <div class="reqline">
+                    {(side == Side::Centre).then(|| view! { <Grab member=member /> })}
                     {(side != Side::Centre).then(|| view! { <LinkTick side=side other=member /> })}
                     <span class="statedot" title=move || match state.get() {
                         State::Open => "Open",
