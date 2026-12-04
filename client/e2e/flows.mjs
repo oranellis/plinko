@@ -328,7 +328,10 @@ expect(rightKeys === "SYS-1", "moving up a level keeps it selected, and its pare
 // the highlight stays on what a search shows, and escape lets go of it, showing every level whole
 await r.keyboard.press("Escape"); await sleep(200);
 await r.keyboard.press("/"); await r.keyboard.type("pictures"); await sleep(400);
-expect(await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqrow")].filter((row) => row.classList.contains("at")).map((row) => row.querySelector(".reqkey").textContent).join() === "MIS-2"), "a search moves the highlight to what it shows");
+const atKeys = () => r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqrow")].filter((row) => row.classList.contains("at")).map((row) => row.querySelector(".reqkey").textContent).join());
+expect(await atKeys() === "", "a search highlights nothing until a step");
+await r.keyboard.press("Enter"); await sleep(300);
+expect(await atKeys() === "MIS-2", "a step from the search highlights the first it shows");
 await r.evaluate(() => { const box = document.querySelector(".colsearch input"); box.value = ""; box.dispatchEvent(new Event("input", { bubbles: true })); box.blur(); }); await sleep(300);
 await r.keyboard.press("Escape"); await sleep(300);
 expect(await r.evaluate(() => !document.querySelector(".reqcol.centre .reqrow.at") && document.querySelectorAll(".reqcol.down .reqrow").length === 1), "escape lets go of the highlight, and the level below shows whole");

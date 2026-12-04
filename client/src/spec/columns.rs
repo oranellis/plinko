@@ -550,7 +550,8 @@ impl Cols {
             return false;
         };
         self.centre.set(Some(level));
-        // the highlight goes to the first thing connected to what is selected, or the first
+        // the highlight goes to the first thing connected to what is selected; with nothing
+        // selected it waits for a step, so every level shows whole
         let stops = self.stops();
         let tied = self.data.with_untracked(|d| {
             let d = d.as_ref()?;
@@ -566,7 +567,7 @@ impl Cols {
             .get_untracked()
             .map(Stop::of)
             .filter(|s| stops.contains(s));
-        self.highlight.set(here.or(tied).or(stops.first().copied()));
+        self.highlight.set(here.or(tied));
         self.ranging.set(None);
         true
     }
@@ -1749,7 +1750,7 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
         }
     });
     let centre = centre_tree(c);
-    // a search keeps the highlight on what it shows
+    // a search lets go of a highlight it hides; a step down puts it on the first found
     Effect::new(move |_| {
         let stops = rows::stops(&centre.get());
         if c.filter.with_untracked(|f| f.trim().is_empty()) {
@@ -1760,7 +1761,7 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
             .get_untracked()
             .is_some_and(|h| stops.contains(&h));
         if !shown {
-            c.highlight.set(stops.first().copied());
+            c.highlight.set(None);
         }
     });
     let focus = focus(c);

@@ -931,7 +931,8 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; col
 /* the three columns */
 .reqcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 10px; flex: 1; min-height: 0; }
 .reqcol { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.reqcol.none { opacity: .4; }
+.reqcol.none { background: none; border-color: transparent; }
+.reqcol.none > * { display: none; }
 .reqcol.linking { border-color: var(--accent); }
 .colhead { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); position: relative; }
 .reqcol.up .colhead, .reqcol.down .colhead { cursor: pointer; }
