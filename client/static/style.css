@@ -1011,7 +1011,11 @@ ul.results button.at { background: var(--raised); }
 /* a requirement's details, blocks and documents */
 .satisfied { font-size: 12px; color: var(--faint); opacity: .35; }
 .satisfied.on { color: var(--ok); opacity: 1; }
-.reqblocks { display: grid; gap: 8px; }
+/* a wide window's body is a row for the document editor: a requirement's data, or what shows it
+   complete, scrolls in a column instead */
+.modal.wide .body:has(> .datawin, > .completewindow) { display: block; padding: 18px; overflow-y: auto; }
+.datawin { display: grid; gap: 10px; align-content: start; }
+.reqblocks { display: grid; gap: 8px; align-content: start; }
 .reqblocks .addblock { justify-self: start; }
 .reqblocks .blockmenu { left: 0; right: auto; }
 .reqblock { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: grid; gap: 6px; }

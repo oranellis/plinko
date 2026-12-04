@@ -364,6 +364,16 @@ await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keybo
 expect(await r.evaluate(() => document.querySelector(".modal .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
 await r.evaluate(() => document.querySelector(".modal button[aria-label='Close']")?.click() ?? document.activeElement?.blur()); await sleep(200);
 if (await r.$(".modal")) { await r.keyboard.press("Escape"); await sleep(200); }
+await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Its data']").click()); await r.waitForSelector(".datawin");
+await r.evaluate(() => document.querySelector(".datawin .addblock button").click()); await sleep(100);
+await r.evaluate(() => [...document.querySelectorAll(".datawin .blockmenu button")].find((b) => b.textContent === "Links").click()); await sleep(300);
+expect(await r.evaluate(() => {
+  const block = document.querySelector(".datawin .reqblock").getBoundingClientRect(), note = document.querySelector(".datawin > p.small").getBoundingClientRect();
+  const body = document.querySelector(".modal .body");
+  return note.top >= block.bottom && block.left - body.getBoundingClientRect().left >= 12 && getComputedStyle(body).overflowY === "auto";
+}), "a requirement's data shows its blocks in a column, with what saves them below");
+await r.keyboard.press("Escape"); await sleep(200);
+if (await r.$(".modal")) { await r.evaluate(() => document.querySelector(".modal button[aria-label='Close']")?.click()); await sleep(200); }
 await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Save']").click()); await sleep(800);
 expect(await r.evaluate(() => !document.querySelector(".reqcard.editing") && /work at night/.test(document.querySelector(".reqcard .cardpreview").textContent) && document.querySelector(".reqcard .ownername").textContent === "Admin"), "the tick saves its owner and document together");
 await r.evaluate(() => document.activeElement?.blur()); await r.keyboard.press("s"); await r.keyboard.press("c");

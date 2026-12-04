@@ -310,18 +310,20 @@ pub fn Details(id: Uuid) -> impl IntoView {
                     }.into_any(),
                     Window::Data => view! {
                         <Modal title=Signal::derive(move || format!("{} Data", key())) on_close=close wide=true>
-                            <BlockList
-                                spec=c.spec
-                                blocks=info
-                                editable=editing
-                                empty_text="No data yet"
-                                on_change=Callback::new(move |blocks: Vec<Block>| c.text.update(|t| t.info = blocks))
-                            />
-                            <p class="small">{move || match (editing.get(), edits.get()) {
-                                (true, _) => "Saved with the requirement, by its tick",
-                                (false, true) => "Edit the requirement to change it",
-                                (false, false) => "Shown only: you do not edit this requirement",
-                            }}</p>
+                            <div class="datawin">
+                                <BlockList
+                                    spec=c.spec
+                                    blocks=info
+                                    editable=editing
+                                    empty_text="No data yet"
+                                    on_change=Callback::new(move |blocks: Vec<Block>| c.text.update(|t| t.info = blocks))
+                                />
+                                <p class="small">{move || match (editing.get(), edits.get()) {
+                                    (true, _) => "Saved with the requirement, by its tick",
+                                    (false, true) => "Edit the requirement to change it",
+                                    (false, false) => "Shown only: you do not edit this requirement",
+                                }}</p>
+                            </div>
                         </Modal>
                     }.into_any(),
                 }
