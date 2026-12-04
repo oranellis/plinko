@@ -452,7 +452,9 @@ const pickTarget = async (at, name) => {
 };
 await pickTarget(0, "Rework");
 expect(!!(await r.$(".timelinepop")) && /Edits kept here/.test(await r.evaluate(() => document.querySelector(".timelinepop").innerText)), "choosing where edits go brings up the timeline, which marks the event");
-await r.evaluate(() => document.querySelector(".timelinepop .popclose").click()); await sleep(300);
+const below = await r.evaluate(() => { const c = document.querySelector(".reqcol.centre").getBoundingClientRect(); return [c.x + c.width / 2, c.bottom - 20]; });
+await r.mouse.click(below[0], below[1]); await sleep(300);
+expect(!(await r.$(".timelinepop")), "a click off the timeline closes it");
 await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(200);
 await r.keyboard.press("e"); await r.waitForSelector(".reqeditor textarea");
 await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.up("Control");

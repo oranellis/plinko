@@ -517,6 +517,23 @@ pub fn TimelinePopover() -> impl IntoView {
         }
     };
     let today = move || sync.tenant.with(|t| t.as_ref().map(|t| t.today()));
+    // a press off it closes it; the spec's bar, whose button and pickers open it, a list
+    // dropped from one of them and a window over the page are not off it
+    crate::ui::window_listener("pointerdown", move |ev: web_sys::PointerEvent| {
+        use wasm_bindgen::JsCast;
+        let on = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| {
+                t.closest(".timelinepop, .specbar, .popover, .backdrop")
+                    .ok()
+                    .flatten()
+                    .is_some()
+            });
+        if !on {
+            ui.timeline.try_set(false);
+        }
+    });
     view! {
         <div class="timelinepop" role="region" aria-label="Timeline">
             <div class="popbar">
