@@ -565,6 +565,7 @@ pub fn TimelinePopover() -> impl IntoView {
                                         class:next=first_open == Some(at)
                                         class:late=late
                                         class:target=move || ui.target.get() == Some(id)
+                                        class:compared=move || ui.compare.get() == Some(id)
                                     >
                                         <button type="button" class="eventdot" title="Open its page" on:click=move |_| ui.open_event(id)>
                                             <span class="eventglyph">{glyph(e.icon())}</span>
@@ -574,6 +575,9 @@ pub fn TimelinePopover() -> impl IntoView {
                                         <span class="small">{stands}</span>
                                         <Show when=move || ui.target.get() == Some(id)>
                                             <span class="small targeted">"Edits kept here"</span>
+                                        </Show>
+                                        <Show when=move || ui.compare.get() == Some(id)>
+                                            <span class="small comparedwith">"Compared with"</span>
                                         </Show>
                                         {(open && whole.get_untracked()).then(|| view! {
                                             <button type="button" class="plain eventpencil" title="Change it" aria-label="Change it" on:click=move |_| ui.edit_event(Some(id), false)>

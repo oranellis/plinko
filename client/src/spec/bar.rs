@@ -118,6 +118,8 @@ fn EditTarget() -> impl IntoView {
         (None, None) => "Edits are made at once; target an event to keep them for its review",
     };
     let parse = |v: String| v.parse::<Uuid>().ok();
+    // the events are chosen from with the timeline in view, which stays up after
+    let timeline = Callback::new(move |()| ui.timeline.set(true));
     view! {
         <div class="edittarget" class:on=move || ui.target.get().is_some() title=about>
             <span class="targeticon" title="Where edits go"><Icon kind=IconKind::Pencil size=16 /></span>
@@ -125,6 +127,7 @@ fn EditTarget() -> impl IntoView {
                 value=Signal::derive(move || ui.target.get().map(|t| t.to_string()).unwrap_or_default())
                 choices=targets
                 on_change=Callback::new(move |v| ui.target.set(parse(v)))
+                on_open=timeline
             />
             <Show when=move || events.with(|e| !e.is_empty())>
                 <span class="targeticon" title="Compare with"><Icon kind=IconKind::Eye size=16 /></span>
@@ -132,6 +135,7 @@ fn EditTarget() -> impl IntoView {
                     value=Signal::derive(move || ui.compare.get().map(|t| t.to_string()).unwrap_or_default())
                     choices=compared
                     on_change=Callback::new(move |v| ui.compare.set(parse(v)))
+                    on_open=timeline
                 />
             </Show>
             {move || warned.get().map(|w| view! { <span class="small warn">{w}</span> })}

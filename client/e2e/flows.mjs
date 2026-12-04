@@ -441,6 +441,8 @@ const pickTarget = async (at, name) => {
   await r.waitForSelector(".popover input.search"); await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(500);
 };
 await pickTarget(0, "Rework");
+expect(!!(await r.$(".timelinepop")) && /Edits kept here/.test(await r.evaluate(() => document.querySelector(".timelinepop").innerText)), "choosing where edits go brings up the timeline, which marks the event");
+await r.evaluate(() => document.querySelector(".timelinepop .popclose").click()); await sleep(300);
 await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(200);
 await r.keyboard.press("e"); await r.waitForSelector(".reqeditor textarea");
 await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.up("Control");

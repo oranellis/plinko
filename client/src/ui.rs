@@ -561,6 +561,9 @@ pub fn Picker(
     /// Told when the list closes, picked from or not
     #[prop(optional)]
     on_close: Option<Callback<()>>,
+    /// Told when the list opens
+    #[prop(optional)]
+    on_open: Option<Callback<()>>,
 ) -> impl IntoView {
     let state = PopoverState::new(false);
     let open = state.open;
@@ -585,6 +588,9 @@ pub fn Picker(
     let show = move || {
         found.reset();
         state.show(None);
+        if let Some(on_open) = on_open {
+            on_open.run(());
+        }
     };
     if let Some((asked, row)) = opener {
         Effect::new(move |_| {

@@ -1147,6 +1147,8 @@ ul.results button.at { background: var(--raised); }
 .trackevent .eventname { font-weight: 600; color: var(--title); min-height: 0; padding: 2px 4px; }
 .trackevent:not(.done):not(.next) .eventname { color: var(--text); }
 .trackevent .targeted { color: var(--accent); }
+.trackevent.compared .eventdot { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ok); }
+.trackevent .comparedwith { color: var(--ok); }
 .trackevent .eventpencil { position: absolute; top: 0; right: calc(50% - 44px); min-height: 0; padding: 3px; opacity: 0; color: var(--muted); }
 .trackevent:hover .eventpencil, .trackevent .eventpencil:focus { opacity: 1; }
 
