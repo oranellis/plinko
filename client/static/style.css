@@ -929,13 +929,16 @@ button.card:hover { background: var(--raised); border-color: var(--accent); }
 label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 
 /* the three columns */
-.reqcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 10px; flex: 1; min-height: 0; }
+/* every level side by side, scrolled sideways, coming to rest with a level in the middle */
+.reqcols { --colw: calc((100% - 20px) / 3); display: flex; gap: 10px; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; position: relative; }
+.reqcols::-webkit-scrollbar { display: none; }
+.reqcols > .reqcol { flex: 0 0 var(--colw); transition: opacity .2s; }
+.reqcols > .reqcol.far { opacity: .55; }
+.reqcols > .reqpad { flex: 0 0 var(--colw); }
 .reqcol { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.reqcol.none { background: none; border-color: transparent; }
-.reqcol.none > * { display: none; }
 .reqcol.linking { border-color: var(--accent); }
 .colhead { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); position: relative; }
-.reqcol.up .colhead, .reqcol.down .colhead { cursor: pointer; }
+.reqcol:not(.centre) .colhead { cursor: pointer; }
 .colhead strong { color: var(--title); font-size: 14px; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .colsearch { padding: 6px 8px 0; position: relative; }
 .colsearch .search { width: 100%; min-height: 28px; padding: 4px 8px; }
@@ -957,7 +960,7 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; col
 .reqline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .reqkey { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .reqstatement { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-.reqcol.up .reqstatement, .reqcol.down .reqstatement { font-size: 13px; }
+.reqcol:not(.centre) .reqstatement { font-size: 13px; }
 .reqcounts { font-size: 11px; color: var(--faint); white-space: nowrap; }
 .statedot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; align-self: center; }
 .reqrow.done .statedot { background: var(--ok); border-color: var(--ok); }
@@ -978,7 +981,6 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; col
 .groupname { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
 .emptyslot { border: 1px dashed var(--line); border-radius: 6px; padding: 5px 8px; font-size: 12px; color: var(--faint); }
 .emptyslot.at { border-color: var(--accent); color: var(--text); }
-.movemarker { border-top: 2px solid var(--amber); font-size: 11px; color: var(--amber); padding-left: 4px; }
 .reqeditor { display: grid; gap: 6px; padding: 6px; background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; }
 .reqeditor textarea.statement { min-height: 44px; }
 .reqeditor textarea.document { min-height: 70px; font-size: 13px; }
@@ -992,19 +994,14 @@ ul.results { list-style: none; padding: 0; margin: 8px 0 0; max-height: 50vh; ov
 ul.results button { width: 100%; text-align: left; }
 ul.results button.at { background: var(--raised); }
 @media (max-width: 1000px) {
-  .reqcols { grid-template-columns: minmax(0, .6fr) minmax(0, 2fr) minmax(0, .6fr); }
-  .reqcol.up .reqstatement, .reqcol.down .reqstatement { display: none; }
-  .reqcol.up .reqcounts, .reqcol.down .reqcounts { display: none; }
+  .reqcols { --colw: 52%; }
+  .reqcol:not(.centre) .reqcounts { display: none; }
 }
 @media (max-width: 640px) {
-  .reqcols { grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 4px; }
-  .reqcol.up .colbody, .reqcol.down .colbody, .reqcol.up .colsearch, .reqcol.down .colsearch { display: none; }
-  .reqcol.up .colhead strong, .reqcol.down .colhead strong { writing-mode: vertical-rl; }
-  .reqcol.up .colhead, .reqcol.down .colhead { flex-direction: column; border: none; height: 100%; }
+  .reqcols { --colw: 84%; gap: 6px; }
 }
 .specsettings > section > button, .specsettings .row > button { justify-self: start; }
 .colhint { padding: 12px; font-size: 12px; color: var(--faint); }
-@media (max-width: 640px) { .reqcol.up .colhead .small, .reqcol.down .colhead .small { display: none; } }
 
 /* a requirement's details, blocks and documents */
 .satisfied { font-size: 12px; color: var(--faint); opacity: .35; }
@@ -1218,15 +1215,16 @@ button.link { color: var(--accent); min-height: 0; padding: 0; text-decoration: 
 .cardbtns .cardhint { margin-right: auto; }
 .ctxcount { position: absolute; right: -5px; top: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; }
 
-/* the end of a level, a place to add after everything */
-.endslot { min-height: 14px; border: 1px dashed transparent; border-radius: 6px; padding: 2px 8px; font-size: 12px; color: var(--faint); margin-top: 2px; }
-.endslot:hover { border-color: var(--line); }
-.endslot.at { border-color: var(--accent); color: var(--text); padding: 5px 8px; }
-
 /* a handle to drag an item to another place */
 .grab { cursor: grab; color: var(--faint); opacity: 0; padding: 0 2px; touch-action: none; user-select: none; font-size: 13px; line-height: 1; }
 .reqrow:hover .grab, .reqrow.at .grab, .grouphead:hover .grab, .reqgroup.at > .grouphead .grab { opacity: 1; }
 .grab:hover { color: var(--text); }
 .reqcols.dragging, .reqcols.dragging * { cursor: grabbing; user-select: none; }
 /* while dragging, the marker takes no room, so nothing jumps under the pointer */
-.reqcols.dragging .movemarker { height: 0; padding: 0; border: 0; font-size: 0; box-shadow: 0 0 0 1px var(--amber); position: relative; z-index: 1; }
+/* what is moved lifts out of its place, and an outline shows where it would go */
+.reqcols .reqrow.moving, .reqcols .reqgroup.moving { display: none; }
+.dropspot { box-sizing: border-box; border: 2px dashed var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 8%, transparent); margin: 2px 0; padding: 4px 8px; font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dragghost { position: fixed; z-index: 1000; pointer-events: none; overflow: hidden; opacity: .94; padding: 0 6px; border-color: var(--accent); box-shadow: 0 12px 30px rgba(0, 0, 0, .5); transform: rotate(1.2deg) scale(1.02); cursor: grabbing; }
+.dragghost .reqrow, .dragghost .reqgroup { margin: 0 !important; }
+.dragghost[data-count]::after { content: attr(data-count); position: absolute; top: 4px; right: 6px; background: var(--amber); color: #000; border-radius: 10px; padding: 0 7px; font-size: 11px; font-weight: 700; }
+.levelnames .push { margin-left: auto; }

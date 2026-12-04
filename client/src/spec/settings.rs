@@ -7,8 +7,8 @@ use plinko::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::tenant_update::TenantUpdateType,
     requirements::{
-        spec::{Access, Bin, Overrides, Rule, Rules, Who},
-        update::{GroupPatch, LevelPatch, NewLevel, Scope, SpecTenantUpdate, SpecUpdate},
+        spec::{Access, Bin, Rule, Rules, Who},
+        update::{LevelPatch, NewLevel, Scope, SpecTenantUpdate, SpecUpdate},
     },
 };
 use uuid::Uuid;
@@ -125,7 +125,6 @@ pub fn SpecSettings(spec: ShortId) -> impl IntoView {
                 <BinEditor spec=spec scope=Scope::Spec editors=true greyed=Signal::derive(move || access.get() == Access::Public) label="Editors" />
             </section>
             <Levels spec=spec />
-            <GroupRules spec=spec />
             <Descriptors spec=spec />
             <Show when=move || whole.get()>
                 <section>
@@ -281,7 +280,7 @@ pub const RULES: [(&str, &str); 3] = [
 ];
 
 /// A group's choices: its level's rule, or one of its own
-const GROUP_RULES: [(&str, &str); 4] = [
+pub const GROUP_RULES: [(&str, &str); 4] = [
     ("level", "As its level"),
     ("own", "By itself"),
     ("below", "By what it links down to"),
@@ -408,7 +407,7 @@ fn Levels(spec: ShortId) -> impl IntoView {
                                     Rule::Below => "satisfied by what is below",
                                     Rule::Both => "satisfied by itself and what is below",
                                 }}</span>
-                                <button type="button" class="plain" title="Move up" disabled=above.is_none() on:click=move |_| {
+                                <button type="button" class="plain push" title="Move up" disabled=above.is_none() on:click=move |_| {
                                     if let Some(after) = above {
                                         patch(id, &|p| p.after = Some(after));
                                     }
@@ -566,90 +565,6 @@ pub fn LevelWindow(spec: ShortId, id: Uuid, on_close: Callback<()>) -> impl Into
                 </div>
             </div>
         </crate::ui::Modal>
-    }
-}
-// }}}
-
-// GroupRules {{{
-#[derive(Clone, PartialEq)]
-struct GroupRow {
-    id: Uuid,
-    name: String,
-    level: String,
-    rules: Overrides,
-}
-
-/// Each group's own rules, where they differ from its level's, and its editors
-#[component]
-fn GroupRules(spec: ShortId) -> impl IntoView {
-    let sync = use_sync();
-    let rows = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| {
-                let s = t.as_ref()?.specs().get(&spec)?;
-                let mut rows: Vec<(usize, GroupRow)> = s
-                    .groups()
-                    .values()
-                    .map(|g| {
-                        let level = s.level(g.place().level);
-                        let depth = s.depth(g.place().level).unwrap_or(0);
-                        (
-                            depth,
-                            GroupRow {
-                                id: g.id(),
-                                name: g.name().to_string(),
-                                level: level.map(|l| l.name().to_string()).unwrap_or_default(),
-                                rules: g.rules(),
-                            },
-                        )
-                    })
-                    .collect();
-                rows.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
-                Some(rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>())
-            })
-            .unwrap_or_default()
-    });
-    let set = move |id: Uuid, rules: Overrides| {
-        let patch = GroupPatch {
-            id,
-            rules: Some(rules),
-            ..Default::default()
-        };
-        send(spec, SpecUpdate::Group(Crud::Update(patch)));
-    };
-    view! {
-        <Show when=move || rows.with(|r| !r.is_empty())>
-            <section>
-                <h2>"Groups"</h2>
-                <p class="small">"A group follows its level, or the group it is in, unless it has rules of its own."</p>
-                <ul class="levels">
-                    <For each=move || rows.get() key=|r| (r.id, r.name.clone(), r.rules) children={
-                        move |row| {
-                            let id = row.id;
-                            let rules = row.rules;
-                            let value = rules.satisfaction.map_or("level", rule_value).to_string();
-                            view! {
-                                <li class="levelrow">
-                                    <strong>{row.name.clone()}</strong>
-                                    <span class="small">{row.level.clone()}</span>
-                                    <Field label="Satisfied">
-                                        <Segmented
-                                            value=Signal::stored(value)
-                                            options=GROUP_RULES.to_vec()
-                                            on_change=Callback::new(move |v: String| {
-                                                let satisfaction = (v != "level").then(|| rule_of(&v));
-                                                set(id, Overrides { satisfaction, ..rules });
-                                            })
-                                        />
-                                    </Field>
-                                    <BinEditor spec=spec scope=Scope::Group(id) editors=true greyed=Signal::stored(false) label="Editors of the group" />
-                                </li>
-                            }
-                        }
-                    } />
-                </ul>
-            </section>
-        </Show>
     }
 }
 // }}}

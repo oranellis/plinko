@@ -479,9 +479,10 @@ expect(/Rover › CDR, completed/.test(await r.evaluate(() => document.querySele
 await r.keyboard.press("Escape"); await sleep(400);
 expect((await text(r)).includes("Spec Timeline Link: Rover › CDR"), "its panel has the spec timeline link");
 
-// groups: their heads are stops, adding there goes to the top of the group, the end of a level is
-// a stop to add after everything, groups take hues apart, items are dragged in and out of groups
-// by their handles, and a sideways swipe takes the middle a level along
+// groups: something new goes at the bottom of the highlighted group, or of the level; held keys
+// repeat; groups take hues apart; items are dragged by their handles into and out of groups with
+// a copy in hand and an outline where they would go; a group is edited from its own card; and a
+// sideways scroll comes to rest on a level
 await r.goto(`${base}/#/specs`); await sleep(600);
 await r.keyboard.press("n"); await r.waitForSelector(".modal form");
 await r.type(".modal input[type=text]", "Lander");
@@ -491,76 +492,107 @@ await sleep(400);
 for (const level of ["Mission", "System"]) {
   await r.type("input[placeholder^='New level']", level); await r.keyboard.press("Enter"); await sleep(500);
 }
-await r.goto(`${base}/${await r.evaluate(() => location.hash.replace("/settings", ""))}`); await sleep(600);
+const landerAt = await r.evaluate(() => location.hash.replace("/settings", ""));
+await r.goto(`${base}/${landerAt}`); await sleep(600);
 const said = () => r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqstatement")].map((s) => s.textContent).join());
 const saidIn = (name) => r.evaluate((name) => {
   const g = [...document.querySelectorAll(".reqcol.centre .reqgroup")].find((g) => g.querySelector(":scope > .grouphead .groupname").textContent === name);
   return g ? [...g.querySelectorAll(".reqstatement")].map((s) => s.textContent).join() : null;
 }, name);
-const stepTo = async (test) => {
-  for (let i = 0; i < 12 && !(await r.evaluate(test)); i++) { await r.keyboard.press("j"); await sleep(60); }
-  return r.evaluate(test);
+// the test is run in the page, given what it looks for
+const stepTo = async (test, arg) => {
+  for (let i = 0; i < 14 && !(await r.evaluate(test, arg)); i++) { await r.keyboard.press("j"); await sleep(60); }
+  return r.evaluate(test, arg);
+};
+const atRow = (text) => [...document.querySelectorAll(".reqcol.centre .reqrow.at .reqstatement")].some((s) => s.textContent === text);
+const write = async (text) => {
+  await r.waitForSelector(".reqeditor textarea");
+  await r.keyboard.type(text); await r.keyboard.press("Enter"); await sleep(700);
+  await r.keyboard.press("Escape"); await sleep(300);
 };
 await r.keyboard.press("j"); await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
 await r.keyboard.type("R1"); await r.keyboard.press("Enter"); await sleep(700);
-await r.keyboard.type("R2"); await r.keyboard.press("Enter"); await sleep(700);
-await r.keyboard.press("Escape"); await sleep(300);
+await write("R2");
 await r.keyboard.press("Escape"); await sleep(200);
-expect(await stepTo(() => !!document.querySelector(".reqcol.centre .endslot.at")), "the end of a level is a stop");
-await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
-await r.keyboard.type("R3"); await r.keyboard.press("Enter"); await sleep(700);
-await r.keyboard.press("Escape"); await sleep(300);
-expect(await said() === "R1,R2,R3", "adding at the end of a level puts it after everything");
+await r.keyboard.press("a"); await r.keyboard.press("r"); await write("R3");
+expect(await said() === "R1,R2,R3", "with nothing highlighted, a new requirement goes at the bottom of the level");
 for (const [name, first] of [["Power", "P1"], ["Heat", "H1"]]) {
   await r.keyboard.press("Escape"); await sleep(200);
-  await stepTo(() => !!document.querySelector(".reqcol.centre .endslot.at"));
   await r.keyboard.press("a"); await r.keyboard.press("g"); await r.waitForSelector(".reqeditor textarea");
   await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(800);
-  await r.keyboard.press("Enter"); await r.waitForSelector(".reqeditor textarea");
-  await r.keyboard.type(first); await r.keyboard.press("Enter"); await sleep(700);
-  await r.keyboard.press("Escape"); await sleep(300);
+  await r.keyboard.press("Enter"); await write(first);
 }
-expect(await saidIn("Power") === "P1" && await saidIn("Heat") === "H1", "groups are added at the end of a level, and filled");
+expect(await saidIn("Power") === "P1" && await saidIn("Heat") === "H1", "groups go at the bottom of the level, and fill from their empty space");
 await r.keyboard.press("Escape"); await sleep(200);
-const heatHead = () => [...document.querySelectorAll(".reqcol.centre .reqgroup.at > .grouphead .groupname")].some((n) => n.textContent === "Heat");
-expect(await stepTo(heatHead), "an open group's head is a stop");
-await r.keyboard.press("a"); await r.keyboard.press("r"); await r.waitForSelector(".reqeditor textarea");
-await r.keyboard.type("H0"); await r.keyboard.press("Enter"); await sleep(700);
-await r.keyboard.press("Escape"); await sleep(300);
-expect(await saidIn("Heat") === "H0,H1", "adding at a group's head puts it at the top of the group");
+const headAt = (name) => [...document.querySelectorAll(".reqcol.centre .reqgroup.at > .grouphead .groupname")].some((n) => n.textContent === name);
+expect(await stepTo(headAt, "Heat"), "an open group's head is a stop");
+await r.keyboard.press("a"); await r.keyboard.press("r"); await write("H2");
+expect(await saidIn("Heat") === "H1,H2", "with a group's head highlighted, a new requirement goes at the bottom of the group");
+await r.keyboard.press("Escape"); await sleep(200);
+await stepTo(atRow, "P1");
+await r.keyboard.press("a"); await r.keyboard.press("r"); await write("P2");
+expect(await saidIn("Power") === "P1,P2", "with something in a group highlighted, at the bottom of its group");
+await r.keyboard.press("Escape"); await sleep(200);
+await r.keyboard.down("j"); await r.keyboard.down("j"); await r.keyboard.down("j"); await r.keyboard.up("j"); await sleep(200);
+expect(await r.evaluate(atRow, "R3"), "holding j repeats it, a step each time");
 const hues = await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .reqgroup")].map((g) => +g.style.getPropertyValue("--hue")));
 const apart = Math.min(Math.abs(hues[0] - hues[1]), 360 - Math.abs(hues[0] - hues[1]));
 expect(hues.length === 2 && apart >= 45, `two groups of a level take hues well apart (${hues})`);
 await r.keyboard.press("Escape"); await sleep(200);
-const rectOf = (selector, text) => r.evaluate((selector, text) => {
-  const el = [...document.querySelectorAll(selector)].find((e) => e.textContent.includes(text));
-  const b = el.getBoundingClientRect();
-  return { x: b.left + b.width / 2, y: b.top + b.height / 2, top: b.top, bottom: b.bottom };
-}, selector, text);
-const drag = async (from, toY) => {
-  await r.mouse.move(from.x, from.y); await r.mouse.down();
-  await r.mouse.move(from.x, (from.y + toY) / 2, { steps: 4 }); await r.mouse.move(from.x, toY, { steps: 4 });
-  await sleep(100); await r.mouse.up(); await sleep(800);
-};
+await stepTo(atRow, "R2");
+await r.keyboard.press("m"); await sleep(200);
+expect(await r.evaluate(() => /R2/.test(document.querySelector(".reqcol.centre .dropspot")?.textContent ?? "") && !document.querySelector(".reqcol.centre .reqrow.moving")?.offsetParent), "moving by the keys lifts it out, an outline naming it where it would go");
+await r.keyboard.press("Escape"); await sleep(200);
 const grabOf = (statement) => r.evaluate((statement) => {
   const row = [...document.querySelectorAll(".reqcol.centre .reqrow")].find((row) => row.querySelector(".reqstatement").textContent === statement);
   const b = row.querySelector(".grab").getBoundingClientRect();
   return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
 }, statement);
-await drag(await grabOf("R1"), (await rectOf(".reqcol.centre .reqrow", "H1")).bottom - 1);
-expect(await saidIn("Heat") === "H0,H1,R1", "a requirement dragged by its handle goes into a group");
-const heatBox = await r.evaluate(() => {
-  const g = [...document.querySelectorAll(".reqcol.centre .reqgroup")].find((g) => g.textContent.includes("Heat"));
-  return g.getBoundingClientRect().bottom;
+// as a person would, it follows where the place has gone as the rest makes room
+const drag = async (statement, place) => {
+  const from = await grabOf(statement);
+  await r.mouse.move(from.x, from.y); await r.mouse.down(); await sleep(150);
+  for (let i = 0; i < 3; i++) {
+    await r.mouse.move(from.x, await r.evaluate(place), { steps: 4 }); await sleep(120);
+  }
+  const held = await r.evaluate(() => !!document.querySelector(".dragghost") && !!document.querySelector(".reqcol.centre .dropspot"));
+  await r.mouse.up(); await sleep(800);
+  return held;
+};
+const carried = await drag("R1", () => {
+  const row = [...document.querySelectorAll(".reqcol.centre .reqrow")].find((row) => row.querySelector(".reqstatement").textContent === "H2");
+  return row.getBoundingClientRect().bottom - 1;
 });
-await drag(await grabOf("R1"), heatBox + 2);
-expect(await saidIn("Heat") === "H0,H1" && (await said()).endsWith("R1"), "and dragged out of it, after the group");
+expect(carried, "dragging holds a copy under the pointer and an outline where it would go");
+expect(await saidIn("Heat") === "H1,H2,R1" && !(await r.$(".dragghost")), "a requirement dragged by its handle goes into a group");
+await drag("R1", () => {
+  const g = [...document.querySelectorAll(".reqcol.centre .reqgroup")].find((g) => g.textContent.includes("Heat"));
+  return g.getBoundingClientRect().bottom + 2;
+});
+expect(await saidIn("Heat") === "H1,H2" && (await said()).endsWith("R1"), "and dragged out of it, after the group");
+// a group's own card
+await r.keyboard.press("Escape"); await sleep(200);
+await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .grouphead")].find((h) => h.textContent.includes("Power")).click()); await sleep(300);
+expect(await r.evaluate(() => !!document.querySelector(".groupcard") && !document.querySelector(".groupcard.editing")), "a selected group shows its card, only shown until edited");
+await r.evaluate(() => document.querySelector(".groupcard button[aria-label='Edit it']").click()); await r.waitForSelector(".groupcard.editing input.groupnameedit");
+await r.evaluate(() => { const i = document.querySelector(".groupnameedit"); i.value = "Power Bus"; i.dispatchEvent(new Event("input", { bubbles: true })); });
+await r.evaluate(() => [...document.querySelectorAll(".groupcard .segmented button, .groupcard [role=radio]")].find((b) => b.textContent.includes("By itself"))?.click()); await sleep(100);
+await r.evaluate(() => document.querySelector(".groupcard button[aria-label='Save']").click()); await sleep(800);
+expect(await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .groupname")].some((n) => n.textContent === "Power Bus") && /Its own: by itself/.test(document.querySelector(".groupcard")?.textContent ?? "")), "editing a group from its card renames it and gives it a rule of its own, saved by the tick");
+await r.goto(`${base}/${landerAt}/settings`); await sleep(600);
+expect(await r.evaluate(() => ![...document.querySelectorAll("h2")].some((h) => h.textContent === "Groups")), "a spec's settings leave groups to their own cards");
+await r.goto(`${base}/${landerAt}`); await sleep(800);
+// sideways scrolling
 const centreName = () => r.evaluate(() => document.querySelector(".reqcol.centre .colhead strong").textContent);
-const cols = await rectOf(".reqcols", "");
-await r.mouse.move(cols.x, cols.y); await r.mouse.wheel({ deltaX: 300 }); await sleep(600);
-expect(await centreName() === "System" && await r.evaluate(() => !document.querySelector(".reqcols").style.transform), "a sideways swipe takes the middle a level along, and the columns settle");
-await r.mouse.wheel({ deltaX: -300 }); await sleep(600);
+const cols = await r.evaluate(() => { const b = document.querySelector(".reqcols").getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 40 }; });
+await r.mouse.move(cols.x, cols.y); await r.mouse.wheel({ deltaX: 100 }); await sleep(1300);
+expect(await centreName() === "System", "a sideways scroll comes to rest on the next level, which takes the middle");
+await r.mouse.wheel({ deltaX: 20 }); await sleep(1300);
+expect(await centreName() === "System", "a little one settles back");
+await r.mouse.wheel({ deltaX: -100 }); await sleep(1300);
 expect(await centreName() === "Mission", "and back");
+await r.keyboard.press("l"); await sleep(700);
+expect(await centreName() === "System" && await r.evaluate(() => { const s = document.querySelector(".reqcols"); const c = s.querySelector(".reqcol.centre").getBoundingClientRect(); const b = s.getBoundingClientRect(); return Math.abs(c.left + c.width / 2 - (b.left + b.width / 2)) < 4; }), "l scrolls the next level to the middle");
 
 console.log("errors:", errors);
 await browser.close();

@@ -25,6 +25,11 @@ use crate::{
 
 /// Whether you change a requirement
 pub fn use_edits(c: Cols, id: Uuid) -> Memo<bool> {
+    use_edits_member(c, Member::Requirement(id))
+}
+
+/// Whether you change a requirement or a group
+pub fn use_edits_member(c: Cols, member: Member) -> Memo<bool> {
     let sync = use_sync();
     Memo::new(move |_| {
         let me = sync.me.with(|m| m.as_ref().map(|m| m.id));
@@ -35,7 +40,7 @@ pub fn use_edits(c: Cols, id: Uuid) -> Memo<bool> {
             .with(|t| {
                 let t = t.as_ref()?;
                 let s = t.specs().get(&c.spec)?;
-                Some(t.edits_member(s, Member::Requirement(id), &me))
+                Some(t.edits_member(s, member, &me))
             })
             .unwrap_or(false)
     })
@@ -321,6 +326,125 @@ pub fn Details(id: Uuid) -> impl IntoView {
                     }.into_any(),
                 }
             })}
+        </div>
+    }
+}
+// }}}
+
+// GroupCard {{{
+/// A selected group's card, under its head: its name, how it is satisfied and its editors, all
+/// shown only until its pencil starts editing it, and saved by the tick that takes its place
+#[component]
+pub fn GroupCard(id: Uuid) -> impl IntoView {
+    use crate::spec::settings::{BinEditor, GROUP_RULES, rule_of, rule_value};
+    use plinko::requirements::spec::Overrides;
+    use plinko::requirements::update::Scope;
+    let c = expect_context::<Cols>();
+    let member = Member::Group(id);
+    let edits = use_edits_member(c, member);
+    let editing = Memo::new(move |_| c.making.get() == Some(Making::Group(id)));
+    let rules = Memo::new(move |_| match editing.get() {
+        true => c.text.with(|t| t.rules),
+        false => c
+            .data
+            .with(|d| d.as_ref()?.groups().get(&id).map(|g| g.rules()))
+            .unwrap_or_default(),
+    });
+    let level_rule = Memo::new(move |_| {
+        c.data
+            .with(|d| {
+                let d = d.as_ref()?;
+                let level = d.level(d.groups().get(&id)?.place().level)?;
+                Some(level.rules().satisfaction)
+            })
+            .unwrap_or(Rule::Own)
+    });
+    let said = |rule: Rule| match rule {
+        Rule::Own => "by itself",
+        Rule::Below => "by what it links down to",
+        Rule::Both => "by itself and what is below",
+    };
+    let name = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if editing.get()
+            && let Some(input) = name.get()
+        {
+            let _ = input.focus();
+            input.select();
+        }
+    });
+    let start = move || {
+        c.highlight.set(Some(Stop::Group(id)));
+        c.selected.set(Some(member));
+        c.edit();
+    };
+    let save = move || c.save(false);
+    let cancel = move || {
+        c.asking.set(true);
+        c.leave();
+    };
+    view! {
+        <div class="reqcard groupcard" class:editing=editing on:click=|ev| ev.stop_propagation() on:dblclick=|ev| ev.stop_propagation()>
+            <Show when=move || editing.get()>
+                <input
+                    type="text"
+                    class="groupnameedit"
+                    node_ref=name
+                    placeholder="The group's name"
+                    prop:value=move || c.text.with(|t| t.statement.clone())
+                    on:input=move |ev| {
+                        let value = event_target_value(&ev);
+                        c.text.update(|t| t.statement = value);
+                    }
+                    on:keydown=move |ev| if ev.key() == "Enter" {
+                        ev.prevent_default();
+                        save();
+                    }
+                />
+            </Show>
+            <dl class="cardfacts">
+                <div>
+                    <dt>"Satisfied"</dt>
+                    <dd>
+                        <Show when=move || editing.get() fallback=move || view! {
+                            {move || match rules.get().satisfaction {
+                                Some(rule) => format!("Its own: {}", said(rule)),
+                                None => format!("As its level: {}", said(level_rule.get())),
+                            }}
+                        }>
+                            <crate::ui::Segmented
+                                value=Signal::derive(move || rules.get().satisfaction.map_or("level", rule_value).to_string())
+                                options=GROUP_RULES.to_vec()
+                                on_change=Callback::new(move |v: String| {
+                                    let satisfaction = (v != "level").then(|| rule_of(&v));
+                                    c.text.update(|t| t.rules = Overrides { satisfaction, ..t.rules });
+                                })
+                            />
+                        </Show>
+                    </dd>
+                </div>
+            </dl>
+            <BinEditor spec=c.spec scope=Scope::Group(id) editors=true greyed=Signal::derive(move || !editing.get()) label="Editors of the group" />
+            <div class="cardbtns">
+                <Show when=move || editing.get()>
+                    <span class="small cardhint">"Editors change at once; the tick saves the rest"</span>
+                </Show>
+                <Show when=move || edits.get()>
+                    <Show when=move || editing.get() fallback=move || view! {
+                        <button type="button" class="ctx" title="Edit it" aria-label="Edit it" on:click=move |_| start()>
+                            <Icon kind=IconKind::Pencil size=20 />
+                            <KeyBadge key="e" of=&SPEC_KEYS />
+                        </button>
+                    }>
+                        <button type="button" class="ctx" title="Leave it as it was" aria-label="Cancel" on:click=move |_| cancel()>
+                            <Icon kind=IconKind::Close size=18 />
+                        </button>
+                        <button type="button" class="ctx save" title="Save" aria-label="Save" on:click=move |_| save()>
+                            <Icon kind=IconKind::Tick size=22 />
+                        </button>
+                    </Show>
+                </Show>
+            </div>
         </div>
     }
 }

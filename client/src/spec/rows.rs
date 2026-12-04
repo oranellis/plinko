@@ -22,8 +22,6 @@ pub enum Node {
     Empty(Place),
     /// Something being made, where it will go
     Draft,
-    /// The end of a level with something in it, to add after everything
-    End(Place),
 }
 
 /// Where the highlight can be
@@ -33,8 +31,6 @@ pub enum Stop {
     /// A group's head, open or collapsed
     Group(Uuid),
     Empty(Place),
-    /// After everything in a level
-    End(Place),
 }
 
 // impl Stop {{{
@@ -43,7 +39,7 @@ impl Stop {
         match self {
             Stop::Requirement(id) => Some(Member::Requirement(id)),
             Stop::Group(id) => Some(Member::Group(id)),
-            Stop::Empty(_) | Stop::End(_) => None,
+            Stop::Empty(_) => None,
         }
     }
 
@@ -82,8 +78,6 @@ pub fn tree(
         .any(|m| matches!(m, Member::Requirement(_)));
     if keep.is_none() && !any_requirement {
         nodes.push(Node::Empty(place));
-    } else if keep.is_none() {
-        nodes.push(Node::End(place));
     }
     nodes
 }
@@ -217,14 +211,13 @@ pub fn slots(nodes: &[Node], here: Place, moving: &[Member]) -> Vec<(Place, Opti
 }
 
 /// Where the highlight stops, in order: each requirement, each empty space, each group's head
-/// and then what is open in it, and the end of the level
+/// and then what is open in it
 pub fn stops(nodes: &[Node]) -> Vec<Stop> {
     let mut found = Vec::new();
     for node in nodes {
         match node {
             Node::Requirement(id) => found.push(Stop::Requirement(*id)),
             Node::Empty(place) => found.push(Stop::Empty(*place)),
-            Node::End(place) => found.push(Stop::End(*place)),
             Node::Group {
                 id,
                 collapsed,

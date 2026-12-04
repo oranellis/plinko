@@ -445,10 +445,17 @@ fn press_marked(key: &str) -> bool {
 pub fn listen_page<C: 'static>(on: C, table: impl Fn(&C) -> Option<&'static Table<C>> + 'static) {
     let scope = current();
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
-        let Some(name) = scope_key(&ev, scope) else {
+        let Some(name) = scope_key(&ev, scope, true) else {
             return;
         };
-        if table(&on).is_some_and(|t| t.run(&on, &name)) {
+        let Some(t) = table(&on) else {
+            return;
+        };
+        // a key held down goes on only where it moves as an arrow does
+        if ev.repeat() && !is_arrow(&name) && !t.steps(&name) {
+            return;
+        }
+        if t.run(&on, &name) {
             ev.prevent_default();
         }
     });
@@ -478,6 +485,13 @@ impl<C> Table<C> {
             table = t.parent;
         }
         None
+    }
+
+    /// Whether `key` moves as an arrow does here, its row having an arrow too, so that holding it
+    /// down repeats it
+    pub fn steps(&'static self, key: &str) -> bool {
+        self.find(key)
+            .is_some_and(|(row, _)| row.keys.iter().any(|k| is_arrow(k)))
     }
 
     /// Acts on `key` as the table says; returns whether it was used, which a blocked key is
@@ -538,17 +552,22 @@ pub fn key_name(key: &str) -> String {
 /// not held with a modifier (those are the browser's) but for ctrl+enter, not a letter held with
 /// shift (the chart's), and not one a focused button takes itself
 pub fn page_key(ev: &web_sys::KeyboardEvent) -> Option<String> {
-    scope_key(ev, PAGE)
+    scope_key(ev, PAGE, false)
 }
 
-/// As `page_key`, for the keys of `scope`
-fn scope_key(ev: &web_sys::KeyboardEvent, scope: Scope) -> Option<String> {
+fn is_arrow(name: &str) -> bool {
+    name.starts_with(['↑', '↓', '←', '→'])
+}
+
+/// As `page_key`, for the keys of `scope`; `held` lets a key held down through, for the caller to
+/// judge
+fn scope_key(ev: &web_sys::KeyboardEvent, scope: Scope, held: bool) -> Option<String> {
     if ev.default_prevented() || !scope.on_top() {
         return None;
     }
     let name = key_name(&ev.key());
-    let arrow = name.starts_with(['↑', '↓', '←', '→']);
-    if ev.repeat() && !arrow {
+    let arrow = is_arrow(&name);
+    if ev.repeat() && !arrow && !held {
         return None;
     }
     let letter = name.chars().count() == 1 && !arrow;
