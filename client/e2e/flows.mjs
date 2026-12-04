@@ -338,15 +338,18 @@ expect(await r.evaluate(() => !document.querySelector(".reqcol.centre .reqrow.at
 
 // a selected requirement's card: its pencil starts editing, its owner is chosen by face, its
 // document is written in a window of its own, and the tick saves it all
-await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
-expect(!!(await r.$(".reqcard")), "one click opens a requirement's card");
-// past when it could be the second click of a double click
-await sleep(400);
-await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow").click()); await sleep(300);
-expect(!(await r.$(".reqcard")), "and another closes it");
 {
-  const row = await r.$(".reqcol.centre .reqrow .reqstatement");
-  await row.click({ clickCount: 1 }); await row.click({ clickCount: 2 }); await sleep(400);
+  // the last row, as the first may be highlighted already
+  const row = async () => (await r.$$(".reqcol.centre .reqrow .reqstatement")).pop();
+  await (await row()).click(); await sleep(300);
+  expect(!(await r.$(".reqcard")) && !!(await r.$(".reqcol.centre .reqrow.at")), "a first click on a requirement highlights it");
+  await (await row()).click(); await sleep(300);
+  expect(!!(await r.$(".reqcard")), "and a second opens its card");
+  await (await row()).click(); await sleep(300);
+  expect(!(await r.$(".reqcard")), "and a third closes it");
+  await r.keyboard.press("Escape"); await sleep(300);
+  const first = await r.$(".reqcol.centre .reqrow .reqstatement");
+  await first.click({ clickCount: 1 }); await first.click({ clickCount: 2 }); await sleep(400);
   expect(!!(await r.$(".reqcard")) && !(await r.$(".reqcard.editing")) && !(await r.$(".reqeditor")), "a double click opens it without editing it");
 }
 expect(await r.evaluate(() => document.querySelector(".reqcard .ownerbtn").disabled), "out of editing, the card is shown only");

@@ -2350,7 +2350,7 @@ fn view_nodes(
                                     }
                                     Side::Centre => {
                                         c.highlight.set(Some(Stop::Group(id)));
-                                        toggle_open(c, &ev, member);
+                                        c.selected.set(Some(member));
                                     }
                                     other => {
                                         if c.linking.get_untracked() == Some(other) {
@@ -2409,27 +2409,6 @@ fn MoveMarker(place: Place, after: Option<Member>, side: Side) -> impl IntoView 
                 {move || (!c.dragging.get()).then(|| c.room.with(|r| r.1.clone()))}
             </div>
         </Show>
-    }
-}
-
-thread_local! {
-    /// When a click last opened an item's card, in the page's milliseconds
-    static OPENED: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::MIN) };
-}
-
-/// A click opens an item's card and another closes it, but not the second click of a double
-/// click, which is told by its count or, as not every browser counts a synthetic one, by how
-/// soon it follows the click that opened it
-fn toggle_open(c: Cols, ev: &web_sys::MouseEvent, member: Member) {
-    let now = ev.time_stamp();
-    if c.selected.get_untracked() != Some(member) {
-        OPENED.with(|t| t.set(now));
-        c.selected.set(Some(member));
-        return;
-    }
-    let soon = OPENED.with(|t| now - t.get() < 500.0);
-    if ev.detail() <= 1 && !soon {
-        c.selected.set(None);
     }
 }
 
@@ -2659,8 +2638,13 @@ fn RequirementRow(id: Uuid, side: Side, ties: Memo<BTreeMap<Member, Tie>>) -> im
                             c.toggle_pick();
                             return;
                         }
+                        // a first click highlights it and a second opens its card, which is
+                        // all a double click does: editing is the pencil's or e's
+                        let again = c.highlight.get_untracked() == Some(stop);
                         c.highlight.set(Some(stop));
-                        toggle_open(c, &ev, member);
+                        if again {
+                            c.choose();
+                        }
                     }
                     other => match c.linking.get_untracked() == Some(other) {
                         true => c.toggle_link(other, member),
