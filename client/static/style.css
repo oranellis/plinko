@@ -962,7 +962,8 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; col
 .reqrow.moving { opacity: .4; }
 .reqrow.done .reqstatement { color: var(--muted); }
 .reqrow.dropped .reqstatement { text-decoration: line-through; color: var(--faint); }
-.reqline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* the key, the counts and the marks sit in the middle of a statement of several lines */
+.reqline { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .reqkey { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .reqstatement { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .reqcol:not(.centre) .reqstatement { font-size: 13px; }
@@ -1229,7 +1230,10 @@ button.link { color: var(--accent); min-height: 0; padding: 0; text-decoration: 
 .ctxcount { position: absolute; right: -5px; top: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; }
 
 /* a handle to drag an item to another place */
-.grab { cursor: grab; color: var(--faint); opacity: 0; padding: 0 2px; touch-action: none; user-select: none; font-size: 13px; line-height: 1; }
+.grab { cursor: grab; color: var(--faint); opacity: 0; padding: 0 2px; touch-action: none; user-select: none; font-size: 18px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+/* a row's handle takes the whole space left of its dot, from the row's top to its bottom: the
+   row's padding and the gap to the dot are taken back by the margins, so nothing moves */
+.reqline > .grab { align-self: stretch; margin: -5px -8px -5px -8px; padding: 0 6px 0 8px; min-width: 16px; box-sizing: content-box; }
 .reqrow:hover .grab, .reqrow.at .grab, .grouphead:hover .grab, .reqgroup.at > .grouphead .grab { opacity: 1; }
 .grab:hover { color: var(--text); }
 .reqcols.dragging, .reqcols.dragging * { cursor: grabbing; user-select: none; }
