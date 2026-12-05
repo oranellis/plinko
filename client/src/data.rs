@@ -157,11 +157,7 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
                     on:input=move |ev| description.set(event_target_value(&ev))
                     on:change=move |_| describe()
                 ></textarea>
-                <Requirements plan=plan node=node />
-                {match node {
-                    PlanNode::Milestone(id) => Some(view! { <crate::ties::TieSection plan=plan milestone=id /> }),
-                    _ => None,
-                }}
+                <SpecLinks plan=plan node=node />
                 <For each=move || state.get().map(|s| s.1).unwrap_or_default() key=|b| *b.id() children=move |block| {
                     let id = *block.id();
                     let content = Signal::derive(move || {
@@ -178,11 +174,12 @@ pub fn DataWindow(plan: ShortId, node: PlanNode, on_close: Callback<()>) -> impl
 }
 // }}}
 
-// Requirements {{{
-/// The requirements that list the item, or a group it is in: always there while any do, and
-/// changed only from the requirements' side
+// SpecLinks {{{
+/// What in the specs links to the item: the event it is tied to, for a milestone, and the
+/// requirements that list it or a group it is in. There only while any do, and changed only from
+/// the specs' side.
 #[component]
-fn Requirements(plan: ShortId, node: PlanNode) -> impl IntoView {
+fn SpecLinks(plan: ShortId, node: PlanNode) -> impl IntoView {
     let sync = use_sync();
     let listed = Memo::new(move |_| {
         sync.tenant
@@ -192,11 +189,41 @@ fn Requirements(plan: ShortId, node: PlanNode) -> impl IntoView {
             })
             .unwrap_or_default()
     });
+    // the event, with a link to its page where the spec is seen
+    let event = Memo::new(move |_| {
+        sync.tenant.with(|t| {
+            let t = t.as_ref()?;
+            let tie = crate::ties::tie_of(t, plan, node)?;
+            let href = t
+                .specs()
+                .get(&tie.spec)
+                .and_then(|s| s.event(tie.event))
+                .map(|_| {
+                    crate::nav::Route::Spec(
+                        tie.spec,
+                        crate::nav::SpecTab::Timeline,
+                        Some(tie.event),
+                    )
+                    .path()
+                });
+            Some((crate::ties::said(t, &tie), href))
+        })
+    });
+    let any = move || event.with(Option::is_some) || listed.with(|l| !l.is_empty());
     view! {
-        <Show when=move || listed.with(|l| !l.is_empty())>
-            <section class="block reqlisted">
-                <header><strong>"Requirements"</strong></header>
+        <Show when=any>
+            <section class="block reqlisted speclinks">
+                <header><strong>"Spec Links"</strong></header>
                 <ul>
+                    {move || event.get().map(|(said, href)| view! {
+                        <li class="tiedevent">
+                            <span class="small">"Timeline event "</span>
+                            {match href {
+                                Some(href) => view! { <a href=href>{said}</a> }.into_any(),
+                                None => view! { <span>{said}</span> }.into_any(),
+                            }}
+                        </li>
+                    })}
                     <For each=move || listed.get() key=|l| l.clone() children=move |l| {
                         let href = crate::nav::Route::Spec(l.spec, crate::nav::SpecTab::Requirements, Some(l.requirement)).path();
                         let note = match (&l.through, l.evidence) {

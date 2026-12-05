@@ -1,5 +1,6 @@
-//! A milestone tied to an event of a spec's lifecycle: what its panel says of the tie, and the
-//! section of its data window that sets it.
+//! Milestones tied to an event of a spec's lifecycle: what a milestone's panel says of its tie,
+//! and the section of the event's page that ties milestones to it, as the tie is made from the
+//! event. The milestone's data window lists it, with the requirements that list the milestone.
 
 // modules {{{
 use leptos::prelude::*;
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     format,
-    nav::{Route, SpecTab},
+    nav::{PlanTab, Route, Viewed},
     ui::{Choice, Picker, use_sync},
 };
 // }}}
@@ -53,90 +54,113 @@ pub fn fact(t: &Tenant, plan: ShortId, node: PlanNode) -> Option<String> {
     Some(format!("Spec Timeline Link: {}", said(t, &tie)))
 }
 
-// TieSection {{{
-/// Ties the milestone to an event of a spec it sees, or unties it
+// EventMilestones {{{
+/// The milestones tied to an event, each opening its plan, and with the rights a picker of the
+/// milestones of the plans you see to tie another, which takes it from any event it was tied to
 #[component]
-pub fn TieSection(plan: ShortId, milestone: Uuid) -> impl IntoView {
+pub fn EventMilestones(
+    spec: ShortId,
+    event: Uuid,
+    #[prop(into)] editable: Signal<bool>,
+) -> impl IntoView {
     let sync = use_sync();
-    let node = PlanNode::Milestone(milestone);
-    let tie = Memo::new(move |_| {
-        sync.tenant
-            .with(|t| t.as_ref().and_then(|t| tie_of(t, plan, node)))
-    });
-    let copy = Memo::new(move |_| {
+    let tied = Memo::new(move |_| {
         sync.tenant
             .with(|t| {
-                t.as_ref()
-                    .and_then(|t| crate::shared::shared_from(t, plan, node))
+                let t = t.as_ref()?;
+                Some(
+                    t.tied_to(spec, event)
+                        .into_iter()
+                        .filter_map(|(plan, id)| {
+                            let p = t.plans().get(&plan)?;
+                            let name = p.milestones().get(&id)?.name().to_string();
+                            Some((plan, id, format!("{} › {name}", p.name())))
+                        })
+                        .collect::<Vec<_>>(),
+                )
             })
-            .is_some()
+            .unwrap_or_default()
     });
+    // the milestones that can be tied: originals, not tied here already
     let choices = Memo::new(move |_| {
-        let mut all = vec![Choice::new(String::new(), "None".to_string(), "")];
+        let mut all = Vec::new();
         sync.tenant.with(|t| {
             let Some(t) = t.as_ref() else {
                 return;
             };
-            let mut specs: Vec<_> = t.specs().values().collect();
-            specs.sort_by(|a, b| a.name().cmp(b.name()));
-            for spec in specs {
-                for event in spec.events() {
-                    let label = format!("{} › {}", spec.name(), event.name());
-                    let value = format!("{}:{}", spec.id(), event.id());
-                    all.push(Choice::new(value, label, ""));
+            for (plan, p) in t.plans() {
+                for (id, m) in p.milestones() {
+                    if m.shared_from().is_some() {
+                        continue;
+                    }
+                    let elsewhere = match m.tie() {
+                        Some(tie) if tie.spec == spec && tie.event == event => continue,
+                        Some(tie) => format!(", now tied to {}", said(t, tie)),
+                        None => String::new(),
+                    };
+                    let label = format!("{} › {}{elsewhere}", p.name(), m.name());
+                    all.push(Choice::new(format!("{plan}:{id}"), label, ""));
                 }
             }
         });
+        all.sort_by(|a, b| a.label.cmp(&b.label));
         all
     });
-    let value = Signal::derive(move || {
-        tie.with(|t| {
-            t.as_ref()
-                .map(|t| format!("{}:{}", t.spec, t.event))
-                .unwrap_or_default()
-        })
-    });
-    let choose = move |v: String| {
-        let chosen = v.split_once(':').and_then(|(spec, event)| {
-            Some(Tie {
-                spec: ShortId::from_str_checked(spec).ok()?,
-                event: event.parse().ok()?,
-                name: String::new(),
-            })
-        });
+    let tie = move |plan: ShortId, milestone: Uuid, to: Option<Tie>| {
         let patch = MilestonePatch {
             id: milestone,
-            tie: Some(chosen),
+            tie: Some(to),
             ..Default::default()
         };
         sync.plan(plan, PlanUpdate::Milestone(Crud::Update(patch)));
     };
-    let link = move || {
-        let tie = tie.get()?;
-        let seen = sync.tenant.with(|t| {
-            t.as_ref()
-                .is_some_and(|t| t.specs().contains_key(&tie.spec))
-        });
-        seen.then(|| Route::Spec(tie.spec, SpecTab::Timeline, Some(tie.event)).path())
-    };
-    let said = move || {
-        let tie = tie.get()?;
-        sync.tenant.with(|t| t.as_ref().map(|t| said(t, &tie)))
+    let add = move |v: String| {
+        let Some((plan, id)) = v.split_once(':').and_then(|(plan, id)| {
+            Some((
+                ShortId::from_str_checked(plan).ok()?,
+                id.parse::<Uuid>().ok()?,
+            ))
+        }) else {
+            return;
+        };
+        let to = Tie {
+            spec,
+            event,
+            name: String::new(),
+        };
+        tie(plan, id, Some(to));
     };
     view! {
-        <section class="block tiesection">
-            <header><span class="blocktitle">"Spec Timeline Link"</span></header>
+        <section class="eventmilestones">
+            <h2>"Plan Milestones"</h2>
             <p class="small">
-                "Tied to an event of a spec's lifecycle, the milestone is reached only once the event is "
-                "completed, and comes no earlier than the milestones of the events before it."
+                "A milestone tied to this event is reached only once the event is completed, and "
+                "comes no earlier than the milestones of the events before it."
             </p>
-            <Show when=move || !copy.get() fallback=|| view! { <p class="small">"A copy is tied through its original."</p> }>
-                <Picker value=value choices=choices on_change=Callback::new(choose) placeholder="None" />
+            <ul class="tiedlist">
+                <For each=move || tied.get() key=|t| t.clone() children=move |(plan, id, name)| {
+                    let href = Route::Plan(Viewed::One(plan), PlanTab::Gantt, Some(id)).path();
+                    view! {
+                        <li>
+                            <a href=href>{name}</a>
+                            <Show when=move || editable.get()>
+                                <button type="button" class="plain untie" title="Untie it" aria-label="Untie it" on:click=move |_| tie(plan, id, None)>"✕"</button>
+                            </Show>
+                        </li>
+                    }
+                } />
+                <Show when=move || tied.with(Vec::is_empty)>
+                    <li class="small">"None tied"</li>
+                </Show>
+            </ul>
+            <Show when=move || editable.get()>
+                <Picker
+                    value=Signal::stored(String::new())
+                    choices=choices
+                    on_change=Callback::new(add)
+                    placeholder="Tie a milestone…"
+                />
             </Show>
-            {move || said().map(|s| match link() {
-                Some(href) => view! { <p><a href=href>{s}</a></p> }.into_any(),
-                None => view! { <p>{s}</p> }.into_any(),
-            })}
         </section>
     }
 }

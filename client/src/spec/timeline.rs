@@ -953,6 +953,7 @@ pub fn EventPage(spec: ShortId, id: Uuid) -> impl IntoView {
                         </Show>
                     </div>
                 </section>
+                <crate::ties::EventMilestones spec=spec event=id editable=whole />
                 <Show when=move || event.with(|e| e.as_ref().is_some_and(|e| !e.notes().is_empty() || !e.links().is_empty()))>
                     <section>
                         <h2>"Notes"</h2>

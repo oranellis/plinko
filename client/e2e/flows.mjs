@@ -508,7 +508,8 @@ await r.keyboard.press(","); await r.waitForSelector(".specsettings", { timeout:
 expect(!!(await r.$(".specsettings")), ", opens the spec's settings from the keys");
 await r.keyboard.press(","); await sleep(400);
 
-// a milestone tied to an event of the spec says which, and how it stands
+// a milestone is tied to an event from the event's page, and lists it, read only, with the
+// requirements that list it
 await r.goto(`${base}/#/`); await sleep(600);
 await r.evaluate(() => [...document.querySelectorAll("a.card:not(.allcard)")].find((c) => c.textContent.includes("Collab plan")).click());
 await r.waitForSelector(".plan");
@@ -519,7 +520,8 @@ await click(r, "Save"); await sleep(1000);
 if (!(await r.$("button.item"))) { await click(r, "View options"); await click(r, "List view"); await r.waitForSelector("button.item"); }
 await r.evaluate(() => [...document.querySelectorAll("button.item")].find((b) => b.textContent.includes("Design reviewed")).click());
 await r.waitForSelector(".contextbar");
-await click(r, "Data"); await r.waitForSelector(".tiesection");
+await click(r, "Data"); await r.waitForSelector(".data .databar");
+expect(await r.evaluate(() => !document.querySelector(".data .speclinks") && !document.querySelector(".tiesection")), "a milestone nothing in a spec links to shows nothing of the specs");
 // a block's rows fit in the window, and a row just added takes the typing
 await r.evaluate(() => [...document.querySelectorAll(".databar button")].find((b) => b.textContent.includes("Add block")).click()); await sleep(200);
 await r.evaluate(() => [...document.querySelectorAll(".blockmenu button")].find((b) => b.textContent === "Links").click()); await r.waitForSelector(".data .block button.add");
@@ -527,11 +529,30 @@ await r.evaluate(() => document.querySelector(".data .block button.add").click()
 await r.keyboard.type("Review notes"); await r.keyboard.press("Tab"); await r.keyboard.type("https://example.com/a/long/address/of/the/review/notes"); await r.keyboard.press("Tab"); await sleep(600);
 expect(await r.evaluate(() => [...document.querySelectorAll(".data .block .row.line input")].map((i) => i.value).join(" ").includes("Review notes")), "a link just added takes what is typed");
 expect(await r.evaluate(() => { const win = document.querySelector(".modal").getBoundingClientRect(); return [...document.querySelectorAll(".data .block .row.line > *")].every((e) => e.getBoundingClientRect().right <= win.right); }), "a link's row fits in the data window");
-await r.evaluate(() => document.querySelector(".tiesection button.picker").click());
-await r.waitForSelector(".popover input.search"); await r.keyboard.type("CDR"); await r.keyboard.press("Enter"); await sleep(800);
-expect(/Rover › CDR, completed/.test(await r.evaluate(() => document.querySelector(".tiesection").innerText)), "a milestone tied to an event says which and how it stands");
+const openItem = async (name) => {
+  await r.goto(`${base}/#/`); await sleep(600);
+  await r.evaluate(() => [...document.querySelectorAll("a.card:not(.allcard)")].find((c) => c.textContent.includes("Collab plan")).click());
+  await r.waitForSelector(".plan");
+  if (!(await r.$("button.item"))) { await click(r, "View options"); await click(r, "List view"); await r.waitForSelector("button.item"); }
+  await r.evaluate((name) => [...document.querySelectorAll("button.item")].find((b) => b.textContent.includes(name)).click(), name);
+  await r.waitForSelector(".contextbar"); await sleep(300);
+};
 await r.keyboard.press("Escape"); await sleep(400);
+await r.goto(`${base}/${specAt}`); await r.waitForSelector(".specpage"); await sleep(400);
+await openEvent("CDR");
+expect(await r.evaluate(() => /None tied/.test(document.querySelector(".eventmilestones").innerText)), "an event's page has its plan milestones, none at first");
+await r.evaluate(() => document.querySelector(".eventmilestones button.picker").click());
+await r.waitForSelector(".popover input.search"); await r.keyboard.type("Design reviewed"); await r.keyboard.press("Enter"); await sleep(800);
+expect(await r.evaluate(() => /Collab plan › Design reviewed/.test(document.querySelector(".eventmilestones .tiedlist").innerText)), "a milestone is tied to the event from its page");
+await openItem("Design reviewed");
 expect((await text(r)).includes("Spec Timeline Link: Rover › CDR"), "its panel has the spec timeline link");
+await click(r, "Data"); await r.waitForSelector(".data .speclinks");
+expect(await r.evaluate(() => /Rover › CDR, completed/.test(document.querySelector(".data .speclinks").innerText) && !document.querySelector(".data .speclinks button, .data .speclinks input")), "its data lists the event, read only");
+await r.keyboard.press("Escape"); await sleep(400);
+await openItem("Design v2");
+await click(r, "Data"); await r.waitForSelector(".data .speclinks");
+expect(await r.evaluate(() => /MIS-\d.*shows it complete/s.test(document.querySelector(".data .speclinks").innerText)), "an item a requirement lists has the requirement in its data");
+await r.keyboard.press("Escape"); await sleep(400);
 
 // groups: something new goes at the bottom of the highlighted group, or of the level; held keys
 // repeat; groups take hues apart; items are dragged by their handles into and out of groups with

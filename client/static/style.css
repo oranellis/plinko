@@ -1054,6 +1054,12 @@ ul.results button.at { background: var(--raised); }
 .reqlisted li .reqkey { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
 .reqlisted a { color: var(--text); text-decoration: none; }
 .reqlisted a:hover { color: var(--accent-hover); }
+.reqlisted .tiedevent a { color: var(--accent); }
+/* an event's tied milestones, each opening its plan */
+.tiedlist { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.tiedlist li { display: flex; gap: 8px; align-items: center; }
+.tiedlist .untie { min-height: 0; padding: 2px 6px; color: var(--muted); }
+.eventmilestones button.picker { max-width: 420px; }
 .completewindow { align-content: start; }
 .completewindow .choices { display: flex; justify-content: flex-end; gap: 8px; height: auto; }
 .completewindow .choices button { flex: none; height: auto; }
