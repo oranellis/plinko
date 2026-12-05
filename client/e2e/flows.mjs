@@ -363,11 +363,17 @@ await r.keyboard.type("It must **work** at night");
 await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keyboard.up("Control"); await sleep(300);
 expect(await r.evaluate(() => document.querySelector(".modal .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
 expect(await r.evaluate(() => {
-  const body = document.querySelector(".modal .body").getBoundingClientRect();
-  const tools = document.querySelector(".modal .doctools").getBoundingClientRect(), block = document.querySelector(".modal .docblock").getBoundingClientRect();
-  const add = document.querySelector(".modal .docadd").getBoundingClientRect(), note = document.querySelector(".modal .docwin > p.small").getBoundingClientRect();
-  return tools.top - body.top < 40 && block.top >= tools.bottom && block.top - tools.bottom < 20 && add.top - block.bottom < 20 && note.top >= add.bottom && block.width > body.width / 2;
-}), "the document window stacks its tools, text and note from the top, as wide as the window");
+  const body = document.querySelector(".modal .body").getBoundingClientRect(), view = document.querySelector(".modal .docview").getBoundingClientRect();
+  const note = document.querySelector(".modal .docwin > p.small").getBoundingClientRect();
+  return view.top - body.top < 40 && note.top >= view.bottom && note.top - view.bottom < 30 && view.width > body.width / 2;
+}), "the document window shows it rendered from the top, its note under it, as wide as the window");
+expect(!(await r.$(".modal .doctools")), "with no buttons to format it, as it is written in plain Markdown");
+await (await r.$(".modal .docview")).click(); await r.waitForSelector(".modal .docarea");
+expect(await r.evaluate(() => document.querySelector(".modal .docarea").value === "It must **work** at night"), "a click on it opens the whole of it as text");
+await r.keyboard.down("Control"); await r.keyboard.press("End"); await r.keyboard.up("Control");
+await r.keyboard.type("\n\n# Notes\n\n- one");
+await (await r.$(".modal .docwin > p.small")).click(); await sleep(300);
+expect(await r.evaluate(() => !document.querySelector(".modal .docarea") && document.querySelector(".modal .docview h1")?.textContent === "Notes" && !!document.querySelector(".modal .docview strong") && document.querySelector(".modal .docview li")?.textContent === "one"), "a click outside the text shows all of it rendered");
 await r.evaluate(() => document.querySelector(".modal button[aria-label='Close']")?.click() ?? document.activeElement?.blur()); await sleep(200);
 if (await r.$(".modal")) { await r.keyboard.press("Escape"); await sleep(200); }
 await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Its data']").click()); await r.waitForSelector(".datawin");

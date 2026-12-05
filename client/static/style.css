@@ -1034,13 +1034,10 @@ ul.results button.at { background: var(--raised); }
 .workstatus { margin-left: auto; color: var(--muted); font-size: 12px; }
 .muted { color: var(--muted); }
 .doceditor { display: grid; gap: 4px; align-content: start; }
-.doctools { display: flex; gap: 2px; align-items: center; min-height: 26px; }
-.doctools button { min-height: 24px; padding: 2px 8px; font-size: 12px; }
-.doctools button.on { background: var(--raised); color: var(--title); }
-.doctools .spacer { flex: 1; }
-.docblocks { display: grid; gap: 2px; }
 .docblock { border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; font-size: 13px; line-height: 1.5; }
 .doceditor:not(.readonly) .docblock:hover { border-color: var(--line); cursor: text; }
+.docview { padding: 6px 8px; }
+.dochint { margin: 0; }
 .docblock > :first-child { margin-top: 0; }
 .docblock > :last-child { margin-bottom: 0; }
 .docblock h1, .docblock h2, .docblock h3 { font-size: 15px; color: var(--title); }
@@ -1048,12 +1045,7 @@ ul.results button.at { background: var(--raised); }
 .docblock td, .docblock th { border: 1px solid var(--line); padding: 3px 8px; }
 .docblock blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .docblock code { background: var(--raised); padding: 0 4px; border-radius: 3px; }
-.docarea { min-height: 60px; font-size: 13px; font-family: ui-monospace, monospace; }
-.docraw { min-height: 160px; font-size: 13px; font-family: ui-monospace, monospace; }
-.docgrid { border-collapse: collapse; }
-.docgrid td { padding: 1px; }
-.docgrid input { min-height: 28px; padding: 3px 6px; width: 100%; }
-.docgrid input.head { font-weight: 600; }
+.docarea { min-height: 60px; font-size: 13px; line-height: 1.5; font-family: ui-monospace, monospace; resize: vertical; }
 .docadd { justify-self: start; font-size: 12px; color: var(--faint); }
 .completewindow { display: grid; gap: 10px; }
 .completewindow h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
