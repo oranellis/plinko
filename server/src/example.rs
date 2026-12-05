@@ -156,6 +156,7 @@ impl Build<'_> {
         }
         self.tenant.fill_defaults(&mut update_type);
         let update = TenantUpdate {
+            via: crate::multitenancy::tenant_update::Via::default(),
             time: self.time(),
             actor,
             update_type,

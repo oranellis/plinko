@@ -25,7 +25,24 @@ use uuid::Uuid;
 pub struct TenantUpdate {
     pub time: DateTime<Utc>,
     pub actor: Uuid,
+    /// What the actor made it through. Updates logged before this was kept were all a person's.
+    #[serde(default)]
+    pub via: Via,
     pub update_type: TenantUpdateType,
+}
+
+/// What an update was made through, on behalf of its actor, so an agent's changes can be told
+/// from a person's
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Via {
+    /// The web page, or anything else signed in as a person
+    #[default]
+    Person,
+    /// An agent, signed in with one of the actor's tokens, named as it was when the update was
+    /// made, as a token can be renamed or revoked later
+    Agent { token: Uuid, name: String },
+    /// The server itself, as when it moves the date on, acting as the first admin
+    Server,
 }
 
 // TenantUpdate supporting types {{{

@@ -43,6 +43,7 @@ struct World {
 
 fn apply(tenant: &mut Tenant, actor: Uuid, update: TenantUpdateType) -> PlinkoResult<()> {
     tenant.apply_update(TenantUpdate {
+        via: plinko::multitenancy::tenant_update::Via::default(),
         time: time(),
         actor,
         update_type: update,

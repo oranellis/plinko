@@ -47,6 +47,7 @@ fn apply(tenant: &mut Tenant, actor: Uuid, update_type: TenantUpdateType) {
     let time = DateTime::from_timestamp(978307200, 0).unwrap();
     tenant
         .apply_update(TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time,
             actor,
             update_type,

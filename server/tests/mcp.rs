@@ -14,12 +14,13 @@ use plinko::{
     common::short_id::ShortId,
     multitenancy::{
         tenant::Tenant,
-        tenant_update::{PlanTenantUpdate, TenantUpdateType},
+        tenant_update::{PlanTenantUpdate, TenantUpdateType, Via},
         user::{Role, TenantLoginUser},
     },
     net::{actor, http},
     planner::plan::NewPlan,
     protocol::{MadeToken, TokenInfo},
+    requirements::update::SpecTenantUpdate,
     store::Store,
 };
 use serde_json::{Value, json};
@@ -232,12 +233,21 @@ async fn an_agent_learns_the_server_on_connecting() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        ["overview", "read_plan", "read_spec", "apply_update"]
-    );
+    assert_eq!(names[..3], ["overview", "read_plan", "read_spec"]);
+    assert_eq!(names.last(), Some(&"apply_update"));
+    assert!(names.contains(&"add_task") && names.contains(&"link_requirements"));
+    for tool in tools["tools"].as_array().unwrap() {
+        let changes = tool["annotations"]["readOnlyHint"] != true;
+        let tries = tool["inputSchema"]["properties"].get("dry_run").is_some();
+        assert_eq!(
+            changes, tries,
+            "{} takes dry_run if it changes anything",
+            tool["name"]
+        );
+    }
     // each example in apply_update's description is an update the server takes
-    let description = tools["tools"][3]["description"].as_str().unwrap();
+    let apply = tools["tools"].as_array().unwrap().last().unwrap();
+    let description = apply["description"].as_str().unwrap();
     let examples: Vec<&str> = description
         .lines()
         .map(str::trim)
@@ -297,7 +307,15 @@ async fn a_dry_run_says_what_it_would_do_and_changes_nothing() {
         json!({ "plan": "rover BUILD" }),
     )
     .await;
-    assert_eq!(read["structuredContent"]["plan"]["name"], "Rover build");
+    assert_eq!(read["structuredContent"]["name"], "Rover build");
+    let full = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "rover build", "full": true }),
+    )
+    .await;
+    assert_eq!(full["structuredContent"]["plan"]["name"], "Rover build");
     let missing = tool(&s.app, &token, "read_plan", json!({ "plan": "Lander" })).await;
     assert_eq!(missing["isError"], true);
     assert!(
@@ -367,5 +385,318 @@ async fn a_token_that_only_reads_can_only_try() {
     .await;
     assert_eq!(refused["isError"], true);
     assert!(plan_names(&s.app, &token).await.is_empty());
+}
+// }}}
+
+// tools the size of a task {{{
+/// Makes a plan and a spec to work in, and gives the token's text
+async fn workspace(s: &Server) -> String {
+    let (token, _) = s.store.make_token(s.admin, "Planner", None, true).unwrap();
+    let made = tool(
+        &s.app,
+        &token,
+        "create_plan",
+        json!({ "name": "Rover build" }),
+    )
+    .await;
+    assert!(made.get("isError").is_none(), "{made}");
+    let made = tool(&s.app, &token, "create_spec", json!({ "name": "Rover" })).await;
+    assert!(made.get("isError").is_none(), "{made}");
+    for (name, prefix) in [("Mission", "MIS"), ("System", "SYS")] {
+        let made = tool(
+            &s.app,
+            &token,
+            "add_level",
+            json!({ "spec": "rover", "name": name, "prefix": prefix }),
+        )
+        .await;
+        assert!(made.get("isError").is_none(), "{made}");
+    }
+    token
+}
+
+fn ok(result: &Value) -> &Value {
+    assert!(result.get("isError").is_none(), "{result}");
+    &result["structuredContent"]
+}
+
+#[tokio::test]
+async fn an_agent_plans_work_by_name() {
+    let s = server();
+    let token = workspace(&s).await;
+    let t = |name: &'static str, input: Value| {
+        let app = s.app.clone();
+        let token = token.clone();
+        async move { tool(&app, &token, name, input).await }
+    };
+    ok(&t(
+        "add_task_group",
+        json!({ "plan": "Rover build", "name": "Chassis" }),
+    )
+    .await);
+    ok(&t(
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Design", "group": "chassis", "duration": 3 }),
+    )
+    .await);
+    let built = t(
+        "add_task",
+        json!({
+            "plan": "Rover build",
+            "name": "Build",
+            "group": "Chassis",
+            "duration": 5,
+            "depends_on": ["design"],
+            "workers": [{ "who": "admin@example.com", "hours": 6 }],
+        }),
+    )
+    .await;
+    assert_eq!(
+        ok(&built)["made"].as_array().map(Vec::len),
+        None,
+        "one thing made: {built}"
+    );
+    ok(&t(
+        "add_milestone",
+        json!({ "plan": "Rover build", "name": "Rolled out", "depends_on": ["Chassis"] }),
+    )
+    .await);
+    let read = t("read_plan", json!({ "plan": "Rover build" })).await;
+    let plan = ok(&read);
+    let build = plan["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Build")
+        .unwrap();
+    assert_eq!(build["group"], "Chassis");
+    assert_eq!(build["duration"], 5);
+    assert_eq!(build["depends_on"], json!(["Design"]));
+    assert_eq!(build["workers"], json!([{ "who": "Admin", "hours": 6 }]));
+    assert_eq!(plan["milestones"][0]["depends_on"], json!(["Chassis"]));
+    // edits name only what changes
+    ok(&t(
+        "edit_task",
+        json!({ "plan": "Rover build", "task": "Build", "duration": 8, "status": "InProgress" }),
+    )
+    .await);
+    let plan = t("read_plan", json!({ "plan": "Rover build" })).await;
+    let build = plan["structuredContent"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Build")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (build["duration"].clone(), build["status"].clone()),
+        (json!(8), json!("InProgress"))
+    );
+    assert_eq!(build["depends_on"], json!(["Design"]), "kept");
+    // a name that is not there says what is
+    let wrong = t(
+        "edit_task",
+        json!({ "plan": "Rover build", "task": "Paint", "duration": 1 }),
+    )
+    .await;
+    assert_eq!(wrong["isError"], true);
+    let why = wrong["content"][0]["text"].as_str().unwrap();
+    assert!(
+        why.contains("no task in Rover build \"Paint\"") && why.contains("Build, Design"),
+        "{why}"
+    );
+    ok(&t(
+        "remove_plan_item",
+        json!({ "plan": "Rover build", "item": "Rolled out" }),
+    )
+    .await);
+    let plan = t("read_plan", json!({ "plan": "Rover build" })).await;
+    assert!(
+        plan["structuredContent"]["milestones"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_agent_writes_requirements_by_key() {
+    let s = server();
+    let token = workspace(&s).await;
+    let t = |name: &'static str, input: Value| {
+        let app = s.app.clone();
+        let token = token.clone();
+        async move { tool(&app, &token, name, input).await }
+    };
+    ok(&t(
+        "add_requirement",
+        json!({ "spec": "Rover", "level": "SYS", "statement": "The wheels shall turn" }),
+    )
+    .await);
+    ok(&t(
+        "add_spec_group",
+        json!({ "spec": "Rover", "level": "System", "name": "Power" }),
+    )
+    .await);
+    ok(&t(
+        "add_requirement",
+        json!({ "spec": "Rover", "group": "Power", "statement": "The battery shall last a day" }),
+    )
+    .await);
+    // linked down as it is made, to what is named by key and by group
+    let made = t(
+        "add_requirement",
+        json!({
+            "spec": "Rover",
+            "level": "Mission",
+            "statement": "The rover shall cross the crater",
+            "links_to": ["SYS-1", "Power"],
+            "owner": "Admin",
+        }),
+    )
+    .await;
+    ok(&made);
+    let spec = t("read_spec", json!({ "spec": "Rover" })).await;
+    let mission = &spec["structuredContent"]["levels"][0];
+    assert_eq!(mission["items"][0]["key"], "MIS-1");
+    assert_eq!(
+        mission["items"][0]["links_to"],
+        json!(["SYS-1", "group Power"])
+    );
+    assert_eq!(mission["items"][0]["owner"], "Admin");
+    let system = &spec["structuredContent"]["levels"][1];
+    assert_eq!(system["items"][1]["group"], "Power");
+    assert_eq!(system["items"][1]["items"][0]["key"], "SYS-2");
+    ok(&t(
+        "link_requirements",
+        json!({ "spec": "Rover", "from": "MIS-1", "to": ["Power"], "unlink": true }),
+    )
+    .await);
+    ok(&t(
+        "link_requirements",
+        json!({ "spec": "Rover", "from": "mis-1", "to": ["SYS-2"] }),
+    )
+    .await);
+    ok(&t("edit_requirement", json!({ "spec": "Rover", "requirement": "SYS-1", "state": "Completed", "statement": "All six wheels shall turn" })).await);
+    let spec = t("read_spec", json!({ "spec": "Rover" })).await;
+    let levels = &spec["structuredContent"]["levels"];
+    assert_eq!(levels[0]["items"][0]["links_to"], json!(["SYS-1", "SYS-2"]));
+    assert_eq!(levels[1]["items"][0]["state"], "Completed");
+    assert_eq!(
+        levels[1]["items"][0]["statement"],
+        "All six wheels shall turn"
+    );
+    // a timeline, and a milestone tied to it
+    ok(&t(
+        "add_event",
+        json!({ "spec": "Rover", "name": "PDR", "target": "2030-01-10" }),
+    )
+    .await);
+    ok(&t(
+        "add_milestone",
+        json!({ "plan": "Rover build", "name": "Design reviewed" }),
+    )
+    .await);
+    ok(&t("tie_milestone", json!({ "plan": "Rover build", "milestone": "Design reviewed", "spec": "Rover", "event": "PDR" })).await);
+    let plan = t("read_plan", json!({ "plan": "Rover build" })).await;
+    assert_eq!(
+        plan["structuredContent"]["milestones"][0]["tied_to"],
+        "Rover › PDR"
+    );
+    let spec = t("read_spec", json!({ "spec": "Rover" })).await;
+    assert_eq!(
+        spec["structuredContent"]["events"][0]["target"],
+        "2030-01-10"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_of_several_steps_makes_all_or_none() {
+    let s = server();
+    let token = workspace(&s).await;
+    // someone in the tenant, but not in the plan, so not to be asked to work in it
+    let ada = json!({ "User": { "Add": { "id": uuid::Uuid::new_v4(), "name": "Ada", "email": "ada@example.com", "role": "Member" } } });
+    ok(&tool(&s.app, &token, "apply_update", json!({ "update": ada })).await);
+    let seq = |v: &Value| v["structuredContent"]["seq"].as_u64().unwrap();
+    let before = seq(&tool(&s.app, &token, "overview", json!({})).await);
+    // adding the task is fine; giving it to Ada, its second step, is refused, so neither is made
+    let refused = tool(
+        &s.app,
+        &token,
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Second", "workers": [{ "who": "Ada" }] }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        refused["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("In step 2 of 2"),
+        "{refused}"
+    );
+    let after = seq(&tool(&s.app, &token, "overview", json!({})).await);
+    assert_eq!(after, before, "nothing logged");
+    let plan = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "Rover build" }),
+    )
+    .await;
+    assert!(
+        plan["structuredContent"]["tasks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // tried, a tool of several steps says what it would make
+    let tried = tool(
+        &s.app,
+        &token,
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Third", "duration": 2, "dry_run": true }),
+    )
+    .await;
+    assert!(ok(&tried)["would_make"]["item"].is_string(), "{tried}");
+}
+
+#[tokio::test]
+async fn the_log_says_what_made_each_change() {
+    let s = server();
+    let token = workspace(&s).await;
+    ok(&tool(
+        &s.app,
+        &token,
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Logged", "duration": 2 }),
+    )
+    .await);
+    ok(&tool(
+        &s.app,
+        &token,
+        "add_requirement",
+        json!({ "spec": "Rover", "level": "MIS", "statement": "Logged" }),
+    )
+    .await);
+    let info = s.store.tokens_of(s.admin).unwrap();
+    let agent = Via::Agent {
+        token: info[0].id,
+        name: "Planner".to_string(),
+    };
+    let log = s.store.since(0).unwrap();
+    assert!(!log.is_empty());
+    for (_, update) in &log {
+        assert_eq!((update.actor, &update.via), (s.admin, &agent));
+    }
+    let spec = log
+        .iter()
+        .find_map(|(_, u)| match &u.update_type {
+            TenantUpdateType::Spec(SpecTenantUpdate::Add(new)) => Some(new.id),
+            _ => None,
+        })
+        .unwrap();
+    let history = s.store.spec_history(&spec).unwrap();
+    assert!(!history.is_empty() && history.iter().all(|h| h.entry.via == agent));
 }
 // }}}

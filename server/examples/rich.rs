@@ -65,6 +65,7 @@ fn apply(tenant: &mut Tenant, actor: Uuid, update_type: TenantUpdateType) {
     let time = DateTime::from_timestamp(978307200, 0).unwrap();
     tenant
         .apply_update(TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time,
             actor,
             update_type,
@@ -785,6 +786,7 @@ fn incremental(world: &Made, opts: &Opts, count: usize, since: NaiveDate) {
             }
         }
         let update = TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: root,
             update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(

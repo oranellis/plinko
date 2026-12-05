@@ -26,10 +26,12 @@ pub const TOKEN_PREFIX: &str = "plinko_";
 // }}}
 
 /// Who a token acts for, and whether it may change anything
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenUser {
     pub user: Uuid,
     pub writes: bool,
+    pub token: Uuid,
+    pub name: String,
 }
 
 // helpers {{{
@@ -201,24 +203,30 @@ impl Store {
             return Ok(None);
         }
         let db = self.db();
-        let found: Option<(Vec<u8>, bool)> = db
+        let found: Option<(Vec<u8>, bool, Vec<u8>, String)> = db
             .query_row(
-                "SELECT user_id, writes FROM agent_tokens
+                "SELECT user_id, writes, id, name FROM agent_tokens
                  WHERE token_hash = ?1 AND (expires IS NULL OR expires > ?2)",
                 params![token_hash(token), now()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((user, writes)) = found else {
+        let Some((user, writes, id, name)) = found else {
             return Ok(None);
         };
         db.execute(
             "UPDATE agent_tokens SET last_used = ?1 WHERE token_hash = ?2",
             params![now(), token_hash(token)],
         )?;
-        Ok(Uuid::from_slice(&user)
-            .ok()
-            .map(|user| TokenUser { user, writes }))
+        let (Ok(user), Ok(token)) = (Uuid::from_slice(&user), Uuid::from_slice(&id)) else {
+            return Ok(None);
+        };
+        Ok(Some(TokenUser {
+            user,
+            writes,
+            token,
+            name,
+        }))
     }
 
     pub fn end_tokens_of(&self, user: Uuid) -> PlinkoResult<()> {

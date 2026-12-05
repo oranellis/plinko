@@ -8,11 +8,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{common::short_id::ShortId, requirements::spec::Spec};
+use crate::{
+    common::short_id::ShortId, multitenancy::tenant_update::Via, requirements::spec::Spec,
+};
 // }}}
 
-/// The format of an entry, kept with each so an old one is read as it was written
-pub const VERSION: u32 = 1;
+/// The format of an entry, kept with each so an old one is read as it was written. 2 added `via`.
+pub const VERSION: u32 = 2;
 
 /// What one update changed of one spec
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +24,9 @@ pub struct Entry {
     pub seq: u64,
     pub time: DateTime<Utc>,
     pub actor: Uuid,
+    /// What the actor made it through; a person for an entry of version 1, which predates it
+    #[serde(default)]
+    pub via: Via,
     pub spec: ShortId,
     pub changes: Vec<Change>,
 }

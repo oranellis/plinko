@@ -12,7 +12,7 @@ use crate::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
-        tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType},
+        tenant_update::{PlanTenantUpdate, TenantUpdate, TenantUpdateType, Via},
         user::Role,
     },
     net::worker::{self, Applied},
@@ -69,10 +69,13 @@ pub enum Command {
         user: Uuid,
         reply: oneshot::Sender<Option<AgentView>>,
     },
-    /// An agent's update, made, or only tried on a copy of the tenant for a dry run
+    /// An agent's updates, made in order, all or none, or only tried on a copy of the tenant for
+    /// a dry run. Something an update adds can be named by the id it was given in that update,
+    /// which later ones are told the real one of.
     AgentUpdate {
         user: Uuid,
-        update: TenantUpdateType,
+        via: Via,
+        updates: Vec<TenantUpdateType>,
         dry_run: bool,
         reply: oneshot::Sender<Result<AgentOutcome, String>>,
     },
@@ -108,10 +111,10 @@ pub struct AgentView {
 
 /// What an agent's update did, or would do: the tenant as its user sees it before and after
 pub struct AgentOutcome {
-    /// `None` for a dry run, which commits nothing
+    /// The last update's, `None` for a dry run, which commits nothing
     pub seq: Option<u64>,
-    /// Made by a dry run, its id is not the one a real update would give it
-    pub created: Option<Created>,
+    /// What each update made. Made by a dry run, its id is not the one it would really get.
+    pub created: Vec<Option<Created>>,
     pub before: Box<Tenant>,
     pub after: Box<Tenant>,
 }
@@ -149,13 +152,15 @@ impl Handle {
     pub async fn agent_update(
         &self,
         user: Uuid,
-        update: TenantUpdateType,
+        via: Via,
+        updates: Vec<TenantUpdateType>,
         dry_run: bool,
     ) -> Result<AgentOutcome, String> {
         let (reply, answer) = oneshot::channel();
         let command = Command::AgentUpdate {
             user,
-            update,
+            via,
+            updates,
             dry_run,
             reply,
         };
@@ -305,11 +310,12 @@ impl Actor {
                 }
                 Command::AgentUpdate {
                     user,
-                    update,
+                    via,
+                    updates,
                     dry_run,
                     reply,
                 } => {
-                    let _ = reply.send(self.agent_update(user, update, dry_run));
+                    let _ = reply.send(self.agent_update(user, &via, updates, dry_run));
                 }
                 Command::UserByEmail { email, reply } => {
                     let mut users = self.tenant.users().values();
@@ -451,7 +457,7 @@ impl Actor {
         let zone = matches!(update_type, TenantUpdateType::SetTimeZone(_));
         let answer = match self
             .prepare(update_type)
-            .and_then(|update_type| self.apply(user, update_type))
+            .and_then(|update_type| self.apply(user, &Via::Person, update_type))
         {
             Ok((seq, created)) => ServerMessage::Ack {
                 request,
@@ -506,45 +512,81 @@ impl Actor {
         })
     }
 
-    /// As a client's update, checked the same way. A dry run applies it, and whatever it makes
-    /// redundant, to a copy of the tenant, and commits nothing.
+    /// As a client's updates, checked the same way. A dry run applies them, and whatever they
+    /// make redundant, to a copy of the tenant, and commits nothing; a real one does the same
+    /// first, so none is made unless all can be.
     fn agent_update(
         &mut self,
         user: Uuid,
-        update_type: TenantUpdateType,
+        via: &Via,
+        updates: Vec<TenantUpdateType>,
         dry_run: bool,
     ) -> Result<AgentOutcome, String> {
         if !self.tenant.users().contains_key(&user) {
             return Err("The token's user is gone".to_string());
         }
-        let zone = matches!(update_type, TenantUpdateType::SetTimeZone(_));
-        let update_type = self.prepare(update_type)?;
+        let count = updates.len();
+        let step = |i: usize, why: String| match count {
+            1 => why,
+            _ => format!("In step {} of {count}: {why}", i + 1),
+        };
+        let updates = updates
+            .into_iter()
+            .enumerate()
+            .map(|(i, u)| self.prepare(u).map_err(|why| step(i, why)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let zone = updates
+            .iter()
+            .any(|u| matches!(u, TenantUpdateType::SetTimeZone(_)));
         let before = Box::new(self.tenant.visible_to(&user));
-        if dry_run {
-            let mut copy = self.tenant.clone();
+        // on a copy first, so a real batch is all or nothing
+        let mut copy = self.tenant.clone();
+        let mut tried = Vec::new();
+        let mut renamed = Vec::new();
+        for (i, update) in updates.iter().enumerate() {
+            let update = renaming(update.clone(), &renamed);
+            let asked = Created::by(&update);
             let last = self.schedule.as_ref().map(|(_, s)| s);
-            let staged = copy.stage_from(last, Utc::now(), user, update_type);
+            let mut staged = copy.stage_from(last, Utc::now(), user, update);
+            staged.via = via.clone();
             let created = Created::by(&staged.update_type);
             let kind = staged.update_type.clone();
-            copy.apply_update(staged).map_err(|e| e.to_string())?;
+            copy.apply_update(staged)
+                .map_err(|e| step(i, e.to_string()))?;
             for extra in copy.simplifications(&kind) {
-                let staged = copy.stage_from(last, Utc::now(), user, extra);
-                copy.apply_update(staged).map_err(|e| e.to_string())?;
+                let mut staged = copy.stage_from(last, Utc::now(), user, extra);
+                staged.via = via.clone();
+                copy.apply_update(staged)
+                    .map_err(|e| step(i, e.to_string()))?;
             }
+            renamed.extend(asked.zip(created));
+            tried.push(created);
+        }
+        if dry_run {
             return Ok(AgentOutcome {
                 seq: None,
-                created,
+                created: tried,
                 before,
                 after: Box::new(copy.visible_to(&user)),
             });
         }
-        let (seq, created) = self.apply(user, update_type)?;
+        let mut made = Vec::new();
+        let mut renamed = Vec::new();
+        let mut seq = None;
+        for (i, update) in updates.into_iter().enumerate() {
+            let update = renaming(update, &renamed);
+            let asked = Created::by(&update);
+            let (at, created) = self.apply(user, via, update).map_err(|why| step(i, why))?;
+            renamed.extend(asked.zip(created));
+            made.push(created);
+            seq = Some(at);
+        }
         if zone {
             self.tick();
         }
         Ok(AgentOutcome {
-            seq: Some(seq),
-            created,
+            seq,
+            created: made,
             before,
             after: Box::new(self.tenant.visible_to(&user)),
         })
@@ -553,10 +595,12 @@ impl Actor {
     fn apply(
         &mut self,
         actor: Uuid,
+        via: &Via,
         update_type: TenantUpdateType,
     ) -> Result<(u64, Option<Created>), String> {
         let last = self.schedule.as_ref().map(|(_, s)| s);
-        let staged = self.tenant.stage_from(last, Utc::now(), actor, update_type);
+        let mut staged = self.tenant.stage_from(last, Utc::now(), actor, update_type);
+        staged.via = via.clone();
         let before: HashMap<Subscriber, _> = self
             .connections
             .iter()
@@ -599,7 +643,7 @@ impl Actor {
         let extras = self.tenant.simplifications(&copy.update_type);
         let _ = self.scheduler.send(Applied { seq, update: copy });
         for extra in extras {
-            if let Err(error) = self.apply(actor, extra) {
+            if let Err(error) = self.apply(actor, via, extra) {
                 eprintln!("a dependency was not simplified: {error}");
             }
         }
@@ -623,7 +667,7 @@ impl Actor {
         let (true, Some(admin)) = (today != self.tenant.today(), admin) else {
             return;
         };
-        if let Err(error) = self.apply(admin, TenantUpdateType::SetToday(today)) {
+        if let Err(error) = self.apply(admin, &Via::Server, TenantUpdateType::SetToday(today)) {
             eprintln!("the clock did not move on: {error}");
         }
     }
@@ -717,6 +761,45 @@ fn changes_visibility(update: &TenantUpdateType) -> bool {
             )
         }
         _ => false,
+    }
+}
+// }}}
+
+// renaming {{{
+/// `update` with each id that an earlier update of the same batch asked for its new thing
+/// replaced by the id the server gave it
+fn renaming(update: TenantUpdateType, renamed: &[(Created, Created)]) -> TenantUpdateType {
+    if renamed.is_empty() {
+        return update;
+    }
+    let Ok(mut value) = serde_json::to_value(&update) else {
+        return update;
+    };
+    let names: Vec<(String, String)> = renamed
+        .iter()
+        .map(|(asked, given)| (id_text(*asked), id_text(*given)))
+        .collect();
+    rename_in(&mut value, &names);
+    serde_json::from_value(value).unwrap_or(update)
+}
+
+fn id_text(created: Created) -> String {
+    match created {
+        Created::Plan(id) => id.to_string(),
+        Created::Item(id) => id.to_string(),
+    }
+}
+
+fn rename_in(value: &mut serde_json::Value, names: &[(String, String)]) {
+    match value {
+        serde_json::Value::String(s) => {
+            if let Some((_, given)) = names.iter().find(|(asked, _)| asked == s) {
+                s.clone_from(given);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| rename_in(v, names)),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(|v| rename_in(v, names)),
+        _ => {}
     }
 }
 // }}}

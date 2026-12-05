@@ -29,6 +29,7 @@ struct Setup {
 
 fn apply(setup: &mut Setup, update_type: TenantUpdateType) -> PlinkoResult<()> {
     setup.tenant.apply_update(TenantUpdate {
+        via: plinko::multitenancy::tenant_update::Via::default(),
         time: DateTime::from_timestamp(978307200, 0).unwrap(),
         actor: setup.root,
         update_type,
@@ -250,6 +251,7 @@ fn an_update_saved_before_a_check_existed_still_loads() {
     patch.duration = Some(MAX_DURATION + 1);
     let update = PlanUpdate::Task(Crud::Update(patch));
     let update = TenantUpdate {
+        via: plinko::multitenancy::tenant_update::Via::default(),
         time: DateTime::from_timestamp(978307200, 0).unwrap(),
         actor: s.root,
         update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(s.plan, Box::new(update))),

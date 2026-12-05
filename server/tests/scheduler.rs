@@ -107,6 +107,7 @@ impl World {
 
     fn apply(&mut self, update_type: TenantUpdateType) {
         let update = TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: self.root,
             update_type,
@@ -832,6 +833,7 @@ fn workers_that_cannot_be_filled_still_take_new_hours() {
         };
         let update = PlanUpdate::Task(Crud::Update(patch));
         TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: root,
             update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update))),

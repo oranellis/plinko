@@ -5,8 +5,10 @@ server at `/mcp`, signed in with a token, over one catalogue of operations. A pl
 until something other than an agent needs one.
 
 Built so far: tokens, made, listed and revoked in Preferences, which act as their user, reading only
-or changing things; and `/mcp` with `overview`, `read_plan`, `read_spec` and `apply_update`, dry runs
-and all. Changes are recorded under the token's user, not yet with the token itself.
+or changing things; and `/mcp` with reads that outline a plan or a spec by name, tools the size of a
+task that take names, and `apply_update` for anything else, each with dry runs. Every update in the
+log, and every entry of a spec's history, says what made it (`via`): a person, an agent by its
+token's id and name, or the server itself.
 
 ## Connecting an agent
 
@@ -81,8 +83,10 @@ to change.
   MCP describes gives short lived tokens to hosts that support it, with no token to copy.
 - A user sees their tokens, when each was last used, and revokes any at once. An admin sees and
   revokes every token in the tenant.
-- Every change records the token with its user, so the history says "Admin, by the token Release
-  agent", and a spec's history can be read for what an agent did.
+- Every change records the token with its user: each update in the log and each entry of a spec's
+  history has `via`, `Person`, `Agent { token, name }` with the token's name as it was, or `Server`,
+  so what an agent did can be picked out. Nothing shows it yet; the history page could say "Admin,
+  by the token Release agent" and filter on it.
 
 ## The catalogue
 
@@ -116,13 +120,19 @@ so that is where the information goes.
   a page, as plans and their tasks, groups and milestones, specs with levels, groups, requirements
   and links down, events of a spec's lifecycle, edits kept on an event, and milestones tied to
   events. Most mistakes come from not knowing the model, not from not knowing a schema.
-- **Tools the size of a task.** `add_requirement`, `link_requirements`, `tie_milestone_to_event`,
-  `complete_event`, `add_task`, `move_task` and the like, named verb then noun, each description
-  saying when to use it, about twenty to thirty in all; and `apply_update` for anything else.
-- **Names as well as ids.** Wherever an id is taken a name is too: `MIS-1`, `Rover › CDR`,
-  `Collab plan › Design reviewed`. Everything returned gives both. Ids made up or mixed up are the
-  commonest way agents go wrong, and a name that matches more than one thing is refused, listing
-  them.
+- **Tools the size of a task.** Built: `create_plan`, `add_task`, `edit_task`, `add_milestone`,
+  `edit_milestone`, `add_task_group`, `edit_task_group`, `remove_plan_item`, `tie_milestone`,
+  `create_spec`, `add_level`, `add_spec_group`, `add_requirement`, `edit_requirement`,
+  `link_requirements`, `move_spec_items`, `remove_spec_item`, `add_event`, `edit_event`,
+  `sign_off_event` and `complete_event`. Each says when to use it, takes `dry_run`, and makes one
+  or more ordinary updates in order, all or none, so `add_task` can name the task's group,
+  duration, dependencies and workers at once. A spec edit can be kept on an event with `on_event`.
+  `apply_update` stays for anything else.
+- **Names as well as ids.** Wherever an id is taken a name is too: a plan, spec, task, group or
+  event by name, a level by name or prefix, a requirement by key (`MIS-1`) or statement, a person
+  by name or email, compared without case. `read_plan` and `read_spec` give outlines that use the
+  same names, with ids beside them; `full` gives the raw structure. A name that matches nothing
+  lists what there is, and one that matches more than one thing lists their ids.
 - **What can be done next.** Each item returned says what the token may do with it, for example
   `"actions": ["edit", "link", "complete"]`, with the ids filled in, so reading something shows what
   to do with it.
@@ -151,10 +161,12 @@ so that is where the information goes.
 ## Build order
 
 1. Tokens: made, listed and revoked, hashed in the tenant's database, and recorded with every
-   change.
+   change. Built.
 2. `/mcp` taking only tokens, with the instructions, the reads, and `apply_update` with dry runs and
-   errors that teach.
-3. Tools the size of a task, and names in place of ids.
+   errors that teach. Built.
+3. Tools the size of a task, and names in place of ids. Built; next, what each item read can do
+   next, a dry run worded as the history words it, and the history page showing and filtering
+   `via`.
 4. Scopes for tokens, short lived tokens, then OAuth for MCP hosts.
 
 Each step is useful without the next: after the second, an agent can read everything, try any

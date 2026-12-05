@@ -56,6 +56,7 @@ impl Plans {
 
     fn apply(&mut self, update_type: TenantUpdateType) {
         let update = TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: self.root,
             update_type,
@@ -70,6 +71,7 @@ impl Plans {
 
     fn try_update(&mut self, plan: ShortId, update: PlanUpdate) -> bool {
         let update = TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: self.root,
             update_type: TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update))),
@@ -655,6 +657,7 @@ mod ties {
 
     fn event_update(plans: &mut Plans, spec: ShortId, update: EventUpdate) -> Result<(), String> {
         let update = TenantUpdate {
+            via: plinko::multitenancy::tenant_update::Via::default(),
             time: DateTime::from_timestamp(978307200, 0).unwrap(),
             actor: plans.root,
             update_type: TenantUpdateType::Spec(SpecTenantUpdate::Update(

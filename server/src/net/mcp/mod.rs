@@ -2,6 +2,8 @@
 //! with JSON, signed in with an agent's token. Its tools read the tenant as the token's user sees
 //! it, and make or try any update the web page can, through the same checks. See `docs/agents.md`.
 
+mod tools;
+
 // modules {{{
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -11,7 +13,7 @@ use crate::{
     common::{crud::Crud, short_id::ShortId},
     multitenancy::{
         tenant::Tenant,
-        tenant_update::{PlanTenantUpdate, TenantUpdateType},
+        tenant_update::{PlanTenantUpdate, TenantUpdateType, Via},
     },
     net::actor::{AgentOutcome, AgentView, Handle},
     planner::{
@@ -55,9 +57,13 @@ groups on lower levels. A spec has a timeline of events (reviews and baselines, 
 CDR), completed in order; a milestone of a plan can be tied to an event, and is then reached only \
 once the event is completed.
 
-Work like this: call `overview` to find plans and specs, `read_plan` or `read_spec` for their \
-items and ids, then `apply_update` with `dry_run: true` to see what a change would do, and again \
-without it to make it. A refused update says what was wrong and where.";
+Work like this: call `overview` to find plans and specs, then `read_plan` or `read_spec` for \
+their items. Every tool takes names as well as ids: a plan or spec by name, a task by name, a \
+requirement by its key (as SYS-4), a person by name or email. Change things with the tools named \
+for the task (add_task, add_requirement, link_requirements, tie_milestone, ...); each takes \
+`dry_run: true` to say what it would change without changing it. `apply_update` takes any update \
+the web page can send, for anything those tools do not cover. A refused change says what was \
+wrong and where, and changes nothing.";
 // }}}
 
 // Request {{{
@@ -136,7 +142,11 @@ fn initialize(params: &Value) -> Value {
 // tools {{{
 fn tools() -> Value {
     let named = json!({ "type": "string", "description": "Its id, or its name" });
-    json!([
+    let full = json!({
+        "type": "boolean",
+        "description": "Everything the server holds of it, as stored, instead of the outline",
+    });
+    let mut listed: Vec<Value> = serde_json::from_value(json!([
         {
             "name": "overview",
             "title": "Overview",
@@ -148,11 +158,11 @@ fn tools() -> Value {
         {
             "name": "read_plan",
             "title": "Read a plan",
-            "description": "A plan with all its items (tasks, task groups, milestones, buffers, \
-                delays, people, targets), and the dates the server last scheduled for them.",
+            "description": "A plan's tasks, task groups and milestones, each with its id, name, \
+                what it depends on, who works it, and the dates the server scheduled for it.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "plan": named },
+                "properties": { "plan": named, "full": full },
                 "required": ["plan"],
             },
             "annotations": { "readOnlyHint": true },
@@ -160,11 +170,11 @@ fn tools() -> Value {
         {
             "name": "read_spec",
             "title": "Read a spec",
-            "description": "A spec with its levels, groups, requirements, links and the events \
-                of its timeline.",
+            "description": "A spec's levels top down, each with its requirements (key, \
+                statement, state, links down) and groups in order, and the events of its timeline.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "spec": named },
+                "properties": { "spec": named, "full": full },
                 "required": ["spec"],
             },
             "annotations": { "readOnlyHint": true },
@@ -191,7 +201,12 @@ fn tools() -> Value {
             },
             "annotations": { "destructiveHint": true },
         },
-    ])
+    ]))
+    .unwrap_or_default();
+    let apply = listed.pop();
+    listed.extend(tools::TOOLS.iter().map(tools::Tool::listed));
+    listed.extend(apply);
+    Value::Array(listed)
 }
 
 /// What `apply_update` takes, with examples made from the types themselves, so they are right
@@ -258,7 +273,9 @@ fn apply_description() -> String {
     ];
     let mut said = String::from(
         "Makes any update the web page can, checked the same way, or with dry_run tries it on a \
-         copy and says what would change. A refused update says what was wrong and where.\n\n\
+         copy and says what would change. Use the tools named for a task first: this takes ids \
+         only, as read_plan and read_spec give them. A refused update says what was wrong and \
+         where.\n\n\
          The kinds of update are User, UserGroup, Availability, DefaultSchedule, Favourite, \
          Plan, Tag, Rename, SetTimeZone, Spec, SpecFavourite and Descriptor. A plan's are \
          Plan.Update[plan id, {Task|TaskGroup|Milestone|PlanBuffer|PlanDelay|User|Group|Target|\
@@ -282,17 +299,22 @@ async fn call(handle: &Handle, token: TokenUser, params: &Value) -> Result<Value
         .ok_or((-32602, "tools/call needs the tool's name".to_string()))?;
     let input = params.get("arguments").cloned().unwrap_or(json!({}));
     let done = match name {
-        "overview" => read(handle, token, |v| Ok(overview(v))).await,
+        "overview" => read(handle, &token, |v| Ok(overview(v))).await,
         "read_plan" => {
             let asked = text(&input, "plan")?;
-            read(handle, token, |v| read_plan(v, &asked)).await
+            let full = input.get("full").and_then(Value::as_bool) == Some(true);
+            read(handle, &token, |v| read_plan(v, &asked, full)).await
         }
         "read_spec" => {
             let asked = text(&input, "spec")?;
-            read(handle, token, |v| read_spec(v, &asked)).await
+            let full = input.get("full").and_then(Value::as_bool) == Some(true);
+            read(handle, &token, |v| read_spec(v, &asked, full)).await
         }
-        "apply_update" => apply(handle, token, &input).await,
-        name => return Err((-32602, format!("There is no tool {name}"))),
+        "apply_update" => apply(handle, &token, &input).await,
+        name => match tools::find(name) {
+            Some(tool) => change(handle, &token, tool, &input).await,
+            None => return Err((-32602, format!("There is no tool {name}"))),
+        },
     };
     Ok(match done {
         Ok(result) => json!({
@@ -322,7 +344,7 @@ fn pretty(value: &Value) -> String {
 // reads {{{
 async fn read(
     handle: &Handle,
-    token: TokenUser,
+    token: &TokenUser,
     with: impl FnOnce(&AgentView) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let view = handle
@@ -398,9 +420,16 @@ fn find<'a, T>(
     }
 }
 
-fn read_plan(view: &AgentView, asked: &str) -> Result<Value, String> {
+fn read_plan(view: &AgentView, asked: &str, full: bool) -> Result<Value, String> {
     let plans = view.tenant.plans().iter().map(|(id, p)| (id, p, p.name()));
     let (id, plan) = find("plan", plans, asked)?;
+    if !full {
+        return Ok(tools::plan_outline(
+            &view.tenant,
+            view.schedule.as_deref(),
+            *id,
+        ));
+    }
     let schedule = view
         .schedule
         .as_ref()
@@ -414,19 +443,58 @@ fn read_plan(view: &AgentView, asked: &str) -> Result<Value, String> {
     }))
 }
 
-fn read_spec(view: &AgentView, asked: &str) -> Result<Value, String> {
+fn read_spec(view: &AgentView, asked: &str, full: bool) -> Result<Value, String> {
     let specs = view.tenant.specs().iter().map(|(id, s)| (id, s, s.name()));
     let (id, spec) = find("spec", specs, asked)?;
+    if !full {
+        return Ok(tools::spec_outline(&view.tenant, *id));
+    }
     Ok(json!({ "id": id.to_string(), "spec": to_json(spec) }))
 }
 // }}}
 
 // apply {{{
-async fn apply(handle: &Handle, token: TokenUser, input: &Value) -> Result<Value, String> {
+fn via(token: &TokenUser) -> Via {
+    Via::Agent {
+        token: token.token,
+        name: token.name.clone(),
+    }
+}
+
+fn dry_run(input: &Value, token: &TokenUser) -> Result<bool, String> {
     let dry_run = input
         .get("dry_run")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if !dry_run && !token.writes {
+        return Err(
+            "This token only reads: try the change with dry_run, or make a token that writes"
+                .to_string(),
+        );
+    }
+    Ok(dry_run)
+}
+
+/// A tool the size of a task: its updates, made in order, all or none, or tried
+async fn change(
+    handle: &Handle,
+    token: &TokenUser,
+    tool: &tools::Tool,
+    input: &Value,
+) -> Result<Value, String> {
+    let dry_run = dry_run(input, token)?;
+    let view = handle
+        .agent_read(token.user)
+        .await
+        .ok_or("The token's user is gone")?;
+    let updates = tool.build(&view.tenant, input)?;
+    let outcome = handle
+        .agent_update(token.user, via(token), updates, dry_run)
+        .await?;
+    Ok(outcome_json(&outcome, dry_run))
+}
+
+async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Value, String> {
     let raw = input
         .get("update")
         .ok_or("apply_update needs an update, as in its examples")?;
@@ -438,13 +506,10 @@ async fn apply(handle: &Handle, token: TokenUser, input: &Value) -> Result<Value
             e.inner()
         )
     })?;
-    if !dry_run && !token.writes {
-        return Err(
-            "This token only reads: try the update with dry_run, or make a token that writes"
-                .to_string(),
-        );
-    }
-    let outcome = handle.agent_update(token.user, update, dry_run).await?;
+    let dry_run = dry_run(input, token)?;
+    let outcome = handle
+        .agent_update(token.user, via(token), vec![update], dry_run)
+        .await?;
     Ok(outcome_json(&outcome, dry_run))
 }
 
@@ -458,10 +523,22 @@ fn outcome_json(outcome: &AgentOutcome, dry_run: bool) -> Value {
         &mut changes,
         &mut more,
     );
-    let created = outcome.created.map(|c| match c {
-        Created::Plan(id) => json!({ "plan": id.to_string() }),
-        Created::Item(id) => json!({ "item": id }),
-    });
+    let created: Vec<Value> = outcome
+        .created
+        .iter()
+        .flatten()
+        .map(|c| match c {
+            Created::Plan(id) => json!({ "plan": id.to_string() }),
+            Created::Item(id) => json!({ "item": id }),
+        })
+        .collect();
+    let made_any = !created.is_empty();
+    // one thing made reads as itself, more as a list in the order made
+    let created = match created.len() {
+        0 => None,
+        1 => created.into_iter().next(),
+        _ => Some(Value::Array(created)),
+    };
     let mut said = Map::new();
     said.insert("dry_run".into(), json!(dry_run));
     said.insert(
@@ -485,7 +562,7 @@ fn outcome_json(outcome: &AgentOutcome, dry_run: bool) -> Value {
     if more > 0 {
         said.insert("more_changes".into(), json!(more));
     }
-    if dry_run && outcome.created.is_some() {
+    if dry_run && made_any {
         said.insert(
             "note".into(),
             json!("Something new gets its id when it is made, not this one"),

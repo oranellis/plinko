@@ -92,6 +92,7 @@ fn user_schedules_are_derived_from_assignments_across_plans() {
 // update {{{
 fn update(actor: Uuid, update_type: TenantUpdateType) -> TenantUpdate {
     TenantUpdate {
+        via: plinko::multitenancy::tenant_update::Via::default(),
         time: DateTime::from_timestamp(978307200, 0).unwrap(),
         actor,
         update_type,

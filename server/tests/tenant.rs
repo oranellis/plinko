@@ -45,6 +45,7 @@ fn new_tenant() -> (Tenant, Uuid) {
 
 fn apply(tenant: &mut Tenant, actor: Uuid, update_type: TenantUpdateType) -> PlinkoResult<()> {
     tenant.apply_update(TenantUpdate {
+        via: plinko::multitenancy::tenant_update::Via::default(),
         time: DateTime::from_timestamp(978307200, 0).expect("time should be fine"),
         actor,
         update_type,

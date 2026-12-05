@@ -730,6 +730,7 @@ impl Tenant {
         update_type.assign_ids();
         self.fill_defaults_from(schedule, &mut update_type);
         TenantUpdate {
+            via: crate::multitenancy::tenant_update::Via::default(),
             time,
             actor,
             update_type,

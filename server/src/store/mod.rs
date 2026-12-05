@@ -201,7 +201,7 @@ impl Store {
         let bytes = codec::encode(&update)?;
         let new_day = matches!(update.update_type, TenantUpdateType::SetToday(_));
         let seq = seq + 1;
-        let (time, actor) = (update.time, update.actor);
+        let (time, actor, via) = (update.time, update.actor, update.via.clone());
         let touched: Vec<(ShortId, Option<Spec>)> = tenant
             .specs_touched(&update.update_type)
             .into_iter()
@@ -226,6 +226,7 @@ impl Store {
                     seq,
                     time,
                     actor,
+                    via: via.clone(),
                     spec: *id,
                     changes,
                 };
