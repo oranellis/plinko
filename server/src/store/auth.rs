@@ -1,5 +1,5 @@
-//! Password hashes and sessions, kept apart from the tenant so no secret reaches an update, a
-//! snapshot or a client.
+//! Password hashes, sessions and agents' tokens, kept apart from the tenant so no secret reaches
+//! an update, a snapshot or a client.
 
 // modules {{{
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,13 +14,23 @@ use uuid::Uuid;
 
 use crate::{
     common::error::{PlinkoError, PlinkoResult},
+    protocol::TokenInfo,
     store::Store,
 };
 // }}}
 
 // constants {{{
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// What every agent's token starts with, so one is known for what it is wherever it turns up
+pub const TOKEN_PREFIX: &str = "plinko_";
 // }}}
+
+/// Who a token acts for, and whether it may change anything
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenUser {
+    pub user: Uuid,
+    pub writes: bool,
+}
 
 // helpers {{{
 fn now() -> i64 {
@@ -111,6 +121,109 @@ impl Store {
     pub fn end_sessions_of(&self, user: Uuid) -> PlinkoResult<()> {
         self.db().execute(
             "DELETE FROM sessions WHERE user_id = ?1",
+            params![user.as_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    /// The only time the token is known, as just its hash is stored
+    pub fn make_token(
+        &self,
+        user: Uuid,
+        name: &str,
+        lifetime: Option<Duration>,
+        writes: bool,
+    ) -> PlinkoResult<(String, TokenInfo)> {
+        let token = format!(
+            "{TOKEN_PREFIX}{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        );
+        let created = now();
+        let expires = lifetime.map(|l| created + i64::try_from(l.as_secs()).unwrap_or(i64::MAX));
+        let info = TokenInfo {
+            id: Uuid::new_v4(),
+            name: name.trim().to_string(),
+            created,
+            expires,
+            last_used: None,
+            writes,
+        };
+        self.db().execute(
+            "INSERT INTO agent_tokens (id, token_hash, user_id, name, created, expires, writes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                info.id.as_bytes().to_vec(),
+                token_hash(&token),
+                user.as_bytes().to_vec(),
+                info.name,
+                created,
+                expires,
+                writes
+            ],
+        )?;
+        Ok((token, info))
+    }
+
+    /// The user's tokens, newest first, those expired left out
+    pub fn tokens_of(&self, user: Uuid) -> PlinkoResult<Vec<TokenInfo>> {
+        let db = self.db();
+        let mut query = db.prepare(
+            "SELECT id, name, created, expires, last_used, writes FROM agent_tokens
+             WHERE user_id = ?1 AND (expires IS NULL OR expires > ?2) ORDER BY created DESC",
+        )?;
+        let rows = query.query_map(params![user.as_bytes().to_vec(), now()], |row| {
+            let id: Vec<u8> = row.get(0)?;
+            Ok(TokenInfo {
+                id: Uuid::from_slice(&id).unwrap_or_default(),
+                name: row.get(1)?,
+                created: row.get(2)?,
+                expires: row.get(3)?,
+                last_used: row.get(4)?,
+                writes: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the user had the token, which is gone at once either way
+    pub fn revoke_token(&self, user: Uuid, id: Uuid) -> PlinkoResult<bool> {
+        let gone = self.db().execute(
+            "DELETE FROM agent_tokens WHERE id = ?1 AND user_id = ?2",
+            params![id.as_bytes().to_vec(), user.as_bytes().to_vec()],
+        )?;
+        Ok(gone > 0)
+    }
+
+    /// Who an unexpired token acts for, noting that it was used
+    pub fn token_user(&self, token: &str) -> PlinkoResult<Option<TokenUser>> {
+        if !token.starts_with(TOKEN_PREFIX) {
+            return Ok(None);
+        }
+        let db = self.db();
+        let found: Option<(Vec<u8>, bool)> = db
+            .query_row(
+                "SELECT user_id, writes FROM agent_tokens
+                 WHERE token_hash = ?1 AND (expires IS NULL OR expires > ?2)",
+                params![token_hash(token), now()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((user, writes)) = found else {
+            return Ok(None);
+        };
+        db.execute(
+            "UPDATE agent_tokens SET last_used = ?1 WHERE token_hash = ?2",
+            params![now(), token_hash(token)],
+        )?;
+        Ok(Uuid::from_slice(&user)
+            .ok()
+            .map(|user| TokenUser { user, writes }))
+    }
+
+    pub fn end_tokens_of(&self, user: Uuid) -> PlinkoResult<()> {
+        self.db().execute(
+            "DELETE FROM agent_tokens WHERE user_id = ?1",
             params![user.as_bytes().to_vec()],
         )?;
         Ok(())

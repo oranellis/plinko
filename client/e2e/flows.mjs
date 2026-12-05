@@ -209,6 +209,25 @@ await k.keyboard.press("n"); await sleep(200);
 const inName = await k.evaluate(() => document.activeElement.matches(".field input"));
 await k.keyboard.press("Escape"); await sleep(200);
 expect(inName && await k.evaluate(() => document.activeElement === document.body), "n goes into the display name, and escape back out");
+// a token for an agent is made in preferences, shown once, signs in to /mcp alone, and is revoked
+await k.keyboard.press("t"); await sleep(150); await k.keyboard.type("Test agent");
+await k.evaluate(() => [...document.querySelectorAll(".tokens button")].find((b) => b.textContent === "Make Token").click());
+await k.waitForSelector(".tokens .newtoken"); await sleep(300);
+const agentToken = await k.evaluate(() => document.querySelector(".tokens .newtoken .tokentext").textContent);
+expect(/^plinko_[0-9a-f]{64}$/.test(agentToken) && /Test agent.*Reads and tries.*never used/s.test(await k.evaluate(() => document.querySelector(".tokens .tokenlist").innerText)), "a token for an agent is made, shown once, and listed as reading only");
+const mcp = async (method, params, token = agentToken) => {
+  const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  return { status: response.status, body: response.status === 200 ? await response.json() : null };
+};
+{
+  const listed = await mcp("tools/list", {});
+  const overview = await mcp("tools/call", { name: "overview", arguments: {} });
+  expect(listed.status === 200 && listed.body.result.tools.some((t) => t.name === "apply_update") && overview.body.result.structuredContent.plans.some((p) => p.name === "Collab plan"), "the token signs an agent in to /mcp, which sees the plans its user does");
+}
+await k.reload(); await k.waitForSelector(".tokens .tokenlist li strong"); await sleep(300);
+expect(/last used/.test(await k.evaluate(() => document.querySelector(".tokens .tokenlist").innerText)), "the token says when it was last used");
+await k.evaluate(() => [...document.querySelectorAll(".tokens .tokenlist button")].find((b) => b.textContent === "Revoke").click()); await sleep(500);
+expect((await mcp("ping", {})).status === 401 && /No tokens yet/.test(await k.evaluate(() => document.querySelector(".tokens .tokenlist").innerText)), "a revoked token signs in no more");
 // the plans find one by name
 await k.goto(`${base}/#/plans`); await sleep(500); await k.keyboard.press("p"); await sleep(300);
 await k.keyboard.press("/"); await k.keyboard.type("collab"); await k.keyboard.press("Enter"); await sleep(600);

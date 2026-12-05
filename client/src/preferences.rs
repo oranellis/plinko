@@ -1,10 +1,11 @@
-//! The signed-in person's name, password and date display.
+//! The signed-in person's name, password, date display, and tokens for agents.
 
 // modules {{{
 use leptos::{prelude::*, task::spawn_local};
 use plinko::{
     common::crud::Crud,
     multitenancy::{tenant_update::TenantUpdateType, user::TenantLoginUserPatch},
+    protocol::{MadeToken, NewToken, TokenInfo},
 };
 
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
     keyscope::{Table, marked},
     nav::{Availability, Route},
     popup::{Popup, use_open_popup},
-    ui::{Back, Field, KeyLabel, Select, Text, use_sync},
+    ui::{Back, Field, KeyLabel, Select, Text, Toggle, use_sync},
 };
 // }}}
 
@@ -27,6 +28,7 @@ pub static PREFERENCES_KEYS: Table = Table {
         marked(&["f"], "Choose how dates show"),
         marked(&["w"], "Choose the day weeks start on"),
         marked(&["a"], "Edit your availability"),
+        marked(&["t"], "Type the name of a new token for an agent"),
     ],
     parent: None,
     leave: None,
@@ -44,6 +46,7 @@ pub fn Preferences() -> impl IntoView {
             <Profile />
             <Password />
             <Display />
+            <Tokens />
         </div>
     }
 }
@@ -184,6 +187,144 @@ fn Display() -> impl IntoView {
                 />
             </Field>
             <button type="button" class="quiet" data-key="a" on:click=move |_| open_popup.run(Popup::Hours(Availability::User(me)))><KeyLabel text="Edit my availability" key='a' /></button>
+        </section>
+    }
+}
+// }}}
+
+// Tokens {{{
+/// How long a new token lasts, in days, `None` until revoked
+const LIFETIMES: [(&str, Option<u32>); 4] = [
+    ("30 days", Some(30)),
+    ("90 days", Some(90)),
+    ("1 year", Some(365)),
+    ("Until revoked", None),
+];
+
+/// Tokens agents sign in to `/mcp` with: made, shown once, listed with when each was last used,
+/// and revoked
+#[component]
+fn Tokens() -> impl IntoView {
+    let tokens = RwSignal::new(Vec::<TokenInfo>::new());
+    let problem = RwSignal::new(None::<String>);
+    let made = RwSignal::new(None::<MadeToken>);
+    let name = RwSignal::new(String::new());
+    let lifetime = RwSignal::new(LIFETIMES[1].0.to_string());
+    let writes = RwSignal::new(false);
+    let refresh = move || {
+        spawn_local(async move {
+            match api::tokens().await {
+                Ok(all) => tokens.set(all),
+                Err(why) => problem.set(Some(why)),
+            }
+        });
+    };
+    refresh();
+    let make = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let days = LIFETIMES
+            .iter()
+            .find(|(label, _)| *label == lifetime.get_untracked())
+            .and_then(|(_, days)| *days);
+        let new = NewToken {
+            name: name.get_untracked(),
+            days,
+            writes: writes.get_untracked(),
+        };
+        spawn_local(async move {
+            match api::make_token(&new).await {
+                Ok(token) => {
+                    problem.set(None);
+                    name.set(String::new());
+                    made.set(Some(token));
+                    refresh();
+                }
+                Err(why) => problem.set(Some(why)),
+            }
+        });
+    };
+    let revoke = move |id: uuid::Uuid| {
+        spawn_local(async move {
+            if let Err(why) = api::revoke_token(id).await {
+                problem.set(Some(why));
+            }
+            if made.with_untracked(|m| m.as_ref().is_some_and(|m| m.info.id == id)) {
+                made.set(None);
+            }
+            refresh();
+        });
+    };
+    let origin = web_sys::window()
+        .and_then(|w| w.location().origin().ok())
+        .unwrap_or_default();
+    view! {
+        <section class="tokens">
+            <h2>"Tokens for Agents"</h2>
+            <p class="small">
+                "An AI agent, such as Claude Code, works in Plinko through its MCP server, signed in "
+                "with one of these. It acts as you, sees what you see, and can try any change as a dry "
+                "run; only a token that can change things makes them."
+            </p>
+            <form class="form" on:submit=make>
+                <Field label="Token Name" key='T'>
+                    <Text value=name on_input=Callback::new(move |v| name.set(v)) placeholder="What uses it, as Release agent" />
+                </Field>
+                <Field label="Lasts">
+                    <Select
+                        value=lifetime
+                        options=Signal::stored(LIFETIMES.iter().map(|(l, _)| (l.to_string(), l.to_string())).collect())
+                        on_change=Callback::new(move |v| lifetime.set(v))
+                    />
+                </Field>
+                <div class="field">
+                    <span>"Can Change Things"</span>
+                    <Toggle on=writes on_change=Callback::new(move |on| writes.set(on)) label="Can change things, not only read and try" />
+                </div>
+                <button type="submit" class="primary">"Make Token"</button>
+            </form>
+            {move || problem.get().map(|why| view! { <p class="error">{why}</p> })}
+            {move || made.get().map(|m| {
+                let command = format!(
+                    "claude mcp add --transport http plinko {origin}/mcp --header \"Authorization: Bearer {}\"",
+                    m.token
+                );
+                view! {
+                    <div class="newtoken">
+                        <p><strong>{format!("{} is made.", m.info.name)}</strong>" Copy it now: it is not shown again."</p>
+                        <code class="tokentext">{m.token.clone()}</code>
+                        <p class="small">"To use it in Claude Code:"</p>
+                        <code class="tokentext">{command}</code>
+                        <button type="button" class="quiet" on:click=move |_| made.set(None)>"Done"</button>
+                    </div>
+                }
+            })}
+            <ul class="tokenlist">
+                <For each=move || tokens.get() key=|t| t.clone() children=move |t| {
+                    let id = t.id;
+                    let when = |seconds: Option<i64>| {
+                        seconds
+                            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+                            .map(|d| crate::format::day(d.date_naive()))
+                    };
+                    let facts = [
+                        Some(if t.writes { "Changes things".to_string() } else { "Reads and tries".to_string() }),
+                        when(Some(t.created)).map(|d| format!("made {d}")),
+                        Some(match when(t.expires) { Some(d) => format!("expires {d}"), None => "never expires".to_string() }),
+                        Some(match when(t.last_used) { Some(d) => format!("last used {d}"), None => "never used".to_string() }),
+                    ];
+                    let facts: Vec<String> = facts.into_iter().flatten().collect();
+                    view! {
+                        <li>
+                            <strong>{t.name.clone()}</strong>
+                            <span class="small">{facts.join(", ")}</span>
+                            <button type="button" class="quiet danger" on:click=move |_| revoke(id)>"Revoke"</button>
+                        </li>
+                    }
+                } />
+                <Show when=move || tokens.with(Vec::is_empty)>
+                    <li class="small">"No tokens yet"</li>
+                </Show>
+            </ul>
         </section>
     }
 }

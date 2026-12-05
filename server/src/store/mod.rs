@@ -76,6 +76,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS credentials (user_id BLOB PRIMARY KEY, hash TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash BLOB PRIMARY KEY, user_id BLOB NOT NULL, expires INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS agent_tokens (
+                 id BLOB PRIMARY KEY, token_hash BLOB NOT NULL UNIQUE, user_id BLOB NOT NULL,
+                 name TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER,
+                 last_used INTEGER, writes INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS spec_history (
                  id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, spec TEXT NOT NULL,
                  version INTEGER NOT NULL, entry BLOB NOT NULL, hash BLOB NOT NULL);

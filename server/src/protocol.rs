@@ -113,6 +113,38 @@ pub enum Created {
 }
 // }}}
 
+// agent tokens {{{
+/// A token an agent signs in to `/mcp` with, as its owner sees it: never the token itself, which
+/// is shown once, when it is made
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TokenInfo {
+    pub id: Uuid,
+    pub name: String,
+    /// Seconds since the epoch
+    pub created: i64,
+    pub expires: Option<i64>,
+    pub last_used: Option<i64>,
+    /// Whether it may change anything, or only read and try changes as dry runs
+    pub writes: bool,
+}
+
+/// Asks for a token
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NewToken {
+    pub name: String,
+    /// Lasts this many days, or until revoked if `None`
+    pub days: Option<u32>,
+    pub writes: bool,
+}
+
+/// A token just made: the only time `token` is known
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MadeToken {
+    pub token: String,
+    pub info: TokenInfo,
+}
+// }}}
+
 // impl Resume {{{
 impl Resume {
     pub fn query(&self) -> String {

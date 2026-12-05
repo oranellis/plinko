@@ -1,4 +1,5 @@
-//! HTTP: logging in and out, passwords, the WebSocket, and the client's files.
+//! HTTP: logging in and out, passwords, agents' tokens, the WebSocket, MCP for agents, and the
+//! client's files.
 
 // modules {{{
 use std::{path::PathBuf, sync::Arc};
@@ -6,12 +7,12 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{
     Json, Router,
     extract::{
-        Query, State, WebSocketUpgrade,
+        Path, Query, State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -21,8 +22,11 @@ use uuid::Uuid;
 
 use crate::{
     codec,
-    net::actor::{self, Command, Handle},
-    protocol::{BUILD, ClientMessage, OUTDATED, Profile, Resume},
+    net::{
+        actor::{self, Command, Handle},
+        mcp,
+    },
+    protocol::{BUILD, ClientMessage, MadeToken, NewToken, OUTDATED, Profile, Resume},
     store::{Store, auth::SESSION_LIFETIME},
 };
 // }}}
@@ -35,6 +39,9 @@ const MIN_PASSWORD_LENGTH: usize = 8;
 const MAX_MESSAGE: usize = 1 << 20;
 /// Each hash takes tens of megabytes, so only this many at once
 const HASHES_AT_ONCE: usize = 4;
+const LONGEST_TOKEN_NAME: usize = 100;
+/// Ten years, past which a token might as well never expire
+const MOST_TOKEN_DAYS: u32 = 3650;
 // }}}
 
 #[derive(Clone)]
@@ -83,6 +90,9 @@ pub fn router(handle: Handle, files: Option<PathBuf>, secure_cookies: bool) -> R
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/password", post(password))
+        .route("/api/tokens", get(tokens).post(make_token))
+        .route("/api/tokens/{id}", delete(revoke_token))
+        .route("/mcp", post(mcp_post).get(no_stream).delete(no_stream))
         .route("/ws", get(socket))
         .with_state(state);
     match files {
@@ -271,6 +281,122 @@ async fn password(
     let _ = state.handle.commands.send(renewed);
     let cookie = session_cookie(&state, &fresh, SESSION_LIFETIME.as_secs());
     ([cookie], StatusCode::NO_CONTENT).into_response()
+}
+// }}}
+
+// tokens {{{
+/// The signed-in user's tokens for agents
+async fn tokens(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(user) = user_of(&state, &headers).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match blocking(&state.handle.store, move |s| s.tokens_of(user)).await {
+        Some(tokens) => Json(tokens).into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn make_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(new): Json<NewToken>,
+) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(user) = user_of(&state, &headers).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let name = new.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > LONGEST_TOKEN_NAME {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a token needs a name, of up to 100 characters",
+        )
+            .into_response();
+    }
+    let days = new.days.map(|d| d.clamp(1, MOST_TOKEN_DAYS));
+    let lifetime = days.map(|d| std::time::Duration::from_secs(u64::from(d) * 24 * 60 * 60));
+    let made = blocking(&state.handle.store, move |s| {
+        s.make_token(user, &name, lifetime, new.writes)
+    })
+    .await;
+    match made {
+        Some((token, info)) => Json(MadeToken { token, info }).into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn revoke_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(user) = user_of(&state, &headers).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match blocking(&state.handle.store, move |s| s.revoke_token(user, id)).await {
+        Some(true) => StatusCode::NO_CONTENT.into_response(),
+        Some(false) => StatusCode::NOT_FOUND.into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+// }}}
+
+// mcp {{{
+/// An agent's message, signed in with its token alone: a session's cookie is no use here, and a
+/// token is no use anywhere else. A page of another origin is refused, against DNS rebinding.
+async fn mcp_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|v| v.trim().to_string());
+    let token = match bearer {
+        Some(bearer) => blocking(&state.handle.store, move |s| s.token_user(&bearer))
+            .await
+            .flatten(),
+        None => None,
+    };
+    let Some(token) = token else {
+        let challenge = (
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer realm=\"plinko\""),
+        );
+        let why = "An agent signs in with a token made in Preferences, sent as \
+            Authorization: Bearer <token>";
+        return (StatusCode::UNAUTHORIZED, [challenge], why).into_response();
+    };
+    let message: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(message) => message,
+        Err(e) => {
+            let refused = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": format!("That is not JSON: {e}") },
+            });
+            return (StatusCode::BAD_REQUEST, Json(refused)).into_response();
+        }
+    };
+    match mcp::handle(&state.handle, token, &message).await {
+        Some(answer) => Json(answer).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+/// Nothing is pushed to agents, so there is no stream to open, and no session to end
+async fn no_stream() -> Response {
+    StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 // }}}
 

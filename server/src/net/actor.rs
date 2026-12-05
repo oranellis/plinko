@@ -64,6 +64,18 @@ pub enum Command {
         request: u32,
         spec: ShortId,
     },
+    /// An agent's read: the tenant as `user` sees it, with its schedule. `None` for no such user.
+    AgentRead {
+        user: Uuid,
+        reply: oneshot::Sender<Option<AgentView>>,
+    },
+    /// An agent's update, made, or only tried on a copy of the tenant for a dry run
+    AgentUpdate {
+        user: Uuid,
+        update: TenantUpdateType,
+        dry_run: bool,
+        reply: oneshot::Sender<Result<AgentOutcome, String>>,
+    },
     UserByEmail {
         email: String,
         reply: oneshot::Sender<Option<Uuid>>,
@@ -86,6 +98,24 @@ pub enum Command {
 // Command supporting types {{{
 pub type Subscriber = u64;
 
+/// The tenant as an agent's user sees it
+pub struct AgentView {
+    pub seq: u64,
+    pub tenant: Box<Tenant>,
+    /// As of the last schedule worked out, which trails the tenant while one is being worked out
+    pub schedule: Option<Box<TenantVolatileState>>,
+}
+
+/// What an agent's update did, or would do: the tenant as its user sees it before and after
+pub struct AgentOutcome {
+    /// `None` for a dry run, which commits nothing
+    pub seq: Option<u64>,
+    /// Made by a dry run, its id is not the one a real update would give it
+    pub created: Option<Created>,
+    pub before: Box<Tenant>,
+    pub after: Box<Tenant>,
+}
+
 #[derive(Clone)]
 pub struct Handle {
     pub commands: mpsc::UnboundedSender<Command>,
@@ -106,6 +136,32 @@ impl Handle {
         let (reply, answer) = oneshot::channel();
         self.commands.send(Command::Profile { user, reply }).ok()?;
         answer.await.ok()?
+    }
+
+    pub async fn agent_read(&self, user: Uuid) -> Option<AgentView> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::AgentRead { user, reply })
+            .ok()?;
+        answer.await.ok()?
+    }
+
+    pub async fn agent_update(
+        &self,
+        user: Uuid,
+        update: TenantUpdateType,
+        dry_run: bool,
+    ) -> Result<AgentOutcome, String> {
+        let (reply, answer) = oneshot::channel();
+        let command = Command::AgentUpdate {
+            user,
+            update,
+            dry_run,
+            reply,
+        };
+        let gone = || "The server is stopping".to_string();
+        self.commands.send(command).map_err(|_| gone())?;
+        answer.await.map_err(|_| gone())?
     }
 
     pub async fn subscribe(
@@ -244,6 +300,17 @@ impl Actor {
                     request,
                     spec,
                 } => self.history(subscriber, request, spec),
+                Command::AgentRead { user, reply } => {
+                    let _ = reply.send(self.agent_read(user));
+                }
+                Command::AgentUpdate {
+                    user,
+                    update,
+                    dry_run,
+                    reply,
+                } => {
+                    let _ = reply.send(self.agent_update(user, update, dry_run));
+                }
                 Command::UserByEmail { email, reply } => {
                     let mut users = self.tenant.users().values();
                     let found = users.find(|u| u.has_email(&email));
@@ -380,33 +447,12 @@ impl Actor {
         let Some(connection) = self.connections.get(&subscriber) else {
             return;
         };
-        if matches!(update_type, TenantUpdateType::SetToday(_)) {
-            let error = "The date is always today".to_string();
-            connection.send(ServerMessage::Rejected { request, error });
-            return;
-        }
-        // only the server knows the zones, so it checks them before they are logged
-        let zone = match &update_type {
-            TenantUpdateType::SetTimeZone(zone) => Some(zone.clone()),
-            _ => None,
-        };
-        if let Some(Some(zone)) = &zone
-            && zone.parse::<chrono_tz::Tz>().is_err()
-        {
-            let error = format!("{zone} is not a time zone");
-            connection.send(ServerMessage::Rejected { request, error });
-            return;
-        }
         let user = connection.user;
-        let mut update_type = update_type;
-        // a completed event records the head of the history as it was, which only the store
-        // knows, in the update that goes in the log
-        if let TenantUpdateType::Spec(SpecTenantUpdate::Update(_, update)) = &mut update_type
-            && let SpecUpdate::Event(EventUpdate::Complete { head, .. }) = &mut **update
+        let zone = matches!(update_type, TenantUpdateType::SetTimeZone(_));
+        let answer = match self
+            .prepare(update_type)
+            .and_then(|update_type| self.apply(user, update_type))
         {
-            *head = self.store.history_head().unwrap_or_default();
-        }
-        let answer = match self.apply(user, update_type) {
             Ok((seq, created)) => ServerMessage::Ack {
                 request,
                 seq,
@@ -415,13 +461,93 @@ impl Actor {
             Err(error) => ServerMessage::Rejected { request, error },
         };
         // a new zone can make it another day there already
-        if zone.is_some() {
+        if zone {
             self.tick();
         }
         // gone if the update removed its own user
         if let Some(connection) = self.connections.get(&subscriber) {
             connection.send(answer);
         }
+    }
+
+    /// The checks only the server can make before an update is applied, whoever sent it, and
+    /// what only it fills in
+    fn prepare(&self, update_type: TenantUpdateType) -> Result<TenantUpdateType, String> {
+        if matches!(update_type, TenantUpdateType::SetToday(_)) {
+            return Err("The date is always today".to_string());
+        }
+        // only the server knows the zones, so it checks them before they are logged
+        if let TenantUpdateType::SetTimeZone(Some(zone)) = &update_type
+            && zone.parse::<chrono_tz::Tz>().is_err()
+        {
+            return Err(format!("{zone} is not a time zone"));
+        }
+        let mut update_type = update_type;
+        // a completed event records the head of the history as it was, which only the store
+        // knows, in the update that goes in the log
+        if let TenantUpdateType::Spec(SpecTenantUpdate::Update(_, update)) = &mut update_type
+            && let SpecUpdate::Event(EventUpdate::Complete { head, .. }) = &mut **update
+        {
+            *head = self.store.history_head().unwrap_or_default();
+        }
+        Ok(update_type)
+    }
+
+    fn agent_read(&self, user: Uuid) -> Option<AgentView> {
+        self.tenant.users().get(&user)?;
+        let schedule = self.schedule.as_ref().map(|(_, schedule)| {
+            let visible = self.tenant.visible_plans(&user);
+            Box::new(schedule.visible_to(&visible))
+        });
+        Some(AgentView {
+            seq: self.seq,
+            tenant: Box::new(self.tenant.visible_to(&user)),
+            schedule,
+        })
+    }
+
+    /// As a client's update, checked the same way. A dry run applies it, and whatever it makes
+    /// redundant, to a copy of the tenant, and commits nothing.
+    fn agent_update(
+        &mut self,
+        user: Uuid,
+        update_type: TenantUpdateType,
+        dry_run: bool,
+    ) -> Result<AgentOutcome, String> {
+        if !self.tenant.users().contains_key(&user) {
+            return Err("The token's user is gone".to_string());
+        }
+        let zone = matches!(update_type, TenantUpdateType::SetTimeZone(_));
+        let update_type = self.prepare(update_type)?;
+        let before = Box::new(self.tenant.visible_to(&user));
+        if dry_run {
+            let mut copy = self.tenant.clone();
+            let last = self.schedule.as_ref().map(|(_, s)| s);
+            let staged = copy.stage_from(last, Utc::now(), user, update_type);
+            let created = Created::by(&staged.update_type);
+            let kind = staged.update_type.clone();
+            copy.apply_update(staged).map_err(|e| e.to_string())?;
+            for extra in copy.simplifications(&kind) {
+                let staged = copy.stage_from(last, Utc::now(), user, extra);
+                copy.apply_update(staged).map_err(|e| e.to_string())?;
+            }
+            return Ok(AgentOutcome {
+                seq: None,
+                created,
+                before,
+                after: Box::new(copy.visible_to(&user)),
+            });
+        }
+        let (seq, created) = self.apply(user, update_type)?;
+        if zone {
+            self.tick();
+        }
+        Ok(AgentOutcome {
+            seq: Some(seq),
+            created,
+            before,
+            after: Box::new(self.tenant.visible_to(&user)),
+        })
     }
 
     fn apply(
@@ -446,6 +572,9 @@ impl Actor {
         if let TenantUpdateType::User(Crud::Remove(removed)) = copy.update_type {
             if let Err(error) = self.store.end_sessions_of(removed) {
                 eprintln!("the sessions of a removed user did not end: {error}");
+            }
+            if let Err(error) = self.store.end_tokens_of(removed) {
+                eprintln!("the tokens of a removed user were not revoked: {error}");
             }
             self.connections.retain(|_, c| c.user != removed);
         }

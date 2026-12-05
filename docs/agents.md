@@ -4,6 +4,23 @@ Decisions for letting AI agents work in a tenant directly, instead of through th
 server at `/mcp`, signed in with a token, over one catalogue of operations. A plain HTTP API waits
 until something other than an agent needs one.
 
+Built so far: tokens, made, listed and revoked in Preferences, which act as their user, reading only
+or changing things; and `/mcp` with `overview`, `read_plan`, `read_spec` and `apply_update`, dry runs
+and all. Changes are recorded under the token's user, not yet with the token itself.
+
+## Connecting an agent
+
+Make a token in Preferences, under Tokens for Agents. It is shown once, with the command that adds
+it to Claude Code:
+
+```
+claude mcp add --transport http plinko https://plinko.example.com/mcp \
+    --header "Authorization: Bearer plinko_…"
+```
+
+Other hosts take the same URL and header. A token that only reads can still try any change as a
+dry run.
+
 ## How an MCP server works
 
 The Model Context Protocol is how an agent's host, such as Claude Code, Claude Desktop or an IDE,

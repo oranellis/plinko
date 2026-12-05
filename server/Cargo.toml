@@ -13,7 +13,7 @@ default = ["server"]
 # what only the server needs, the client builds without it
 server = [
     "dep:argon2", "dep:axum", "dep:chrono-tz", "dep:futures-util", "dep:rusqlite",
-    "dep:serde_json", "dep:sha2", "dep:tokio", "dep:tower-http",
+    "dep:serde_json", "dep:serde_path_to_error", "dep:sha2", "dep:tokio", "dep:tower-http",
 ]
 
 [dependencies]
@@ -22,6 +22,7 @@ chrono-tz = { version = "0.10", optional = true }
 axum = { version = "0.8", features = ["ws"], optional = true }
 futures-util = { version = "0.3", optional = true }
 serde_json = { version = "1", optional = true }
+serde_path_to_error = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 tower-http = { version = "0.6", features = ["fs"], optional = true }
 rusqlite = { version = "0.37", features = ["bundled"], optional = true }
