@@ -1,8 +1,8 @@
 # Agents
 
-Decisions for letting AI agents work in a tenant directly, instead of through the web page: a
-connection of their own, signed in with a token, an HTTP API under `/api/unstable/`, and an MCP
-server over it. Nothing here is built yet.
+Decisions for letting AI agents work in a tenant directly, instead of through the web page: an MCP
+server at `/mcp`, signed in with a token, over one catalogue of operations. A plain HTTP API waits
+until something other than an agent needs one.
 
 ## How an MCP server works
 
@@ -45,15 +45,13 @@ to change.
 
 ## The connection
 
-- Agents have routes of their own: `/api/unstable/` for HTTP and `/mcp` for MCP. These take only a
-  bearer token, `Authorization: Bearer <token>`, and refuse the session cookie; the web page's
-  routes and its socket refuse tokens. A token taken from an agent cannot drive a browser, and a
-  browser's session cannot drive an agent.
-- `unstable` says the API changes with the app, as the internal types it is generated from do. A
-  stable version comes later, if at all, once what agents use has settled.
+- Agents have a route of their own, `/mcp`. It takes only a bearer token,
+  `Authorization: Bearer <token>`, and refuses the session cookie; the web page's routes and its
+  socket refuse tokens. A token taken from an agent cannot drive a browser, and a browser's session
+  cannot drive an agent.
 - Everything an agent does goes through the same path as the web page's updates: the same checks of
   rights and rules, the same update log, the same spec history, and it shows live to everyone
-  watching. Nothing is possible by API that is not possible on the page.
+  watching. Nothing is possible through MCP that is not possible on the page.
 
 ## Tokens
 
@@ -69,23 +67,28 @@ to change.
 - Every change records the token with its user, so the history says "Admin, by the token Release
   agent", and a spec's history can be read for what an agent did.
 
-## The API
+## The catalogue
 
-All JSON. `{id}` is an id or a name, as below.
+One list of operations, each with its name, a description written for a model, the JSON Schema of
+its input, the rights it needs, and whether it changes anything. The MCP tools are made from it, so
+`tools/list` is the help: it reaches the model when it connects, with nothing to call. It holds no
+logic of its own beyond turning names into ids; every operation is an update or a read the server
+already does.
 
-- `GET /api/unstable/help`: everything the API does, as an OpenAPI document, which many agents and
-  tools already read. It is generated from the Rust types, with schemars, so it cannot fall behind
-  them, and the types' doc comments become its descriptions. It says the app's version.
-- `GET /api/unstable/tenant`: an overview of what the token sees: plans, specs and people, with ids
-  and names, and no more, as a place to start.
-- `GET /api/unstable/plans/{id}`, `GET /api/unstable/specs/{id}`, and their items: each as the token's
-  user may see it, the same view the web page's socket sends.
-- `POST /api/unstable/update`: one update, as the web page sends it, a `TenantUpdateType`.
-  `?dry_run=true` checks and applies it to a copy, commits nothing, and says what would happen.
-- A spec's history, a plan's schedule, and search by name across what the token sees.
+- Reads: an overview of what the token sees (plans, specs and people, with ids and names), a plan,
+  a spec, and their items, each as the token's user may see it, the same view the web page's socket
+  sends.
+- `apply_update`: any update, as the web page sends it, a `TenantUpdateType`, in JSON. Every update
+  the server takes is possible through it.
+- Every operation that changes something takes `dry_run`: checked and applied to a copy, nothing
+  committed, and it says what would happen.
+- The internal types do not all go to JSON as they are: some maps have keys that are not strings,
+  as an `Assignee` is, which MessagePack allows and JSON does not. Those go to JSON as lists of
+  pairs.
 
-The internal types do not all go to JSON as they are: some maps have keys that are not strings, as
-an `Assignee` is, which MessagePack allows and JSON does not. Those go to JSON as lists of pairs.
+A plain HTTP API, with an OpenAPI document made from the same catalogue, is a second thin layer
+over it, added once something other than an agent needs one, such as a script run by CI. As
+neither holds logic of its own, adding it later costs little.
 
 ## Getting it right without reading help
 
@@ -112,38 +115,37 @@ so that is where the information goes.
 - **A dry run says what it would do.** What would change, as the spec history words it, and what it
   would move: "the milestone moves from 3 Dec to 9 Dec", "this would make a loop with the plan's
   dependencies". A bare "ok" teaches nothing.
-- **Help one step away.** Every response has `Link: </api/unstable/help>; rel="describedby"`, and
-  every error names the part of the help for its operation.
+- **Help one step away.** Every error names the tool to read about it, and a `describe` tool gives
+  the schema and an example of any part of an update.
 
 ## The MCP server
 
-- Part of the server, at `/mcp`, over Streamable HTTP, built on rmcp, the Rust SDK. It is a thin
-  layer over the API: each tool calls the same code as an endpoint, so the two cannot disagree.
-- One list of operations makes the help, the OpenAPI document and the MCP tools, each operation
-  with its name, description, input, rights and whether it changes anything.
+- Part of the server, at `/mcp`, over Streamable HTTP: JSON-RPC posted to the one endpoint, answered
+  with JSON. It needs only `initialize`, `tools/list` and `tools/call` to start, small enough to
+  write by hand over axum rather than take a framework for it.
 - Tools that change something take `dry_run`, and carry MCP's hints: read only for reads,
   destructive for deletes, so hosts ask the person first where they should.
-- Resources for the tenant's overview, each plan and each spec, with templates, and subscriptions
-  told of changes from the update stream; each also reachable by a tool, for hosts that do not let
-  the model read resources.
-- A few prompts, such as reviewing a spec before an event, or finding plan work no requirement
-  lists.
+- Later, resources for the tenant's overview, each plan and each spec, with templates, and
+  subscriptions told of changes from the update stream; each also reachable by a tool, for hosts
+  that do not let the model read resources.
+- Later, a few prompts, such as reviewing a spec before an event, or finding plan work no
+  requirement lists.
 
 ## Build order
 
-1. Tokens: made, scoped, listed and revoked in preferences, hashed in the tenant's database, and
-   recorded with every change.
-2. The agent routes, refusing cookies, with the read endpoints and `help` generated from the types.
-3. `update`, with dry runs and errors that teach.
-4. The MCP server: instructions and `apply_update` first, then the tools the size of a task, then
-   names in place of ids.
-5. Short lived tokens, then OAuth for MCP hosts.
+1. Tokens: made, listed and revoked, hashed in the tenant's database, and recorded with every
+   change.
+2. `/mcp` taking only tokens, with the instructions, the reads, and `apply_update` with dry runs and
+   errors that teach.
+3. Tools the size of a task, and names in place of ids.
+4. Scopes for tokens, short lived tokens, then OAuth for MCP hosts.
 
-Each step is useful without the next: after the third, an agent can read everything and propose
-changes as dry runs.
+Each step is useful without the next: after the second, an agent can read everything, try any
+change as a dry run, and make it.
 
 ## Open
 
+- A plain HTTP API, only once there is a use for it other than an agent.
 - Whether a token can be scoped finer than plans and specs, such as one level of a spec.
 - Whether an agent's changes to a spec are kept on an event of its own by default, for a person to
   review before they are made.
