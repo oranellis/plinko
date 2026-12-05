@@ -492,9 +492,39 @@ impl EventDraft {
 }
 // }}}
 
+// Choose {{{
+/// What is chosen on the timeline: where edits go, or what the spec is compared with
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choose {
+    Target,
+    Compare,
+}
+
+pub const AD_HOC: &str = "Ad Hoc, at once";
+pub const NOTHING: &str = "Nothing";
+
+/// A stop on the timeline: an event, or now, which sits after the last completed one
+#[derive(Clone, Debug, PartialEq)]
+enum Stop {
+    Now,
+    Event(Box<Event>),
+}
+
+impl Stop {
+    fn id(&self) -> Option<Uuid> {
+        match self {
+            Stop::Now => None,
+            Stop::Event(e) => Some(e.id()),
+        }
+    }
+}
+// }}}
+
 // TimelinePopover {{{
-/// The lifecycle as a line that comes in over the top of the requirements, filled as far as it
-/// is completed: each event opens its page, and its pencil its settings
+/// The lifecycle as a line that comes in over the top of the requirements, filled up to now,
+/// after the last completed event: each event opens its page, and its pencil its settings.
+/// Where edits go and what the spec is compared with are chosen on it, now standing for Ad Hoc
+/// and for nothing.
 #[component]
 pub fn TimelinePopover() -> impl IntoView {
     let ui = expect_context::<SpecUi>();
@@ -502,22 +532,102 @@ pub fn TimelinePopover() -> impl IntoView {
     let sync = use_sync();
     let data = use_spec(spec);
     let (whole, _) = use_rights(spec);
+    let choosing = ui.choosing;
     let events = Memo::new(move |_| {
         data.with(|d| d.as_ref().map(|d| d.events().to_vec()))
             .unwrap_or_default()
     });
     let done =
         Memo::new(move |_| events.with(|e| e.iter().filter(|e| e.completed().is_some()).count()));
-    // filled to the middle of the last completed event
+    let stops = Memo::new(move |_| {
+        events.with(|all| {
+            let now = all
+                .iter()
+                .rposition(|e| e.completed().is_some())
+                .map_or(0, |at| at + 1);
+            let mut stops: Vec<Stop> = all
+                .iter()
+                .map(|e| Stop::Event(Box::new(e.clone())))
+                .collect();
+            stops.insert(now, Stop::Now);
+            stops
+        })
+    });
+    // filled up to now
     let filled = move || {
-        let all = events.with(Vec::len);
-        match (done.get(), all) {
-            (_, 0) | (0, _) => 0.0,
-            (done, all) => (done as f64 - 0.5) / all as f64 * 100.0,
-        }
+        stops.with(|s| {
+            let now = s.iter().position(|s| *s == Stop::Now).unwrap_or(0);
+            match s.len() {
+                0 | 1 => 0.0,
+                all => now as f64 / (all - 1) as f64 * 100.0,
+            }
+        })
     };
     let today = move || sync.tenant.with(|t| t.as_ref().map(|t| t.today()));
-    // a press off it closes it; the spec's bar, whose button and pickers open it, a list
+    // while choosing, what can be chosen, by the name it is searched by: now, then the events,
+    // only those still to come for where edits go
+    let choices = Memo::new(move |_| {
+        let Some(what) = choosing.get() else {
+            return Vec::new();
+        };
+        let now = match what {
+            Choose::Target => "Now, Ad Hoc",
+            Choose::Compare => "Now, nothing",
+        };
+        let mut all = vec![(None, now.to_string())];
+        events.with(|e| {
+            all.extend(
+                e.iter()
+                    .filter(|e| what == Choose::Compare || e.completed().is_none())
+                    .map(|e| (Some(e.id()), e.name().to_string())),
+            );
+        });
+        all
+    });
+    let found = crate::searchlist::SearchList::new(move |typed| {
+        choices.with(|all| crate::fuzzy::ranked(typed, all, |c| &c.1))
+    });
+    let offered = Memo::new(move |_| {
+        found
+            .shown
+            .with(|s| s.iter().map(|c| c.0).collect::<Vec<_>>())
+    });
+    let marked = Memo::new(move |_| {
+        let at = found.at.get();
+        found.shown.with(|s| s.get(at).map(|c| c.0))
+    });
+    let current = move |what: Choose| match what {
+        Choose::Target => ui.target.get_untracked(),
+        Choose::Compare => ui.compare.get_untracked(),
+    };
+    // choosing starts from what is chosen now, with the search box empty and focused
+    let search = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        let Some(what) = choosing.get() else {
+            return;
+        };
+        found.reset();
+        let now = current(what);
+        let at = choices.with_untracked(|c| c.iter().position(|c| c.0 == now));
+        found.at.set(at.unwrap_or(0));
+    });
+    Effect::new(move |_| {
+        choosing.track();
+        if let Some(input) = search.get() {
+            let _ = input.focus();
+        }
+    });
+    Scope::new(
+        Kind::Own,
+        move || choosing.get().is_some(),
+        Callback::new(move |()| choosing.set(None)),
+    );
+    let take = move |event: Option<Uuid>| {
+        if let Some(what) = choosing.get_untracked() {
+            ui.chose(what, event);
+        }
+    };
+    // a press off it closes it; the spec's bar, whose button and choosers open it, a list
     // dropped from one of them and a window over the page are not off it
     crate::ui::window_listener("pointerdown", move |ev: web_sys::PointerEvent| {
         use wasm_bindgen::JsCast;
@@ -534,80 +644,177 @@ pub fn TimelinePopover() -> impl IntoView {
             ui.timeline.try_set(false);
         }
     });
+    let stop_view = move |stop: Stop| {
+        let id = stop.id();
+        let is_now = id.is_none();
+        let first_open =
+            events.with_untracked(|e| e.iter().find(|e| e.completed().is_none()).map(Event::id));
+        let choice = move || offered.with(|o| o.contains(&id));
+        let dim = move || choosing.get().is_some() && !choice();
+        let is_marked = move || choosing.get().is_some() && marked.get() == Some(id);
+        let open = move || {
+            if choosing.get_untracked().is_some() {
+                if choice() {
+                    take(id);
+                }
+            } else if let Some(id) = id {
+                ui.open_event(id);
+            }
+        };
+        let targeted = move || ui.target.get() == id;
+        let compared = move || id.is_some() && ui.compare.get() == id;
+        let pointer = move |_| {
+            if choosing.get_untracked().is_some()
+                && let Some(i) = found
+                    .shown
+                    .with_untracked(|s| s.iter().position(|c| c.0 == id))
+            {
+                found.at.set(i);
+            }
+        };
+        let (glyph_of, name, when, stands, state) = match &stop {
+            Stop::Now => (
+                "◉",
+                "Now".to_string(),
+                today().map(day).unwrap_or_default(),
+                String::new(),
+                (false, false, false),
+            ),
+            Stop::Event(e) => {
+                let today = today();
+                let open = e.completed().is_none();
+                let decided = e.items().iter().filter(|i| i.decision.is_some()).count();
+                let late = open && today.is_some_and(|t| e.target().is_some_and(|d| d < t));
+                let when = match (e.completed(), e.target()) {
+                    (Some(c), _) => format!("Completed {}", day(c.day)),
+                    (None, Some(t)) => format!("Target {}", day(t)),
+                    (None, None) => "No target date".to_string(),
+                };
+                let stands = match (open, e.items().len()) {
+                    (false, _) => String::new(),
+                    (true, 0) => "Nothing to review".to_string(),
+                    (true, n) => format!("{decided} of {n} decided"),
+                };
+                (
+                    glyph(e.icon()),
+                    e.name().to_string(),
+                    when,
+                    stands,
+                    (!open, first_open == Some(e.id()), late),
+                )
+            }
+        };
+        let (is_done, is_next, late) = state;
+        let pencil = (!is_now && !is_done && whole.get_untracked()).then(|| {
+            let id = id.unwrap_or_default();
+            view! {
+                <Show when=move || choosing.get().is_none()>
+                    <button type="button" class="plain eventpencil" title="Change it" aria-label="Change it" on:click=move |_| ui.edit_event(Some(id), false)>
+                        <Icon kind=IconKind::Pencil size=14 />
+                    </button>
+                </Show>
+            }
+        });
+        let title = match (is_now, is_next) {
+            (true, _) => "Now: edits made at once go here",
+            (false, true) => "The next event: open its page",
+            (false, false) => "Open its page",
+        };
+        view! {
+            <li
+                class="trackevent"
+                class:now=is_now
+                class:done=is_done
+                class:next=is_next
+                class:late=late
+                class:target=targeted
+                class:compared=compared
+                class:choice=move || choosing.get().is_some() && choice()
+                class:dim=dim
+                class:at=is_marked
+                on:pointerenter=pointer
+            >
+                <button type="button" class="eventdot" title=move || if choosing.get().is_some() { "Choose it" } else { title } disabled=move || dim() || (is_now && choosing.get().is_none()) on:click=move |_| open()>
+                    <span class="eventglyph">{glyph_of}</span>
+                    <Show when=targeted>
+                        <span class="dotbadge edits" title="Edits go here"><Icon kind=IconKind::Pencil size=12 /></span>
+                    </Show>
+                    <Show when=compared>
+                        <span class="dotbadge seen" title="The spec is compared with it"><Icon kind=IconKind::Eye size=12 /></span>
+                    </Show>
+                </button>
+                <button type="button" class="plain eventname" disabled=move || dim() || (is_now && choosing.get().is_none()) on:click=move |_| open()>{name}</button>
+                <span class="small">{when}</span>
+                <span class="small">{stands}</span>
+                <Show when=move || targeted() && !is_now>
+                    <span class="small targeted">"Edits kept here"</span>
+                </Show>
+                <Show when=move || is_now && targeted() && choosing.get() == Some(Choose::Target)>
+                    <span class="small targeted">"Edits made at once"</span>
+                </Show>
+                <Show when=compared>
+                    <span class="small comparedwith">"Compared with"</span>
+                </Show>
+                {pencil}
+            </li>
+        }
+    };
+    let hint = move || match choosing.get() {
+        Some(Choose::Target) => {
+            "Choose where edits go: now, made at once, or an event, kept for its review"
+        }
+        Some(Choose::Compare) => {
+            "Choose what the spec is compared with: an event, or now for nothing"
+        }
+        None => "",
+    };
     view! {
-        <div class="timelinepop" role="region" aria-label="Timeline">
+        <div class="timelinepop" class:choosing=move || choosing.get().is_some() role="region" aria-label="Timeline">
             <div class="popbar">
                 <Icon kind=IconKind::Timeline size=18 />
                 <strong>"Timeline"</strong>
-                <span class="small">{move || match events.with(Vec::len) {
-                    0 => "No events yet: reviews and baselines, in the order they happen, as SRR, PDR, CDR".to_string(),
-                    n => format!("{} of {n} completed", done.get()),
-                }}</span>
-                <Show when=move || whole.get()>
-                    <button type="button" class="newevent" on:click=move |_| ui.edit_event(None, false)>
-                        <Icon kind=IconKind::Plus size=14 />
-                        "New Event"
-                    </button>
+                <Show when=move || choosing.get().is_some() fallback=move || view! {
+                    <span class="small">{move || match events.with(Vec::len) {
+                        0 => "No events yet: reviews and baselines, in the order they happen, as SRR, PDR, CDR".to_string(),
+                        n => format!("{} of {n} completed", done.get()),
+                    }}</span>
+                    <Show when=move || whole.get()>
+                        <button type="button" class="newevent" on:click=move |_| ui.edit_event(None, false)>
+                            <Icon kind=IconKind::Plus size=14 />
+                            "New Event"
+                        </button>
+                    </Show>
+                }>
+                    <input
+                        class="search"
+                        node_ref=search
+                        placeholder="Search…"
+                        prop:value=move || found.typed.get()
+                        on:input=move |ev| found.input(&ev)
+                        on:keydown=move |ev| {
+                            if ev.key() == "Escape" {
+                                // so it does not close what is under it too
+                                ev.prevent_default();
+                                choosing.set(None);
+                            } else if found.key(&ev, |c| take(c.0)) {
+                                ev.stop_propagation();
+                            }
+                        }
+                    />
+                    <span class="small">{hint}</span>
                 </Show>
                 <button type="button" class="plain popclose" title="Close" aria-label="Close" on:click=move |_| ui.timeline.set(false)>
                     <Icon kind=IconKind::Close size=16 />
                 </button>
             </div>
-            <Show when=move || events.with(|e| !e.is_empty())>
-                <div class="track" style=move || format!("--events:{}", events.with(Vec::len))>
-                    <div class="trackline"><div class="trackfill" style=move || format!("width:{}%", filled())></div></div>
-                    <ol class="trackevents">
-                        {move || {
-                            let today = today();
-                            let first_open = events.with(|e| e.iter().position(|e| e.completed().is_none()));
-                            events.get().into_iter().enumerate().map(|(at, e)| {
-                                let id = e.id();
-                                let open = e.completed().is_none();
-                                let decided = e.items().iter().filter(|i| i.decision.is_some()).count();
-                                let late = open && today.is_some_and(|t| e.target().is_some_and(|d| d < t));
-                                let when = match (e.completed(), e.target()) {
-                                    (Some(c), _) => format!("Completed {}", day(c.day)),
-                                    (None, Some(t)) => format!("Target {}", day(t)),
-                                    (None, None) => "No target date".to_string(),
-                                };
-                                let stands = match (open, e.items().len()) {
-                                    (false, _) => String::new(),
-                                    (true, 0) => "Nothing to review".to_string(),
-                                    (true, n) => format!("{decided} of {n} decided"),
-                                };
-                                view! {
-                                    <li
-                                        class="trackevent"
-                                        class:done=!open
-                                        class:next=first_open == Some(at)
-                                        class:late=late
-                                        class:target=move || ui.target.get() == Some(id)
-                                        class:compared=move || ui.compare.get() == Some(id)
-                                    >
-                                        <button type="button" class="eventdot" title="Open its page" on:click=move |_| ui.open_event(id)>
-                                            <span class="eventglyph">{glyph(e.icon())}</span>
-                                        </button>
-                                        <button type="button" class="plain eventname" on:click=move |_| ui.open_event(id)>{e.name().to_string()}</button>
-                                        <span class="small">{when}</span>
-                                        <span class="small">{stands}</span>
-                                        <Show when=move || ui.target.get() == Some(id)>
-                                            <span class="small targeted">"Edits kept here"</span>
-                                        </Show>
-                                        <Show when=move || ui.compare.get() == Some(id)>
-                                            <span class="small comparedwith">"Compared with"</span>
-                                        </Show>
-                                        {(open && whole.get_untracked()).then(|| view! {
-                                            <button type="button" class="plain eventpencil" title="Change it" aria-label="Change it" on:click=move |_| ui.edit_event(Some(id), false)>
-                                                <Icon kind=IconKind::Pencil size=14 />
-                                            </button>
-                                        })}
-                                    </li>
-                                }
-                            }).collect_view()
-                        }}
-                    </ol>
-                </div>
-            </Show>
+            <div class="track" style=move || format!("--events:{}", stops.with(Vec::len))>
+                <div class="trackend left"></div>
+                <div class="trackend right"></div>
+                <div class="trackline"><div class="trackfill" style=move || format!("width:{}%", filled())></div></div>
+                <ol class="trackevents">
+                    {move || stops.get().into_iter().map(stop_view).collect_view()}
+                </ol>
+            </div>
         </div>
     }
 }

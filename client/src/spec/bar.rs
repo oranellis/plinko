@@ -8,8 +8,12 @@ use uuid::Uuid;
 use crate::{
     icons::{Icon, IconKind},
     nav::SpecTab,
-    spec::{SpecUi, columns::SPEC_KEYS},
-    ui::{Choice, KeyBadge, Picker, use_sync},
+    spec::{
+        SpecUi,
+        columns::SPEC_KEYS,
+        timeline::{AD_HOC, Choose, NOTHING},
+    },
+    ui::{KeyBadge, use_sync},
 };
 // }}}
 
@@ -67,32 +71,19 @@ fn EditTarget() -> impl IntoView {
             })
             .unwrap_or_default()
     });
-    let targets = Memo::new(move |_| {
-        let mut all = vec![Choice::new(
-            String::new(),
-            "Ad Hoc, at once".to_string(),
-            "",
-        )];
-        all.extend(
-            events
-                .get()
-                .into_iter()
-                .filter(|(_, _, done)| !done)
-                .map(|(id, name, _)| Choice::new(id.to_string(), format!("Kept on {name}"), "")),
-        );
-        all
-    });
-    let compared = Memo::new(move |_| {
-        let mut all = vec![Choice::new(String::new(), "Nothing".to_string(), "")];
-        all.extend(events.get().into_iter().map(|(id, name, done)| {
-            let label = match done {
-                true => format!("{name}, as it left the spec"),
-                false => format!("{name}, as it will leave it"),
-            };
-            Choice::new(id.to_string(), label, "")
-        }));
-        all
-    });
+    let name = move |id: Option<Uuid>| {
+        let id = id?;
+        events.with(|e| e.iter().find(|e| e.0 == id).map(|e| (e.1.clone(), e.2)))
+    };
+    let target_label = move || match name(ui.target.get()) {
+        Some((name, _)) => format!("Kept on {name}"),
+        None => AD_HOC.to_string(),
+    };
+    let compare_label = move || match name(ui.compare.get()) {
+        Some((name, true)) => format!("{name}, as it left the spec"),
+        Some((name, false)) => format!("{name}, as it will leave it"),
+        None => NOTHING.to_string(),
+    };
     // the targeted event's changes that others have met, and those that can no longer be made
     let warned = Memo::new(move |_| {
         let target = ui.target.get()?;
@@ -117,26 +108,22 @@ fn EditTarget() -> impl IntoView {
         (Some(_), None) => "Shown as it will be once that event is completed",
         (None, None) => "Edits are made at once; target an event to keep them for its review",
     };
-    let parse = |v: String| v.parse::<Uuid>().ok();
-    // the events are chosen from with the timeline in view, which stays up after
-    let timeline = Callback::new(move |()| ui.timeline.set(true));
+    // each is chosen on the timeline, which comes up for it
+    let chooser = move |what: Choose, label: Box<dyn Fn() -> String + Send + Sync>| {
+        view! {
+            <button type="button" class="picker" class:choosing=move || ui.choosing.get() == Some(what) on:click=move |_| ui.choose(what)>
+                <span>{move || label()}</span>
+                <span class="chevron">"▾"</span>
+            </button>
+        }
+    };
     view! {
         <div class="edittarget" class:on=move || ui.target.get().is_some() title=about>
             <span class="targeticon" title="Where edits go"><Icon kind=IconKind::Pencil size=16 /></span>
-            <Picker
-                value=Signal::derive(move || ui.target.get().map(|t| t.to_string()).unwrap_or_default())
-                choices=targets
-                on_change=Callback::new(move |v| ui.target.set(parse(v)))
-                on_open=timeline
-            />
+            {chooser(Choose::Target, Box::new(target_label))}
             <Show when=move || events.with(|e| !e.is_empty())>
                 <span class="targeticon" title="Compare with"><Icon kind=IconKind::Eye size=16 /></span>
-                <Picker
-                    value=Signal::derive(move || ui.compare.get().map(|t| t.to_string()).unwrap_or_default())
-                    choices=compared
-                    on_change=Callback::new(move |v| ui.compare.set(parse(v)))
-                    on_open=timeline
-                />
+                {chooser(Choose::Compare, Box::new(compare_label))}
             </Show>
             {move || warned.get().map(|w| view! { <span class="small warn">{w}</span> })}
         </div>

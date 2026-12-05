@@ -42,9 +42,32 @@ pub struct SpecUi {
     pub draft: RwSignal<Option<timeline::EventDraft>>,
     /// What the board is picking for the review set of the event in the draft
     pub picking: RwSignal<Option<timeline::PickFor>>,
+    /// Which of where edits go and what the spec is compared with is chosen on the timeline
+    pub choosing: RwSignal<Option<timeline::Choose>>,
 }
 
 impl SpecUi {
+    /// Brings up the timeline to choose on it, or puts it back as it was for the same again
+    pub fn choose(self, what: timeline::Choose) {
+        match self.choosing.get_untracked() == Some(what) {
+            true => self.choosing.set(None),
+            false => {
+                self.choosing.set(Some(what));
+                self.timeline.set(true);
+            }
+        }
+    }
+
+    /// Takes an event, or `None` for Ad Hoc or nothing, for what is being chosen. The timeline
+    /// stays up, marking it.
+    pub fn chose(self, what: timeline::Choose, event: Option<Uuid>) {
+        match what {
+            timeline::Choose::Target => self.target.set(event),
+            timeline::Choose::Compare => self.compare.set(event),
+        }
+        self.choosing.set(None);
+    }
+
     pub fn toggle_timeline(self) -> bool {
         self.timeline.update(|t| *t = !*t);
         true
@@ -147,6 +170,7 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
         timeline: RwSignal::new(false),
         draft: RwSignal::new(None),
         picking: RwSignal::new(None),
+        choosing: RwSignal::new(None),
     };
     provide_context(ui);
     // an event that is gone, or completed, is no longer a target, and one gone is not compared
@@ -163,6 +187,12 @@ pub fn SpecPage(spec: ShortId) -> impl IntoView {
                 ui.compare.set(None);
             }
         });
+    });
+    // nothing is chosen on the timeline once it is gone
+    Effect::new(move |_| {
+        if !ui.timeline.get() {
+            ui.choosing.set(None);
+        }
     });
     // the timeline's own address opens it over the requirements
     Effect::new(move |_| {

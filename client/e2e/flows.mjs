@@ -362,6 +362,12 @@ await r.evaluate(() => document.querySelector(".modal .docadd").click()); await 
 await r.keyboard.type("It must **work** at night");
 await r.keyboard.down("Control"); await r.keyboard.press("Enter"); await r.keyboard.up("Control"); await sleep(300);
 expect(await r.evaluate(() => document.querySelector(".modal .docblock strong")?.textContent === "work"), "a paragraph written in Markdown shows rendered");
+expect(await r.evaluate(() => {
+  const body = document.querySelector(".modal .body").getBoundingClientRect();
+  const tools = document.querySelector(".modal .doctools").getBoundingClientRect(), block = document.querySelector(".modal .docblock").getBoundingClientRect();
+  const add = document.querySelector(".modal .docadd").getBoundingClientRect(), note = document.querySelector(".modal .docwin > p.small").getBoundingClientRect();
+  return tools.top - body.top < 40 && block.top >= tools.bottom && block.top - tools.bottom < 20 && add.top - block.bottom < 20 && note.top >= add.bottom && block.width > body.width / 2;
+}), "the document window stacks its tools, text and note from the top, as wide as the window");
 await r.evaluate(() => document.querySelector(".modal button[aria-label='Close']")?.click() ?? document.activeElement?.blur()); await sleep(200);
 if (await r.$(".modal")) { await r.keyboard.press("Escape"); await sleep(200); }
 await r.evaluate(() => document.querySelector(".reqcard button[aria-label='Its data']").click()); await r.waitForSelector(".datawin");
@@ -401,7 +407,7 @@ expect(statements >= 2 && (await text(r)).includes("The rover shall cross the cr
 // the timeline comes in from the top; events are made in an editor of their own, their review
 // set chosen there, a baseline picked on the board
 const icon = (label) => r.evaluate((label) => document.querySelector(`.specicons button[aria-label='${label}']`).click(), label);
-const track = () => r.evaluate(() => [...document.querySelectorAll(".trackevent .eventname")].map((b) => b.textContent).join(","));
+const track = () => r.evaluate(() => [...document.querySelectorAll(".trackevent:not(.now) .eventname")].map((b) => b.textContent).join(","));
 const openEvent = async (name) => {
   if (!(await r.$(".timelinepop"))) { await icon("Timeline"); await r.waitForSelector(".timelinepop"); }
   await r.evaluate((name) => [...document.querySelectorAll(".trackevent .eventname")].find((b) => b.textContent === name).click(), name);
@@ -439,6 +445,7 @@ await backToTimeline(); await openEvent("CDR");
 await click(r, "Complete Event"); await sleep(800);
 await backToTimeline();
 expect(await r.evaluate(() => document.querySelectorAll(".trackevent.done").length === 2 && parseFloat(document.querySelector(".trackfill").style.width) > 50), "the timeline fills as its events are completed");
+expect(await r.evaluate(() => [...document.querySelectorAll(".trackevent .eventname")].map((b) => b.textContent).join(",")) === "SRR,CDR,Now", "now stands after the last completed event");
 await r.keyboard.press("t"); await sleep(300);
 expect(await r.evaluate(() => !document.querySelector(".timelinepop") && !!document.querySelector(".reqcol.centre .reqrow .frozen")), "t closes the timeline, and a requirement of a baselined level shows it");
 
@@ -448,7 +455,7 @@ await newEvent("Rework"); await r.keyboard.press("Enter"); await r.waitForSelect
 await r.keyboard.press("t"); await sleep(300);
 const pickTarget = async (at, name) => {
   await r.evaluate((at) => document.querySelectorAll(".edittarget .picker")[at].click(), at);
-  await r.waitForSelector(".popover input.search"); await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(500);
+  await r.waitForSelector(".timelinepop input.search"); await r.keyboard.type(name); await r.keyboard.press("Enter"); await sleep(500);
 };
 await pickTarget(0, "Rework");
 expect(!!(await r.$(".timelinepop")) && /Edits kept here/.test(await r.evaluate(() => document.querySelector(".timelinepop").innerText)), "choosing where edits go brings up the timeline, which marks the event");
@@ -461,7 +468,10 @@ await r.keyboard.down("Control"); await r.keyboard.press("A"); await r.keyboard.
 await r.keyboard.type("The rover shall cross every crater"); await r.keyboard.press("Enter"); await sleep(800);
 expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow.changed .reqstatement.diffed")?.textContent === "The rover shall cross every crater"), "an edit kept on an event shows, in bold blue, as the spec will be");
 await r.keyboard.press("Escape"); await sleep(200);
-await pickTarget(0, "Ad Hoc");
+await r.evaluate(() => document.querySelectorAll(".edittarget .picker")[0].click()); await r.waitForSelector(".timelinepop input.search"); await sleep(300);
+expect(await r.evaluate(() => !document.querySelector(".popover") && document.querySelectorAll(".trackevent.done.dim").length === 2 && !!document.querySelector(".trackevent.at.target .dotbadge.edits")), "where edits go is chosen on the timeline, from where they go now, with what is completed faded");
+await r.evaluate(() => document.querySelector(".trackevent.now .eventdot").click()); await sleep(500);
+expect(await r.evaluate(() => !document.querySelector(".timelinepop input.search") && !!document.querySelector(".trackevent.now.target")), "now, on the timeline, is Ad Hoc");
 expect(await r.evaluate(() => document.querySelector(".reqcol.centre .reqrow .reqstatement")?.textContent === "The rover shall cross the crater"), "the spec as it is now does not have it yet");
 await openEvent("Rework");
 expect(/Changes MIS-1 its statement to “The rover shall cross every crater”/.test(await text(r)), "the event's review set lists the change");
@@ -587,13 +597,13 @@ const grabOf = (statement) => r.evaluate((statement) => {
   return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
 }, statement);
 // as a person would, it follows where the place has gone as the rest makes room
-const drag = async (statement, place) => {
+const drag = async (statement, place, check = () => !!document.querySelector(".reqcol.centre .dropspot")) => {
   const from = await grabOf(statement);
   await r.mouse.move(from.x, from.y); await r.mouse.down(); await sleep(150);
   for (let i = 0; i < 3; i++) {
     await r.mouse.move(from.x, await r.evaluate(place), { steps: 4 }); await sleep(120);
   }
-  const held = await r.evaluate(() => !!document.querySelector(".dragghost") && !!document.querySelector(".reqcol.centre .dropspot"));
+  const held = await r.evaluate(() => !!document.querySelector(".dragghost")) && await r.evaluate(check);
   await r.mouse.up(); await sleep(800);
   return held;
 };
@@ -608,10 +618,23 @@ await drag("R1", () => {
   return g.getBoundingClientRect().bottom + 2;
 });
 expect(await saidIn("Heat") === "H1,H2" && (await said()).endsWith("R1"), "and dragged out of it, after the group");
+const atTop = await drag("R1", () => document.querySelector(".reqcol.centre .reqlist").getBoundingClientRect().top + 2,
+  () => document.querySelector(".reqcol.centre .reqlist > .dropspot") === document.querySelector(".reqcol.centre .reqlist").firstElementChild);
+expect(atTop && (await said()).startsWith("R1"), "dragged to the very top of a level, its outline shows there, and it goes there");
+await drag("R1", () => {
+  const g = [...document.querySelectorAll(".reqcol.centre .reqgroup")].find((g) => g.textContent.includes("Heat"));
+  return g.getBoundingClientRect().bottom + 2;
+});
 // a group's own card
 await r.keyboard.press("Escape"); await sleep(200);
 await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .grouphead")].find((h) => h.textContent.includes("Power")).click()); await sleep(300);
 expect(await r.evaluate(() => !!document.querySelector(".groupcard") && !document.querySelector(".groupcard.editing")), "a selected group shows its card, only shown until edited");
+{
+  const off = await r.evaluate(() => { const c = document.querySelector(".reqcol.centre .colbody").getBoundingClientRect(); return [c.x + c.width / 2, c.bottom - 10]; });
+  await r.mouse.click(off[0], off[1]); await sleep(300);
+  expect(await r.evaluate(() => !document.querySelector(".groupcard") && !document.querySelector(".reqcol.centre .at, .reqcol.centre .selected")), "a click off the items lets go of the highlight and what is selected");
+  await r.evaluate(() => [...document.querySelectorAll(".reqcol.centre .grouphead")].find((h) => h.textContent.includes("Power")).click()); await sleep(300);
+}
 await r.evaluate(() => document.querySelector(".groupcard button[aria-label='Edit it']").click()); await r.waitForSelector(".groupcard.editing input.groupnameedit");
 await r.evaluate(() => { const i = document.querySelector(".groupnameedit"); i.value = "Power Bus"; i.dispatchEvent(new Event("input", { bubbles: true })); });
 await r.evaluate(() => [...document.querySelectorAll(".groupcard .segmented button, .groupcard [role=radio]")].find((b) => b.textContent.includes("By itself"))?.click()); await sleep(100);

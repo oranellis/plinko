@@ -296,16 +296,18 @@ pub fn Details(id: Uuid) -> impl IntoView {
                 match w {
                     Window::Document => view! {
                         <Modal title=Signal::derive(move || format!("{} Document", key())) on_close=close wide=true>
-                            <DocumentEditor
-                                value=document
-                                readonly=Signal::derive(move || !editing.get())
-                                on_change=Callback::new(move |text: String| c.text.update(|t| t.document = text))
-                            />
-                            <p class="small">{move || match (editing.get(), edits.get()) {
-                                (true, _) => "Saved with the requirement, by its tick",
-                                (false, true) => "Edit the requirement to change it",
-                                (false, false) => "Shown only: you do not edit this requirement",
-                            }}</p>
+                            <div class="docwin">
+                                <DocumentEditor
+                                    value=document
+                                    readonly=Signal::derive(move || !editing.get())
+                                    on_change=Callback::new(move |text: String| c.text.update(|t| t.document = text))
+                                />
+                                <p class="small">{move || match (editing.get(), edits.get()) {
+                                    (true, _) => "Saved with the requirement, by its tick",
+                                    (false, true) => "Edit the requirement to change it",
+                                    (false, false) => "Shown only: you do not edit this requirement",
+                                }}</p>
+                            </div>
                         </Modal>
                     }.into_any(),
                     Window::Data => view! {

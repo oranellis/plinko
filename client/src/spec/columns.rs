@@ -1800,6 +1800,37 @@ pub fn Columns(spec: ShortId, selected: Option<Uuid>) -> impl IntoView {
             c.highlight.set(None);
         }),
     );
+    // as does a press off the items, their cards and editors, and what is over the page, while
+    // nothing is being made, moved, linked or picked
+    crate::ui::window_listener("pointerdown", move |ev: web_sys::PointerEvent| {
+        use wasm_bindgen::JsCast;
+        let busy = c.ui.picking.try_get_untracked().flatten().is_some()
+            || c.making.try_get_untracked().flatten().is_some()
+            || c.moving.try_get_untracked().flatten().is_some()
+            || c.linking.try_get_untracked().flatten().is_some();
+        if busy || ev.button() != 0 {
+            return;
+        }
+        let on = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| {
+                t.closest(
+                    "[data-req], [data-group], .emptyslot, .reqcard, .reqeditor, .colhead, \
+                     .popover, .picker-backdrop, .backdrop, .modal, .timelinepop, .specbar, \
+                     .pickbanner, .modebar",
+                )
+                .ok()
+                .flatten()
+                .is_some()
+            });
+        if !on {
+            c.picked.try_set(BTreeSet::new());
+            c.ranging.try_set(None);
+            c.selected.try_set(None);
+            c.highlight.try_set(None);
+        }
+    });
     Scope::new(
         Kind::Mode,
         move || c.menu.get().is_some(),
@@ -2226,6 +2257,8 @@ fn Column(
                     }
                     view! {
                         <div class="reqlist" style=format!("padding-left:{pad}px;padding-right:{pad}px")>
+                            // the top of the level, before its first item
+                            <MoveMarker place=Place { level, group: None } after=None side=side />
                             {view_nodes(nodes, Place { level, group: None }, side, 0, gutters, hues, ties)}
                             {(side == Side::Centre).then(|| view! { <Removed level=level /> })}
                         </div>
