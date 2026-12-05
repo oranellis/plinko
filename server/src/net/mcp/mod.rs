@@ -191,13 +191,19 @@ fn tools() -> Value {
                         "description": "One update, as the web page sends it: an object with \
                             one key, the kind of update, as in the examples",
                     },
+                    "updates": {
+                        "type": "array",
+                        "items": { "type": "object" },
+                        "description": "Several updates instead, made in order, all or none. \
+                            Something one adds can be named in a later one by the id given \
+                            for it in the add, which the server replaces with the real one.",
+                    },
                     "dry_run": {
                         "type": "boolean",
                         "description": "Check it and say what it would do, changing nothing",
                         "default": false,
                     },
                 },
-                "required": ["update"],
             },
             "annotations": { "destructiveHint": true },
         },
@@ -274,8 +280,9 @@ fn apply_description() -> String {
     let mut said = String::from(
         "Makes any update the web page can, checked the same way, or with dry_run tries it on a \
          copy and says what would change. Use the tools named for a task first: this takes ids \
-         only, as read_plan and read_spec give them. A refused update says what was wrong and \
-         where.\n\n\
+         only, as read_plan and read_spec give them. updates takes a list, made in order, all or \
+         none, and tried together with dry_run, so a dry run can show what a change leads to. A \
+         refused update says what was wrong and where.\n\n\
          The kinds of update are User, UserGroup, Availability, DefaultSchedule, Favourite, \
          Plan, Tag, Rename, SetTimeZone, Spec, SpecFavourite and Descriptor. A plan's are \
          Plan.Update[plan id, {Task|TaskGroup|Milestone|PlanBuffer|PlanDelay|User|Group|Target|\
@@ -495,20 +502,36 @@ async fn change(
 }
 
 async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Value, String> {
-    let raw = input
-        .get("update")
-        .ok_or("apply_update needs an update, as in its examples")?;
-    let update: TenantUpdateType = serde_path_to_error::deserialize(raw).map_err(|e| {
-        let at = e.path().to_string();
-        let at = if at == "." { "the top".to_string() } else { at };
-        format!(
-            "The update is not one the server takes, at {at}: {}. See apply_update's examples.",
-            e.inner()
-        )
-    })?;
+    let (raw, listed) = match (input.get("update"), input.get("updates")) {
+        (Some(one), None) => (vec![one], false),
+        (None, Some(Value::Array(many))) if !many.is_empty() => (many.iter().collect(), true),
+        (None, Some(_)) => return Err("updates is a list of one or more updates".to_string()),
+        (Some(_), Some(_)) => return Err("Give update or updates, not both".to_string()),
+        (None, None) => return Err("apply_update needs an update, as in its examples".to_string()),
+    };
+    let updates = raw
+        .into_iter()
+        .enumerate()
+        .map(|(i, raw)| {
+            serde_path_to_error::deserialize::<_, TenantUpdateType>(raw).map_err(|e| {
+                let at = e.path().to_string();
+                let at = match (listed, at.as_str()) {
+                    (false, ".") => "the top".to_string(),
+                    (false, _) => at,
+                    (true, ".") => format!("updates[{i}]"),
+                    (true, _) => format!("updates[{i}].{at}"),
+                };
+                format!(
+                    "The update is not one the server takes, at {at}: {}. See apply_update's \
+                     examples.",
+                    e.inner()
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let dry_run = dry_run(input, token)?;
     let outcome = handle
-        .agent_update(token.user, via(token), vec![update], dry_run)
+        .agent_update(token.user, via(token), updates, dry_run)
         .await?;
     Ok(outcome_json(&outcome, dry_run))
 }

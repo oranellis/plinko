@@ -700,3 +700,107 @@ async fn the_log_says_what_made_each_change() {
     assert!(!history.is_empty() && history.iter().all(|h| h.entry.via == agent));
 }
 // }}}
+
+// edit_level_and_lists {{{
+#[tokio::test]
+async fn a_level_is_edited_and_a_list_of_updates_tried_together() {
+    let s = server();
+    let token = workspace(&s).await;
+    ok(&tool(
+        &s.app,
+        &token,
+        "add_requirement",
+        json!({ "spec": "Rover", "level": "MIS", "statement": "First" }),
+    )
+    .await);
+    ok(&tool(
+        &s.app,
+        &token,
+        "edit_level",
+        json!({ "spec": "Rover", "level": "Mission", "prefix": "STK", "name": "Stakeholder" }),
+    )
+    .await);
+    ok(&tool(
+        &s.app,
+        &token,
+        "add_requirement",
+        json!({ "spec": "Rover", "level": "STK", "statement": "Second" }),
+    )
+    .await);
+    let spec = tool(&s.app, &token, "read_spec", json!({ "spec": "Rover" })).await;
+    let top = &spec["structuredContent"]["levels"][0];
+    assert_eq!(
+        (top["name"].clone(), top["prefix"].clone()),
+        (json!("Stakeholder"), json!("STK"))
+    );
+    let keys: Vec<&str> = top["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["MIS-1", "STK-2"], "kept, and numbering carried on");
+    // a list: a requirement added under a chosen id, then linked to by it, tried together
+    let ids = |level: usize| {
+        spec["structuredContent"]["levels"][level]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let spec_id = spec["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let chosen = uuid::Uuid::new_v4();
+    let first = top["items"][0]["id"].as_str().unwrap().to_string();
+    let updates = json!([
+        { "Spec": { "Update": [spec_id, { "Level": { "Update": { "id": ids(1), "prefix": "SYS2" } } }] } },
+        { "Spec": { "Update": [spec_id, { "Requirement": { "Add": { "id": chosen, "statement": "Under", "place": { "level": ids(1), "group": null }, "after": null } } }] } },
+        { "Spec": { "Update": [spec_id, { "Requirement": { "Update": { "id": first, "links": [{ "Requirement": chosen }] } } }] } },
+    ]);
+    let tried = tool(
+        &s.app,
+        &token,
+        "apply_update",
+        json!({ "updates": updates, "dry_run": true }),
+    )
+    .await;
+    let changes = ok(&tried)["changes"].to_string();
+    assert!(changes.contains("SYS2-1"), "{changes}");
+    assert_eq!(
+        tried["structuredContent"]["would_make"]["item"]
+            .as_str()
+            .map(str::len),
+        Some(36)
+    );
+    let made = tool(
+        &s.app,
+        &token,
+        "apply_update",
+        json!({ "updates": updates }),
+    )
+    .await;
+    ok(&made);
+    let spec = tool(&s.app, &token, "read_spec", json!({ "spec": "Rover" })).await;
+    assert_eq!(
+        spec["structuredContent"]["levels"][0]["items"][0]["links_to"],
+        json!(["SYS2-1"])
+    );
+    // a bad one says which
+    let bad = json!([updates[0], { "Spec": {} }]);
+    let refused = tool(
+        &s.app,
+        &token,
+        "apply_update",
+        json!({ "updates": bad, "dry_run": true }),
+    )
+    .await;
+    assert!(
+        refused["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("at updates[1]"),
+        "{refused}"
+    );
+}
+// }}}

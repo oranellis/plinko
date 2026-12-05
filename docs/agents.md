@@ -122,12 +122,13 @@ so that is where the information goes.
   events. Most mistakes come from not knowing the model, not from not knowing a schema.
 - **Tools the size of a task.** Built: `create_plan`, `add_task`, `edit_task`, `add_milestone`,
   `edit_milestone`, `add_task_group`, `edit_task_group`, `remove_plan_item`, `tie_milestone`,
-  `create_spec`, `add_level`, `add_spec_group`, `add_requirement`, `edit_requirement`,
+  `create_spec`, `add_level`, `edit_level`, `add_spec_group`, `add_requirement`, `edit_requirement`,
   `link_requirements`, `move_spec_items`, `remove_spec_item`, `add_event`, `edit_event`,
   `sign_off_event` and `complete_event`. Each says when to use it, takes `dry_run`, and makes one
   or more ordinary updates in order, all or none, so `add_task` can name the task's group,
   duration, dependencies and workers at once. A spec edit can be kept on an event with `on_event`.
-  `apply_update` stays for anything else.
+  `apply_update` stays for anything else, and takes `updates`, a list made in order, all or none,
+  so a dry run can try a change and what follows from it together.
 - **Names as well as ids.** Wherever an id is taken a name is too: a plan, spec, task, group or
   event by name, a level by name or prefix, a requirement by key (`MIS-1`) or statement, a person
   by name or email, compared without case. `read_plan` and `read_spec` give outlines that use the

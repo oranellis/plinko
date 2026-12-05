@@ -33,8 +33,8 @@ use crate::{
         spec::{Access, Member, Place, Spec, State},
         timeline::{EventPatch, EventUpdate, NewEvent},
         update::{
-            NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch, SpecTenantUpdate,
-            SpecUpdate,
+            LevelPatch, NewGroup, NewLevel, NewRequirement, NewSpec, RequirementPatch,
+            SpecTenantUpdate, SpecUpdate,
         },
     },
     scheduler::state::TenantVolatileState,
@@ -766,6 +766,31 @@ fn add_level(t: &Tenant, input: &Value) -> Built {
     )?])
 }
 
+fn edit_level(t: &Tenant, input: &Value) -> Built {
+    let (_, spec) = spec(t, &text(input, "spec")?)?;
+    let id = level(spec, &text(input, "level")?)?;
+    let after = match maybe_text(input, "below")? {
+        None => None,
+        Some(asked) if asked.is_empty() => Some(None),
+        Some(asked) => Some(Some(level(spec, &asked)?)),
+    };
+    let patch = LevelPatch {
+        id,
+        name: maybe_text(input, "name")?,
+        prefix: maybe_text(input, "prefix")?,
+        rules: None,
+        after,
+    };
+    if patch.name.is_none() && patch.prefix.is_none() && patch.after.is_none() {
+        return Err("Say what to change: name, prefix or below".to_string());
+    }
+    Ok(vec![to_spec(
+        spec,
+        input,
+        SpecUpdate::Level(Crud::Update(patch)),
+    )?])
+}
+
 /// After what in `place` something new goes: `after`, if named, else at the end
 fn after_in(spec: &Spec, place: Place, input: &Value) -> Result<Option<Member>, String> {
     match maybe_text(input, "after")? {
@@ -1198,6 +1223,26 @@ pub static TOOLS: &[Tool] = &[
         required: &["spec", "name", "prefix"],
         destructive: false,
         build: add_level,
+    },
+    Tool {
+        name: "edit_level",
+        title: "Edit a level of a spec",
+        description: "Renames a level, changes its prefix, or moves it. A new prefix is for \
+            requirements made after: those already there keep their keys, and numbering carries \
+            on, so with prefix SYS the next might be SYS-7.",
+        properties: || {
+            json!({
+                "spec": s("The spec, by name or id"),
+                "level": s("The level, by name, prefix or id"),
+                "name": s("A new name"),
+                "prefix": s("A new key prefix"),
+                "below": s("Move it below this level; \"\" for the top"),
+                "on_event": on_event(),
+            })
+        },
+        required: &["spec", "level"],
+        destructive: false,
+        build: edit_level,
     },
     Tool {
         name: "add_spec_group",
