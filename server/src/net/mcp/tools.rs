@@ -64,6 +64,10 @@ impl Tool {
             "description": "Check it and say what it would change, changing nothing",
             "default": false,
         });
+        properties["details"] = json!({
+            "type": "boolean",
+            "description": "Also list every field of the tenant that changes, by path",
+        });
         json!({
             "name": self.name,
             "title": self.title,

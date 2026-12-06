@@ -281,14 +281,7 @@ async fn a_dry_run_says_what_it_would_do_and_changes_nothing() {
     let said = &tried["structuredContent"];
     assert_eq!(said["dry_run"], true);
     assert!(said["would_make"]["plan"].is_string());
-    let changes = said["changes"].as_array().unwrap();
-    assert!(
-        changes
-            .iter()
-            .any(|c| c["path"].as_str().unwrap().starts_with("plans.")
-                && c["added"]["name"] == "Rover build"),
-        "{changes:?}"
-    );
+    assert_eq!(said["summary"], json!(["creates plan Rover build"]));
     assert!(plan_names(&s.app, &token).await.is_empty(), "nothing made");
     // made for real, it is there, and read by name
     let made = tool(
@@ -765,8 +758,12 @@ async fn a_level_is_edited_and_a_list_of_updates_tried_together() {
         json!({ "updates": updates, "dry_run": true }),
     )
     .await;
-    let changes = ok(&tried)["changes"].to_string();
-    assert!(changes.contains("SYS2-1"), "{changes}");
+    let summary = ok(&tried)["summary"].to_string();
+    assert!(
+        summary.contains(r#"adds requirement SYS2-1 \"Under\""#),
+        "{summary}"
+    );
+    assert!(summary.contains("MIS-1: links none → SYS2-1"), "{summary}");
     assert_eq!(
         tried["structuredContent"]["would_make"]["item"]
             .as_str()
@@ -801,6 +798,114 @@ async fn a_level_is_edited_and_a_list_of_updates_tried_together() {
             .unwrap()
             .contains("at updates[1]"),
         "{refused}"
+    );
+}
+// }}}
+
+// a_change_says_what_it_did_in_words {{{
+#[tokio::test]
+async fn a_change_says_what_it_did_in_words() {
+    let s = server();
+    let token = workspace(&s).await;
+    let calls = [
+        (
+            "add_task_group",
+            json!({ "plan": "Rover build", "name": "Chassis" }),
+            vec![r#"Rover build: adds task group "Chassis""#],
+        ),
+        (
+            "add_task",
+            json!({ "plan": "Rover build", "name": "Design", "group": "Chassis", "duration": 3 }),
+            vec![r#"Rover build: adds task "Design" in group "Chassis" (duration 3)"#],
+        ),
+        (
+            "add_task",
+            json!({ "plan": "Rover build", "name": "Build", "duration": 5, "depends_on": ["Design"], "workers": [{ "who": "Admin", "hours": 6 }], "constraint": { "kind": "Earliest", "date": "2030-01-01" } }),
+            vec![
+                r#"Rover build: adds task "Build" (duration 5; depends on "Design"; workers Admin 6h; constraint Earliest 2030-01-01)"#,
+            ],
+        ),
+        (
+            "edit_task",
+            json!({ "plan": "Rover build", "task": "Build", "duration": 8, "status": "InProgress", "depends_on": [] }),
+            vec![
+                r#"Rover build: task "Build": depends on "Design" → none; duration 5 → 8; status NotStarted → InProgress"#,
+            ],
+        ),
+        (
+            "add_requirement",
+            json!({ "spec": "Rover", "level": "SYS", "statement": "The wheels shall turn" }),
+            vec![r#"Rover: adds requirement SYS-1 "The wheels shall turn" to level System"#],
+        ),
+        (
+            "add_spec_group",
+            json!({ "spec": "Rover", "level": "MIS", "name": "Driving" }),
+            vec!["Rover: adds group Driving to level Mission"],
+        ),
+        (
+            "add_requirement",
+            json!({ "spec": "Rover", "group": "Driving", "statement": "The rover shall cross the crater", "links_to": ["SYS-1"], "owner": "Admin" }),
+            vec![
+                r#"Rover: adds requirement MIS-1 "The rover shall cross the crater" to group Driving, linked to SYS-1, owned by Admin"#,
+            ],
+        ),
+        (
+            "edit_requirement",
+            json!({ "spec": "Rover", "requirement": "MIS-1", "state": "Completed" }),
+            vec![r#"Rover: MIS-1: state "Open" → "Completed""#],
+        ),
+        (
+            "edit_level",
+            json!({ "spec": "Rover", "level": "MIS", "prefix": "STK" }),
+            vec![r#"Rover: level Mission: prefix "MIS" → "STK""#],
+        ),
+        (
+            "move_spec_items",
+            json!({ "spec": "Rover", "items": ["MIS-1"], "level": "STK" }),
+            vec!["Rover: MIS-1: moves to level Mission"],
+        ),
+        (
+            "add_milestone",
+            json!({ "plan": "Rover build", "name": "Reviewed" }),
+            vec![r#"Rover build: adds milestone "Reviewed""#],
+        ),
+        (
+            "add_event",
+            json!({ "spec": "Rover", "name": "PDR" }),
+            vec!["Rover: adds event PDR"],
+        ),
+        (
+            "tie_milestone",
+            json!({ "plan": "Rover build", "milestone": "Reviewed", "spec": "Rover", "event": "PDR", "dry_run": true }),
+            vec![r#"Rover build: milestone "Reviewed": tied to nothing → event "PDR""#],
+        ),
+        (
+            "remove_spec_item",
+            json!({ "spec": "Rover", "item": "SYS-1", "dry_run": true }),
+            vec![
+                r#"Rover: removes requirement SYS-1 "The wheels shall turn""#,
+                "Rover: MIS-1: links SYS-1 → none",
+            ],
+        ),
+        (
+            "remove_plan_item",
+            json!({ "plan": "Rover build", "item": "Design" }),
+            vec![r#"Rover build: removes task "Design""#],
+        ),
+    ];
+    for (name, input, expected) in calls {
+        let result = tool(&s.app, &token, name, input).await;
+        assert_eq!(ok(&result)["summary"], json!(expected), "{name}");
+        assert!(
+            result["structuredContent"].get("changes").is_none(),
+            "only with details"
+        );
+    }
+    let detailed = tool(&s.app, &token, "edit_task", json!({ "plan": "Rover build", "task": "Build", "duration": 2, "dry_run": true, "details": true })).await;
+    assert!(
+        ok(&detailed)["changes"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
     );
 }
 // }}}

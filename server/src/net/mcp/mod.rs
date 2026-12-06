@@ -2,6 +2,7 @@
 //! with JSON, signed in with an agent's token. Its tools read the tenant as the token's user sees
 //! it, and make or try any update the web page can, through the same checks. See `docs/agents.md`.
 
+mod summary;
 mod tools;
 
 // modules {{{
@@ -51,7 +52,8 @@ Plans hold tasks, task groups (which nest), milestones, buffers and delays. Each
 Tasks have a duration in working days, dependencies on other items, and allocations of people; \
 the server schedules every plan and gives each task its dates, which `read_plan` returns.
 
-Specs hold requirements in levels, ordered top down (for example Mission, System, Subsystem). A \
+Specs hold requirements in levels, ordered top down, each named by the spec's authors (such as \
+stakeholder, system and component needs) with a prefix that starts its requirements' keys. A \
 level holds requirements and groups, which nest. A requirement links down to requirements or \
 groups on lower levels. A spec has a timeline of events (reviews and baselines, such as SRR, PDR, \
 CDR), completed in order; a milestone of a plan can be tied to an event, and is then reached only \
@@ -61,7 +63,8 @@ Work like this: call `overview` to find plans and specs, then `read_plan` or `re
 their items. Every tool takes names as well as ids: a plan or spec by name, a task by name, a \
 requirement by its key (as SYS-4), a person by name or email. Change things with the tools named \
 for the task (add_task, add_requirement, link_requirements, tie_milestone, ...); each takes \
-`dry_run: true` to say what it would change without changing it. `apply_update` takes any update \
+`dry_run: true` to say what it would change without changing it, a line for each thing, in \
+`summary`. `apply_update` takes any update \
 the web page can send, for anything those tools do not cover. A refused change says what was \
 wrong and where, and changes nothing.";
 // }}}
@@ -203,6 +206,10 @@ fn tools() -> Value {
                         "description": "Check it and say what it would do, changing nothing",
                         "default": false,
                     },
+                    "details": {
+                        "type": "boolean",
+                        "description": "Also list every field of the tenant that changes, by path",
+                    },
                 },
             },
             "annotations": { "destructiveHint": true },
@@ -279,7 +286,7 @@ fn apply_description() -> String {
     ];
     let mut said = String::from(
         "Makes any update the web page can, checked the same way, or with dry_run tries it on a \
-         copy and says what would change. Use the tools named for a task first: this takes ids \
+         copy and says what would change, a line for each thing. Use the tools named for a task first: this takes ids \
          only, as read_plan and read_spec give them. updates takes a list, made in order, all or \
          none, and tried together with dry_run, so a dry run can show what a change leads to. A \
          refused update says what was wrong and where.\n\n\
@@ -498,7 +505,7 @@ async fn change(
     let outcome = handle
         .agent_update(token.user, via(token), updates, dry_run)
         .await?;
-    Ok(outcome_json(&outcome, dry_run))
+    Ok(outcome_json(&outcome, dry_run, details(input)))
 }
 
 async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Value, String> {
@@ -533,19 +540,28 @@ async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Valu
     let outcome = handle
         .agent_update(token.user, via(token), updates, dry_run)
         .await?;
-    Ok(outcome_json(&outcome, dry_run))
+    Ok(outcome_json(&outcome, dry_run, details(input)))
 }
 
-fn outcome_json(outcome: &AgentOutcome, dry_run: bool) -> Value {
+fn details(input: &Value) -> bool {
+    input.get("details").and_then(Value::as_bool) == Some(true)
+}
+
+/// What a change did or would do: a line for each thing, and with `details` every field of the
+/// tenant that differs
+fn outcome_json(outcome: &AgentOutcome, dry_run: bool, details: bool) -> Value {
     let mut changes = Vec::new();
     let mut more = 0;
-    diff(
-        &tenant_json(&outcome.before),
-        &tenant_json(&outcome.after),
-        "",
-        &mut changes,
-        &mut more,
-    );
+    if details {
+        diff(
+            &tenant_json(&outcome.before),
+            &tenant_json(&outcome.after),
+            "",
+            &mut changes,
+            &mut more,
+        );
+    }
+    let summary = summary::summary(&outcome.before, &outcome.after);
     let created: Vec<Value> = outcome
         .created
         .iter()
@@ -581,7 +597,10 @@ fn outcome_json(outcome: &AgentOutcome, dry_run: bool) -> Value {
         };
         said.insert(key.into(), created);
     }
-    said.insert("changes".into(), Value::Array(changes));
+    said.insert("summary".into(), json!(summary));
+    if details {
+        said.insert("changes".into(), Value::Array(changes));
+    }
     if more > 0 {
         said.insert("more_changes".into(), json!(more));
     }

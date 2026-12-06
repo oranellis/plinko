@@ -140,9 +140,12 @@ so that is where the information goes.
 - **Errors that teach.** A refused request says what was wrong and where (`expected an event, by id
   or name, at .tie`), the shape that operation takes, and an example put right. Agents correct
   themselves from errors far more reliably than from documentation.
-- **A dry run says what it would do.** What would change, as the spec history words it, and what it
-  would move: "the milestone moves from 3 Dec to 9 Dec", "this would make a loop with the plan's
-  dependencies". A bare "ok" teaches nothing.
+- **A dry run says what it would do.** Built: every change, tried or made, returns `summary`, a
+  line for each thing in the tools' own words, as `Rover: adds requirement SYS-9 "..." to group
+  Power, linked to CMP-2` or `Rover build: task "Build": duration 5 → 8; status NotStarted →
+  InProgress`. A spec's lines come from the same comparison its history keeps. `details` adds
+  every field of the tenant that differs, by path. Still to come: what it would move in the
+  schedule, which a dry run does not work out.
 - **Help one step away.** Every error names the tool to read about it, and a `describe` tool gives
   the schema and an example of any part of an update.
 
@@ -166,7 +169,7 @@ so that is where the information goes.
 2. `/mcp` taking only tokens, with the instructions, the reads, and `apply_update` with dry runs and
    errors that teach. Built.
 3. Tools the size of a task, and names in place of ids. Built; next, what each item read can do
-   next, a dry run worded as the history words it, and the history page showing and filtering
+   next, and the history page showing and filtering
    `via`.
 4. Scopes for tokens, short lived tokens, then OAuth for MCP hosts.
 
