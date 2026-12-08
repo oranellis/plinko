@@ -30,7 +30,7 @@ use crate::{
             ConstraintViolation, PlanVolatileState, TargetForecast, TenantVolatileState,
             UnscheduledReason,
         },
-        status::statuses_across,
+        status::{done_groups, statuses_across},
     },
 };
 // }}}
@@ -196,7 +196,14 @@ impl Writer<'_> {
                         constraint: item.time_constraint(),
                         end: NodeEnd::End,
                     };
-                    if let Some(range) = range {
+                    // what has happened is past being late; with no work before it, it has not
+                    // happened but floats with today
+                    let done = self.statuses[id] == DerivedStatus::Completed
+                        && self
+                            .lowered(node)
+                            .and_then(|l| self.happened(self.pass, l.end))
+                            .is_some();
+                    if let Some(range) = range.filter(|_| !done) {
                         self.violation(&mut out, node, constraint, range);
                     }
                 }
@@ -299,6 +306,7 @@ impl Writer<'_> {
     /// Groups cover their members, so they go last, innermost first
     fn groups(&self, out: &mut PlanVolatileState) {
         let members = self.plan.members_by_group();
+        let done = done_groups(self.plan);
         let mut left: Vec<Uuid> = self.plan.task_groups().keys().copied().collect();
         left.sort();
         while !left.is_empty() {
@@ -326,7 +334,10 @@ impl Writer<'_> {
                     let state = task_group::VolatileState { date_range };
                     out.task_groups.insert(id, state);
                     let constraint = self.plan.task_groups()[&id].time_constraint();
-                    self.violation(out, node, constraint, date_range);
+                    // like a task, a group whose work is all done is past being late
+                    if !done.contains(&id) {
+                        self.violation(out, node, constraint, date_range);
+                    }
                 }
                 None => {
                     let start = self.lowered(node).and_then(|l| self.at(self.pass, l.start));

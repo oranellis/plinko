@@ -744,6 +744,48 @@ fn time_constraints_hold_or_are_reported_violated() {
 }
 // }}}
 
+// what_finished_late_is_no_longer_reported {{{
+#[test]
+fn what_finished_late_is_no_longer_reported() {
+    let mut world = World::new();
+    let latest = |world: &mut World, id: Uuid| {
+        world.plan_update(PlanUpdate::Milestone(Crud::Update(MilestonePatch {
+            id,
+            time_constraint: Some(TimeConstraint::Latest(d(1))),
+            ..Default::default()
+        })));
+    };
+    // a group and a milestone after it, both finished days after they were due
+    let finished = world.group(&[]);
+    constrain_group(&mut world, finished, on_end(TimeConstraint::Latest(d(1))));
+    let work = world.task_in(Parent::Node(finished), 3, &[], &[]);
+    world.set_state(work, Status::Completed, Some(2), Some(4));
+    let happened = world.milestone(&[after(PlanNode::TaskGroup(finished))]);
+    latest(&mut world, happened);
+    // the same, with work still to do
+    let open = world.group(&[]);
+    constrain_group(&mut world, open, on_end(TimeConstraint::Latest(d(1))));
+    world.task_in(Parent::Node(open), 3, &[], &[]);
+    let pending = world.milestone(&[after(PlanNode::TaskGroup(open))]);
+    latest(&mut world, pending);
+    // with nothing in or before them, nothing has finished: they hold a place for work to come
+    let empty = world.group(&[]);
+    constrain_group(&mut world, empty, on_end(TimeConstraint::Latest(d(1))));
+    let alone = world.milestone(&[]);
+    latest(&mut world, alone);
+    world.apply(TenantUpdateType::SetToday(d(8)));
+    let state = world.solve();
+    let violations = &state.constraint_violations;
+    assert!(!violations.contains_key(&PlanNode::TaskGroup(finished)));
+    assert!(!violations.contains_key(&PlanNode::Milestone(happened)));
+    assert!(violations.contains_key(&PlanNode::TaskGroup(open)));
+    assert!(violations.contains_key(&PlanNode::Milestone(pending)));
+    assert!(violations.contains_key(&PlanNode::TaskGroup(empty)));
+    assert!(violations.contains_key(&PlanNode::Milestone(alone)));
+    assert_eq!(violations.len(), 4, "{violations:?}");
+}
+// }}}
+
 // hard_dated_chains_go_before_target_chains_before_the_rest {{{
 #[test]
 fn hard_dated_chains_go_before_target_chains_before_the_rest() {

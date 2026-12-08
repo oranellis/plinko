@@ -1,5 +1,5 @@
 // modules {{{
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
@@ -35,6 +35,23 @@ pub fn milestone_statuses(plan: &Plan) -> HashMap<Uuid, DerivedStatus> {
             };
             (*id, status)
         })
+        .collect()
+}
+// }}}
+
+// done_groups {{{
+/// Groups whose members, and what they wait for, are all completed or dropped; an empty group
+/// holds a place for work to come, so is never done
+pub fn done_groups(plan: &Plan) -> HashSet<Uuid> {
+    let mut derive = Derive {
+        plan,
+        done: HashMap::new(),
+        active: HashMap::new(),
+    };
+    plan.task_groups()
+        .keys()
+        .copied()
+        .filter(|id| !derive.members(*id).is_empty() && derive.is_done(PlanNode::TaskGroup(*id)))
         .collect()
 }
 // }}}
