@@ -131,7 +131,18 @@ fn specs(before: &Tenant, after: &Tenant, lines: &mut Vec<String>) {
             is.and_then(|s| spec_name(s, id))
                 .or_else(|| was.and_then(|s| spec_name(s, id)))
         };
-        for change in history::changes(was, is) {
+        // changes of one kind come in the order of their ids, which are random: what is added or
+        // removed goes before the changes that follow from it, as a link to something removed
+        let mut changes = history::changes(was, is);
+        changes.sort_by_key(|c| {
+            let op = match c.op {
+                Op::Added => 0,
+                Op::Removed => 1,
+                Op::Changed => 2,
+            };
+            (c.kind as u8, op)
+        });
+        for change in changes {
             let what = change.id.and_then(name);
             let line = match (change.kind, change.op) {
                 (Kind::Spec, Op::Added) => format!("creates spec {}", spec.name()),
