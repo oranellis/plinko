@@ -179,7 +179,7 @@ pub fn seen_digest(
     plans.sort();
     // FNV-1a
     let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in plans.iter().flat_map(|p| p.bytes().chain([b','])) {
+    for byte in plans.iter().flat_map(|p| p.bytes().chain(*b",")) {
         digest ^= u64::from(byte);
         digest = digest.wrapping_mul(0x0100_0000_01b3);
     }

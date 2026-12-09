@@ -264,7 +264,10 @@ async fn listen(server: &Server) -> std::net::SocketAddr {
     address
 }
 
-async fn connect(address: std::net::SocketAddr, token: &str) -> Result<Socket, tungstenite::Error> {
+async fn connect(
+    address: std::net::SocketAddr,
+    token: &str,
+) -> Result<Socket, Box<tungstenite::Error>> {
     connect_resuming(address, token, None).await
 }
 
@@ -272,7 +275,7 @@ async fn connect_resuming(
     address: std::net::SocketAddr,
     token: &str,
     resume: Option<Resume>,
-) -> Result<Socket, tungstenite::Error> {
+) -> Result<Socket, Box<tungstenite::Error>> {
     connect_with(address, token, &socket_query(resume)).await
 }
 
@@ -280,7 +283,7 @@ async fn connect_with(
     address: std::net::SocketAddr,
     token: &str,
     query: &str,
-) -> Result<Socket, tungstenite::Error> {
+) -> Result<Socket, Box<tungstenite::Error>> {
     let mut request = format!("ws://{address}/ws{query}")
         .into_client_request()
         .unwrap();
@@ -291,6 +294,7 @@ async fn connect_with(
     tokio_tungstenite::connect_async(request)
         .await
         .map(|(socket, _)| socket)
+        .map_err(Box::new)
 }
 
 async fn next(socket: &mut Socket) -> ServerMessage {
