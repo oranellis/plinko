@@ -174,6 +174,56 @@ async fn the_clients_files_are_checked_for_a_new_release_each_time() {
 }
 // }}}
 
+// a_compressed_copy_is_sent_to_a_browser_that_accepts_it {{{
+#[tokio::test]
+async fn a_compressed_copy_is_sent_to_a_browser_that_accepts_it() {
+    let server = server().await;
+    let dir = std::env::temp_dir().join(format!("plinko-files-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html>").unwrap();
+    std::fs::write(dir.join("plinko_client_bg.wasm"), "plain").unwrap();
+    std::fs::write(dir.join("plinko_client_bg.wasm.br"), "brotli").unwrap();
+    std::fs::write(dir.join("plinko_client_bg.wasm.gz"), "gzip").unwrap();
+    std::fs::write(dir.join("style.css"), "only plain").unwrap();
+    let app = http::router(server.handle.clone(), Some(dir.clone()), false);
+    let get = |path: &str, accepts: Option<&str>| {
+        let request = Request::get(path);
+        let request = match accepts {
+            Some(accepts) => request.header(header::ACCEPT_ENCODING, accepts),
+            None => request,
+        };
+        request.body(Body::empty()).unwrap()
+    };
+    let wasm = "/plinko_client_bg.wasm";
+    let cases = [
+        (wasm, Some("gzip, deflate, br"), Some("br"), "brotli"),
+        (wasm, Some("gzip"), Some("gzip"), "gzip"),
+        (wasm, None, None, "plain"),
+        ("/style.css", Some("gzip, br"), None, "only plain"),
+    ];
+    for (path, accepts, encoding, body) in cases {
+        let (status, headers, sent) = call(&app, get(path, accepts)).await;
+        assert_eq!(status, StatusCode::OK, "{path} {accepts:?}");
+        let sent_encoding = headers
+            .get(header::CONTENT_ENCODING)
+            .map(|e| e.to_str().unwrap());
+        assert_eq!(sent_encoding, encoding, "{path} {accepts:?}");
+        assert_eq!(sent, body.as_bytes(), "{path} {accepts:?}");
+        assert_eq!(
+            headers[header::CACHE_CONTROL],
+            "no-cache",
+            "{path} {accepts:?}"
+        );
+        assert_eq!(
+            headers[header::VARY],
+            "accept-encoding",
+            "{path} {accepts:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+// }}}
+
 // requests_from_other_origins_are_refused {{{
 #[tokio::test]
 async fn requests_from_other_origins_are_refused() {

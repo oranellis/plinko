@@ -21,8 +21,10 @@ worth deploying, and `release`, GitHub's default branch, always points at the la
 ## Steps
 
 1. `deploy/build.sh` checks formatting (`cargo fmt`) and lints (`cargo clippy`, warnings are
-   errors) and stops if either fails, then builds the release client and server (the client is much smaller if
-   `wasm-opt` is installed, and the proxy should gzip it, see the nginx example).
+   errors) and stops if either fails, then builds the release client and server. The client is
+   much smaller if `wasm-opt` is installed, and the build puts a gzip copy of its large files
+   beside them, and a brotli one if `brotli` is installed, which the server sends to browsers
+   that accept them, so no proxy needs to compress it.
 2. `sudo deploy/install.sh [prefix]` installs them, makes the `plinko` user and the systemd
    template `plinko@.service`. Run it again to update, then `systemctl restart 'plinko@*'`.
 3. `sudo deploy/new_tenant.sh <name> <port> <admin email>` makes a tenant, starts it, and prints

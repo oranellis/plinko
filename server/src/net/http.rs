@@ -97,8 +97,16 @@ pub fn router(handle: Handle, files: Option<PathBuf>, secure_cookies: bool) -> R
         .with_state(state);
     match files {
         Some(dir) => {
-            let index = ServeFile::new(dir.join("index.html"));
-            app.fallback_service(ServeDir::new(dir).fallback(index))
+            // a release build has a .br and a .gz beside each large file, sent instead when the
+            // browser accepts them; without them the file itself is sent
+            let index = ServeFile::new(dir.join("index.html"))
+                .precompressed_br()
+                .precompressed_gzip();
+            let files = ServeDir::new(dir)
+                .precompressed_br()
+                .precompressed_gzip()
+                .fallback(index);
+            app.fallback_service(files)
                 .layer(axum::middleware::map_response(revalidated))
         }
         None => app,
@@ -106,12 +114,14 @@ pub fn router(handle: Handle, files: Option<PathBuf>, secure_cookies: bool) -> R
 }
 
 /// The client's files keep their names from one release to the next, so the browser checks
-/// them each time, which costs only a not modified while they are the same
+/// them each time, which costs only a not modified while they are the same. A file may be sent
+/// compressed, so a cache must keep a copy for each encoding asked for.
 async fn revalidated(mut response: Response) -> Response {
     let headers = response.headers_mut();
     if !headers.contains_key(header::CACHE_CONTROL) {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
+    headers.append(header::VARY, HeaderValue::from_static("accept-encoding"));
     response
 }
 // }}}
