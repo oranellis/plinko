@@ -6,6 +6,7 @@ use plinko::{
     multitenancy::tenant_update::{PlanTenantUpdate, TenantUpdateType},
     planner::{plan::NewPlan, plan_update::PlanUpdate},
     protocol::Created,
+    scheduler::state::UnscheduledReason,
 };
 
 use crate::{
@@ -169,8 +170,13 @@ pub fn use_cards() -> Memo<Vec<Card>> {
                             last_target: state
                                 .filter(|_| !plan.targets().is_empty())
                                 .and_then(|s| s.targets.values().map(|t| t.forecast).max()),
-                            problems: state
-                                .map_or(0, |s| s.unscheduled.len() + s.constraint_violations.len()),
+                            // a dropped task is not scheduled on purpose, so not a problem
+                            problems: state.map_or(0, |s| {
+                                let unscheduled = s.unscheduled.values();
+                                let unscheduled =
+                                    unscheduled.filter(|r| **r != UnscheduledReason::Dropped);
+                                unscheduled.count() + s.constraint_violations.len()
+                            }),
                             favourite: starred.contains(plan.id()),
                             member: me.is_some_and(|me| tenant.member_of(plan.id(), &me)),
                             public: plan.public(),

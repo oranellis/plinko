@@ -567,7 +567,8 @@ const CHART_ROWS: &[Binding<EditKeys>] = &[
     },
     doc(
         &["v"],
-        "View options: then l list, a collapse or expand all plans, m my items, s split by person",
+        "View options: then l list, a collapse or expand all plans, m my items, s split by person, \
+         d dropped items",
     ),
     doc(
         &["shift"],

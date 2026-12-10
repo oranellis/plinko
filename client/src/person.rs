@@ -784,7 +784,7 @@ fn Booked(who: Uuid) -> impl IntoView {
             // their tasks on every plan: yours alone, or everyone's split by person
             <button type="button" class="quiet more-link" on:click=move |_| {
                 let mine = yours();
-                open_view(ViewOptions { mine, split: !mine });
+                open_view(ViewOptions { mine, split: !mine, ..Default::default() });
                 navigate(Route::Plan(crate::nav::Viewed::All, crate::nav::PlanTab::Gantt, None));
             }>{move || if yours() { "My Tasks ›" } else { "Their Tasks ›" }}</button>
         </section>

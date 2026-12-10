@@ -171,7 +171,7 @@ fn FinderWindow(on_close: Callback<()>) -> impl IntoView {
                                 class:at=move || found.is_at(i)
                                 on:click=move |ev| {
                                     if all {
-                                        crate::views::open_view(crate::views::ViewOptions { mine, split: false });
+                                        crate::views::open_view(crate::views::ViewOptions { mine, split: false, ..Default::default() });
                                     }
                                     if let Some(popup) = popup {
                                         ev.prevent_default();

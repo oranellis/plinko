@@ -86,7 +86,8 @@ Written: `TenantVolatileState { plans, users }` (`scheduler/state.rs`).
   itself back, for a group its last members (those nothing else in it depends on). Latest and
   fixed dates are hard dates: missing one is a violation. A task in progress has only its latest
   last day left to miss, as it has started. Completed, on hold and dropped tasks miss nothing.
-- **Unscheduled reasons:** `Dropped`, `NoEligibleWorkers` (a collection resolves to nobody),
+- **Unscheduled reasons:** `Dropped` (a dropped task, or a group whose members are all dropped),
+  `NoEligibleWorkers` (a collection resolves to nobody),
   `NoCapacity` (no days within the furthest horizon), `NotEnoughPeople` (its workers cannot
   each have a different person, see below),
   `DependsOnUnscheduled` (it lists dependencies and none of them is scheduled, or its group has

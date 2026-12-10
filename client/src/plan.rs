@@ -379,6 +379,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         let ids = plan_ids.get();
         track();
         let only = me.get().filter(|_| view.get().mine);
+        let dropped = view.get().dropped;
         collapsed.with(|collapsed| {
             sync.schedule.with_untracked(|s| {
                 ids.iter()
@@ -389,6 +390,9 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             if let Some(who) = only {
                                 let keep = scene::related(p, state, who);
                                 rows.retain(|r| keep.contains(&r.node));
+                            }
+                            if !dropped {
+                                rows.retain(|r| !r.dropped());
                             }
                             Some((p.name().to_string(), rows))
                         })
@@ -427,6 +431,7 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             only,
                             split,
                             faces: options.split,
+                            dropped: options.dropped,
                             load: &load,
                         };
                         Some(scene::compose(&shown, &options, collapsed, t.today()))
@@ -476,7 +481,13 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
         sync.tenant
             .with(|t| t.as_ref().map(|t| t.today()).unwrap_or_default())
     });
-    let unplaced = Memo::new(move |_| scene.with(|s| s.unplaced.len()));
+    // the unplaced, and of them the problems: all but the dropped
+    let unplaced = Memo::new(move |_| {
+        scene.with(|s| {
+            let problems = s.unplaced.iter().filter(|u| !u.dropped).count();
+            (s.unplaced.len(), problems)
+        })
+    });
 
     let viewport = RwSignal::new(None::<Viewport>);
     // the chart opens where the one before it was, a day for a day, and is remembered as what the
@@ -1137,16 +1148,24 @@ pub fn PlanPage(viewed: Viewed) -> impl IntoView {
                             {keeping_button("Search", IconKind::Search, "/", Callback::new(move |_| searching.set(true)))}
                     </div>
                     <div class="toolbar-right">
-                        <Show when=move || { unplaced.get() > 0 }>
+                        <Show when=move || { unplaced.get().0 > 0 }>
+                            // dropped tasks alone are not a problem, so they show no alert
                             <button
                                 type="button"
-                                class="toolbar-btn problem keeps"
+                                class="toolbar-btn keeps"
+                                class:problem=move || { unplaced.get().1 > 0 }
                                 title="Not scheduled"
                                 aria-label="Items that are not scheduled"
                                 on:click=move |_| listing.set(true)
                             >
-                                <Icon kind=IconKind::Alert />
-                                <span class="badge">{move || unplaced.get()}</span>
+                                {move || match unplaced.get().1 {
+                                    0 => view! { <Icon kind=IconKind::Drop /> }.into_any(),
+                                    n => view! {
+                                        <Icon kind=IconKind::Alert />
+                                        <span class="badge">{n}</span>
+                                    }
+                                    .into_any(),
+                                }}
                             </button>
                         </Show>
                             <crate::views::ViewButton
@@ -1817,7 +1836,7 @@ fn UnplacedWindow(
                         <li>
                             <button type="button" on:click=move |_| on_open.run(node)>
                                 <strong>{u.name.clone()}</strong>
-                                <span class="problem">{u.reason.clone()}</span>
+                                <span class:problem=!u.dropped class:muted=u.dropped>{u.reason.clone()}</span>
                             </button>
                         </li>
                     }
@@ -1951,8 +1970,15 @@ fn PlanRows(
                             on:click=move |_| on_open.run(node)
                         >
                             <strong>{row.name.clone()}</strong>
-                            <span class="dates">{dates.unwrap_or_else(|| "Not scheduled".to_string())}</span>
-                            {row.unscheduled.map(|r| view! { <span class="problem">{format!("⚠ {}", model::reason(r))}</span> })}
+                            {if row.dropped() {
+                                view! { <span class="dates muted">"Dropped"</span> }.into_any()
+                            } else {
+                                view! {
+                                    <span class="dates">{dates.unwrap_or_else(|| "Not scheduled".to_string())}</span>
+                                    {row.unscheduled.map(|r| view! { <span class="problem">{format!("⚠ {}", model::reason(r))}</span> })}
+                                }
+                                .into_any()
+                            }}
                             {row.violated.then(|| view! { <span class="problem">"⚠ Misses its date"</span> })}
                         </button>
                     </li>

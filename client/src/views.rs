@@ -16,6 +16,8 @@ use crate::{
 pub struct ViewOptions {
     pub mine: bool,
     pub split: bool,
+    /// Dropped tasks are listed, among what is not scheduled, though they are not a problem
+    pub dropped: bool,
 }
 
 /// The options the next chart opened starts with, asked for from another page
@@ -167,6 +169,7 @@ pub fn ViewButton(
         *o = ViewOptions {
             mine: on,
             split: o.split && !on,
+            ..*o
         }
     };
     let split = |o: ViewOptions| o.split;
@@ -174,8 +177,11 @@ pub fn ViewButton(
         *o = ViewOptions {
             split: on,
             mine: o.mine && !on,
+            ..*o
         }
     };
+    let dropped = |o: ViewOptions| o.dropped;
+    let set_dropped = |o: &mut ViewOptions, on| o.dropped = on;
     // v opens it and its letters choose, ahead of the page's own letters
     crate::ui::window_capture("keydown", move |ev: web_sys::KeyboardEvent| {
         let modifier = matches!(ev.key().as_str(), "Shift" | "Control" | "Alt" | "Meta");
@@ -211,6 +217,7 @@ pub fn ViewButton(
             }
             "m" => flip(mine, set_mine),
             "s" => flip(split, set_split),
+            "d" => flip(dropped, set_dropped),
             // closed as the top scope, so nothing under it closes too
             "Escape" => return,
             // any other key closes it
@@ -294,6 +301,7 @@ pub fn ViewButton(
                     })}
                     {toggle("My items", 'm', mine, set_mine)}
                     {toggle("Split by person", 's', split, set_split)}
+                    {toggle("Dropped items", 'd', dropped, set_dropped)}
                 </div>
             </Show>
         </div>

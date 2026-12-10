@@ -1131,6 +1131,37 @@ fn empty_groups_last_three_calendar_days_and_groups_of_unscheduled_members_are_u
 }
 // }}}
 
+// groups_of_only_dropped_members_are_dropped {{{
+#[test]
+fn groups_of_only_dropped_members_are_dropped() {
+    let mut world = World::new();
+    let alice = world.user();
+    let outer = world.group(&[]);
+    let inner = world.group(&[]);
+    world.plan_update(PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
+        id: inner,
+        parent: Some(Parent::Node(outer)),
+        ..Default::default()
+    })));
+    let gone = world.task_in(Parent::Node(inner), 1, &[(user(alice), 8)], &[]);
+    let also = world.task_in(Parent::Node(outer), 1, &[(user(alice), 8)], &[]);
+    // a group with something dropped and something that cannot be scheduled is not dropped
+    let mixed = world.group(&[]);
+    let lost = world.task_in(Parent::Node(mixed), 1, &[(user(alice), 8)], &[]);
+    let nobody = world.tag(&[]);
+    world.saved = true;
+    world.task_in(Parent::Node(mixed), 1, &[(tagged(nobody), 8)], &[]);
+    for task in [gone, also, lost] {
+        world.set_state(task, Status::Dropped, None, None);
+    }
+    let state = world.solve();
+    let reason = |group| state.unscheduled[&PlanNode::TaskGroup(group)];
+    assert_eq!(reason(inner), UnscheduledReason::Dropped);
+    assert_eq!(reason(outer), UnscheduledReason::Dropped);
+    assert_eq!(reason(mixed), UnscheduledReason::NoScheduledMembers);
+}
+// }}}
+
 // buffers_hold_back_what_follows_and_shrink_for_hard_dates {{{
 #[test]
 fn buffers_hold_back_what_follows_and_shrink_for_hard_dates() {

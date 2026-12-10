@@ -9,7 +9,7 @@ use plinko::{
     common::short_id::ShortId,
     planner::items::{dependency::PlanNode, parent::Parent, task::Assignee},
     planner::plan::Plan,
-    scheduler::state::PlanVolatileState,
+    scheduler::state::{PlanVolatileState, UnscheduledReason},
 };
 use uuid::Uuid;
 
@@ -46,6 +46,8 @@ pub struct Unplaced {
     pub node: PlanNode,
     pub name: String,
     pub reason: String,
+    /// A dropped task, which is not a problem
+    pub dropped: bool,
 }
 
 /// A person's band: their name and pies lane, an optional lane of work on plans not shown, then their items
@@ -110,6 +112,8 @@ pub struct Options<'a> {
     pub only: Option<Uuid>,
     pub split: Option<Vec<(Uuid, String)>>,
     pub faces: bool,
+    /// Dropped tasks are among the unplaced
+    pub dropped: bool,
     /// (booked, capacity) for each day from the first to the last, inclusive
     pub load: &'a dyn Fn(Uuid, NaiveDate, NaiveDate) -> Vec<(u32, u8)>,
 }
@@ -207,6 +211,7 @@ pub fn build(
         only: None,
         split: None,
         faces: false,
+        dropped: false,
         load: &|_, _, _| Vec::new(),
     };
     compose(&[shown], &options, collapsed, today)
@@ -280,7 +285,8 @@ pub fn compose(
             let keep = options
                 .only
                 .map(|who| related(shown.plan, shown.state, who));
-            unplaced.extend(unplaced_of(shown, keep.as_ref()));
+            let all = unplaced_of(shown, keep.as_ref());
+            unplaced.extend(all.into_iter().filter(|u| options.dropped || !u.dropped));
         }
     }
     unplaced.sort_by(|a, b| a.name.cmp(&b.name).then(a.node.id().cmp(&b.node.id())));
@@ -536,13 +542,14 @@ fn unplaced_of(shown: &Shown, keep: Option<&HashSet<PlanNode>>) -> Vec<Unplaced>
         .filter(|node| keep.is_none_or(|k| k.contains(node)))
         .filter(|node| model::span_of(state, *node).is_none())
         .map(|node| {
-            let reason = state
-                .and_then(|s| s.unscheduled.get(&node))
-                .map_or("Not scheduled yet", |r| model::reason(*r));
+            let reason = state.and_then(|s| s.unscheduled.get(&node)).copied();
             Unplaced {
                 node,
                 name: node_name(plan, node),
-                reason: reason.to_string(),
+                reason: reason
+                    .map_or("Not scheduled yet", model::reason)
+                    .to_string(),
+                dropped: reason == Some(UnscheduledReason::Dropped),
             }
         })
         .collect()
@@ -702,6 +709,57 @@ mod tests {
     }
 
     #[test]
+    fn dropped_tasks_are_unplaced_only_when_asked_for_and_are_no_problem() {
+        let mut plan = Plan::from(NewPlan {
+            public: false,
+            id: ShortId::new(),
+            name: "P".to_string(),
+        });
+        let ids: Vec<Uuid> = (1..=2).map(Uuid::from_u128).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let new = NewTask {
+                id: *id,
+                name: format!("T{i}"),
+                parent: Parent::Plan,
+            };
+            plan.apply_update(PlanUpdate::Task(Crud::Add(new))).unwrap();
+        }
+        let mut state = PlanVolatileState::default();
+        let reasons = [
+            UnscheduledReason::NoEligibleWorkers,
+            UnscheduledReason::Dropped,
+        ];
+        for (id, reason) in ids.iter().zip(reasons) {
+            state.unscheduled.insert(PlanNode::Task(*id), reason);
+        }
+        let hours = RuleSet::default();
+        let shown = Shown {
+            id: ShortId::default(),
+            plan: &plan,
+            state: Some(&state),
+            hours: &hours,
+        };
+        let unplaced = |dropped: bool| {
+            let options = Options {
+                boxed: false,
+                only: None,
+                split: None,
+                faces: false,
+                dropped,
+                load: &|_, _, _| Vec::new(),
+            };
+            let scene = compose(&[shown], &options, &HashSet::new(), d(1));
+            let names = scene.unplaced.iter().map(|u| (u.name.clone(), u.dropped));
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(unplaced(false), [("T0".to_string(), false)]);
+        assert_eq!(
+            unplaced(true),
+            [("T0".to_string(), false), ("T1".to_string(), true)]
+        );
+    }
+
+    #[test]
     fn a_person_gets_their_tasks_the_milestones_next_to_them_and_their_groups() {
         use plinko::{
             availability::workload::Workload,
@@ -816,6 +874,7 @@ mod tests {
             only: None,
             split: Some(vec![(who, "Me".to_string()), (id(98), "You".to_string())]),
             faces: true,
+            dropped: false,
             load: &load,
         };
         let scene = compose(&shown, &options, &HashSet::new(), d(1));

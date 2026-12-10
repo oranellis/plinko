@@ -143,6 +143,13 @@ pub struct Row {
     pub collapsed: bool,
 }
 
+impl Row {
+    /// A dropped task, which the scheduler leaves out on purpose
+    pub fn dropped(&self) -> bool {
+        self.unscheduled == Some(UnscheduledReason::Dropped)
+    }
+}
+
 struct Context<'a> {
     plan: &'a Plan,
     state: Option<&'a PlanVolatileState>,

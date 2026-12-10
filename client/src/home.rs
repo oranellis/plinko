@@ -21,6 +21,7 @@ fn all_my_work() {
     crate::views::open_view(crate::views::ViewOptions {
         mine: true,
         split: false,
+        ..Default::default()
     });
     crate::nav::navigate(Route::Plan(
         crate::nav::Viewed::All,

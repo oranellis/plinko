@@ -701,5 +701,40 @@ expect(await centreName() === "Mission", "and back");
 await r.keyboard.press("l"); await sleep(700);
 expect(await centreName() === "System" && await r.evaluate(() => { const s = document.querySelector(".reqcols"); const c = s.querySelector(".reqcol.centre").getBoundingClientRect(); const b = s.getBoundingClientRect(); return Math.abs(c.left + c.width / 2 - (b.left + b.width / 2)) < 4; }), "l scrolls the next level to the middle");
 
+// a dropped task is no problem: it is hidden until the view menu shows it, and never warns
+const dp = await session();
+await login(dp, "admin@example.com", "password123");
+await click(dp, "New Plan"); await sleep(200);
+await dp.type(".modal input[type=text]", "Dropping plan");
+await dp.click(".modal button[type=submit]");
+await dp.waitForFunction(() => /^#\/plans\/[A-Za-z0-9_-]{8}$/.test(location.hash));
+await add(dp, "Add task"); await dp.waitForSelector("textarea.namebox");
+await fill(dp, "textarea.namebox", "Abandoned");
+await click(dp, "Save"); await dp.waitForFunction(() => !document.querySelector(".namebox")); await sleep(1000);
+// dropped from the list, where it is a row to open
+await dp.keyboard.press("v"); await dp.keyboard.press("l"); await sleep(600);
+await dp.evaluate(() => document.querySelector("ul.items button.item").click()); await dp.waitForSelector("textarea.namebox");
+await dp.evaluate(() => document.activeElement?.blur()); await dp.keyboard.press("s"); await dp.keyboard.press("d"); await sleep(200);
+await click(dp, "Save"); await dp.waitForFunction(() => !document.querySelector(".namebox")); await sleep(1000);
+const listed = () => dp.evaluate(() => document.querySelector("ul.items")?.innerText ?? "no list");
+const unplacedButton = () => dp.evaluate(() => {
+  const b = document.querySelector("button[aria-label='Items that are not scheduled']");
+  return b && { problem: b.classList.contains("problem"), badge: !!b.querySelector(".badge") };
+});
+// opening it went to the chart
+expect(await unplacedButton() === null, "a dropped task is not among what is not scheduled at first");
+await dp.keyboard.press("v"); await dp.keyboard.press("d"); await sleep(300);
+const shown = await unplacedButton();
+expect(shown && !shown.problem && !shown.badge, "the view menu's d lists dropped tasks, as no problem");
+await dp.keyboard.press("v"); await dp.keyboard.press("l"); await sleep(600);
+expect(/Abandoned\s*Dropped/.test(await listed()) && !/⚠/.test(await listed()), "the list shows a dropped task, without a warning");
+await dp.keyboard.press("v"); await dp.keyboard.press("d"); await sleep(300);
+expect(await listed() === "", "and d again leaves it out of the list");
+await dp.goto(`${base}/#/plans`); await sleep(600); await dp.keyboard.press("p"); await sleep(300);
+expect(await dp.evaluate(() => {
+  const card = [...document.querySelectorAll("a.card")].find((c) => c.textContent.includes("Dropping plan"));
+  return !!card && !card.querySelector(".problem");
+}), "a plan's card does not count a dropped task as a problem");
+
 console.log("errors:", errors);
 await browser.close();

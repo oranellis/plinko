@@ -341,7 +341,13 @@ impl Writer<'_> {
                 }
                 None => {
                     let start = self.lowered(node).and_then(|l| self.at(self.pass, l.start));
+                    // members, inner groups included, that are all dropped drop the group too
+                    let dropped =
+                        |n: &PlanNode| out.unscheduled.get(n) == Some(&UnscheduledReason::Dropped);
                     let reason = match start {
+                        _ if !inside.is_empty() && inside.iter().all(dropped) => {
+                            UnscheduledReason::Dropped
+                        }
                         Some(_) => UnscheduledReason::NoScheduledMembers,
                         None => UnscheduledReason::DependsOnUnscheduled,
                     };
