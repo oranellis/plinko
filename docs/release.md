@@ -4,6 +4,20 @@ One process per tenant, each run by systemd and fronted by a proxy that ends TLS
 under a prefix, `/opt/plinko` by default, and each tenant keeps its files in
 `/opt/plinko/data/<name>`.
 
+## Making a release
+
+Commits on `dev` leave the version alone. It changes only in a release, made when something is
+worth deploying, and `release`, GitHub's default branch, always points at the latest one.
+
+1. `./check.sh` passes on `dev`.
+2. Set `[workspace.package] version` in the root `Cargo.toml`, minor or patch as `AGENTS.md`
+   says under Versions, run `cargo check` so `Cargo.lock` follows, and commit both alone as
+   `release: vX.Y.Z`.
+3. Tag that commit `vX.Y.Z`, fast-forward `release` to it, and push `dev`, `release` and the
+   tag to both remotes.
+4. Deploy it with the steps below. The client and the server compare their `git describe`, so a
+   build made from the tag is stamped `vX.Y.Z` and one made later from `dev` is told apart.
+
 ## Steps
 
 1. `deploy/build.sh` checks formatting (`cargo fmt`) and lints (`cargo clippy`, warnings are

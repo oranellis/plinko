@@ -54,11 +54,16 @@ moved. Each place that depends on this order has a comment pointing here.
 
 ## Versions
 
-The version is set once, under `[workspace.package]` in the root `Cargo.toml`. Every commit that
-changes the client or the server bumps it, even when the version has not been released yet; docs,
-chores and other commits leave it. The commit message does not mention the bump. Before 1.0:
+The version is set once, under `[workspace.package]` in the root `Cargo.toml`, and only changes
+when the user makes a release. Ordinary commits leave it, whatever they change. A release is its
+own commit, made when something is worth deploying, see `docs/release.md`. Before 1.0 a release
+is numbered against the one before it:
 
-- A change that breaks the API bumps the minor version (0.3.2 to 0.4.0).
-- Any other change bumps the patch version (0.3.2 to 0.3.3).
+- If anything in it breaks compatibility, it bumps the minor version (0.3.2 to 0.4.0). That is
+  stored data an older build cannot read, or a tool, resource or argument of the MCP server that
+  changes or goes away. The client and the server always ship together, so a change to the
+  protocol between them does not count.
+- Otherwise it bumps the patch version (0.3.2 to 0.3.3).
 
-Never add a git tag without the user's permission.
+Never make a release, add or delete a git tag, or move the `release` branch without the user's
+permission.
