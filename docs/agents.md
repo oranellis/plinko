@@ -124,7 +124,8 @@ so that is where the information goes.
   `edit_milestone`, `add_task_group`, `edit_task_group`, `remove_plan_item`, `tie_milestone`,
   `create_spec`, `add_level`, `edit_level`, `add_spec_group`, `add_requirement`, `edit_requirement`,
   `link_requirements`, `move_spec_items`, `remove_spec_item`, `add_event`, `edit_event`,
-  `sign_off_event` and `complete_event`. Each says when to use it, takes `dry_run`, and makes one
+  `sign_off_event` and `complete_event`. The plan item tools take `description`, in markdown.
+  Each says when to use it, takes `dry_run`, and makes one
   or more ordinary updates in order, all or none, so `add_task` can name the task's group,
   duration, dependencies and workers at once. A spec edit can be kept on an event with `on_event`.
   `apply_update` stays for anything else, and takes `updates`, a list made in order, all or none,
@@ -144,10 +145,19 @@ so that is where the information goes.
   line for each thing in the tools' own words, as `Rover: adds requirement SYS-9 "..." to group
   Power, linked to CMP-2` or `Rover build: task "Build": duration 5 → 8; status NotStarted →
   InProgress`. A spec's lines come from the same comparison its history keeps. `details` adds
-  every field of the tenant that differs, by path. Still to come: what it would move in the
-  schedule, which a dry run does not work out.
-- **Help one step away.** Every error names the tool to read about it, and a `describe` tool gives
-  the schema and an example of any part of an update.
+  every field of the tenant that differs, by path.
+- **What a change moves in the schedule.** Built: a real change waits, up to ten seconds, for the
+  scheduling thread to take it in, compares the schedule with the one before it, and lists in
+  `dates` what moved: plan ends and targets, then milestones, then what newly breaks a constraint
+  or cannot be placed, then tasks and groups, old date to new. If the schedule has not caught up
+  in time it says so and gives the change's `seq`. A dry run lists them only with `with_dates`,
+  as it costs a scheduling run of its own: the copy it tried is scheduled off the actor, starting
+  from what the last search found, so it places things as the scheduling thread would. Every
+  answer gives `seq`, and `read_plan` with `after_seq` waits until its dates take that change in.
+- **Help one step away.** Built: `help` gives, by topic, the shape and examples of each kind of
+  update (`Plan.Task`, `Spec.Requirement`, ...), made from the types so they stay right, and how
+  scheduling and statuses work. The tools' own descriptions stay short and point to it, as they are
+  in every session's context and help is fetched only when needed.
 
 ## The MCP server
 

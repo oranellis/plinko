@@ -23,7 +23,7 @@ use crate::{
             dependency::PlanNode,
             milestone::{MilestonePatch, NewMilestone, Tie},
             parent::Parent,
-            task::{Allocation, NewTask, TaskPatch, Worker},
+            task::{Allocation, Assignee, NewTask, TaskPatch, Worker},
             task_group::{NewTaskGroup, TaskGroupPatch},
         },
         plan::{NewPlan, Plan},
@@ -63,6 +63,10 @@ impl Tool {
             "type": "boolean",
             "description": "Check it and say what it would change, changing nothing",
             "default": false,
+        });
+        properties["with_dates"] = json!({
+            "type": "boolean",
+            "description": super::WITH_DATES,
         });
         properties["details"] = json!({
             "type": "boolean",
@@ -200,13 +204,18 @@ fn constraint(input: &Value) -> Result<Option<NodeConstraint>, String> {
 
 fn constraint_schema(with_end: bool) -> Value {
     let mut properties = json!({
-        "kind": { "enum": ["None", "Earliest", "Latest", "Fixed"] },
+        "kind": {
+            "enum": ["None", "Earliest", "Latest", "Fixed"],
+            "description": "Earliest: not before the date. Latest: not after it. Fixed: on it. \
+                None: no constraint, taking off any it had, and needs no date.",
+        },
         "date": { "type": "string", "format": "date" },
     });
     if with_end {
         properties["of"] = json!({
             "enum": ["Start", "End"],
-            "description": "Which end the date holds, the start by default",
+            "description": "Which day the date holds: Start, its first day (the default), or \
+                End, its last day",
         });
     }
     json!({
@@ -456,6 +465,16 @@ fn place(spec: &Spec, input: &Value) -> Result<Place, String> {
 // }}}
 
 // making updates {{{
+/// The update that describes `node` as the input's `description` says, if it says
+fn describe(
+    plan: ShortId,
+    node: PlanNode,
+    input: &Value,
+) -> Result<Option<TenantUpdateType>, String> {
+    let text = maybe_text(input, "description")?;
+    Ok(text.map(|text| to_plan(plan, PlanUpdate::Describe(node, Some(text)))))
+}
+
 fn to_plan(plan: ShortId, update: PlanUpdate) -> TenantUpdateType {
     TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(update)))
 }
@@ -516,6 +535,10 @@ fn on_event() -> Value {
         "Keep this edit on an open event of the spec, by name or id, to be made when it is \
        completed, instead of making it now",
     )
+}
+
+fn description_schema() -> Value {
+    s("Its description, in markdown, replacing what it had; \"\" clears it")
 }
 
 fn workers_schema() -> Value {
@@ -590,6 +613,7 @@ fn add_task(t: &Tenant, input: &Value) -> Built {
     {
         updates.push(to_plan(plan_id, PlanUpdate::Task(Crud::Update(patch))));
     }
+    updates.extend(describe(plan_id, PlanNode::Task(id), input)?);
     Ok(updates)
 }
 
@@ -607,10 +631,9 @@ fn edit_task(t: &Tenant, input: &Value) -> Built {
         patch.persistent_state =
             Some(crate::planner::items::task::PersistentState { status, ..was });
     }
-    Ok(vec![to_plan(
-        plan_id,
-        PlanUpdate::Task(Crud::Update(patch)),
-    )])
+    let mut updates = vec![to_plan(plan_id, PlanUpdate::Task(Crud::Update(patch)))];
+    updates.extend(describe(plan_id, PlanNode::Task(id), input)?);
+    Ok(updates)
 }
 
 fn milestone_patch(
@@ -648,6 +671,7 @@ fn add_milestone(t: &Tenant, input: &Value) -> Built {
     if patch.time_constraint.is_some() || patch.dependencies.is_some() {
         updates.push(to_plan(plan_id, PlanUpdate::Milestone(Crud::Update(patch))));
     }
+    updates.extend(describe(plan_id, PlanNode::Milestone(id), input)?);
     Ok(updates)
 }
 
@@ -655,10 +679,9 @@ fn edit_milestone(t: &Tenant, input: &Value) -> Built {
     let (plan_id, plan) = plan(t, &text(input, "plan")?)?;
     let id = node_id(node(plan, &text(input, "milestone")?, &["milestone"])?);
     let patch = milestone_patch(plan, id, input, true)?;
-    Ok(vec![to_plan(
-        plan_id,
-        PlanUpdate::Milestone(Crud::Update(patch)),
-    )])
+    let mut updates = vec![to_plan(plan_id, PlanUpdate::Milestone(Crud::Update(patch)))];
+    updates.extend(describe(plan_id, PlanNode::Milestone(id), input)?);
+    Ok(updates)
 }
 
 fn add_task_group(t: &Tenant, input: &Value) -> Built {
@@ -682,6 +705,7 @@ fn add_task_group(t: &Tenant, input: &Value) -> Built {
             })),
         ));
     }
+    updates.extend(describe(plan_id, PlanNode::TaskGroup(id), input)?);
     Ok(updates)
 }
 
@@ -689,7 +713,7 @@ fn edit_task_group(t: &Tenant, input: &Value) -> Built {
     let (plan_id, plan) = plan(t, &text(input, "plan")?)?;
     let id = node_id(node(plan, &text(input, "task_group")?, &["task group"])?);
     let depends = texts(input, "depends_on")?;
-    Ok(vec![to_plan(
+    let mut updates = vec![to_plan(
         plan_id,
         PlanUpdate::TaskGroup(Crud::Update(TaskGroupPatch {
             id,
@@ -698,7 +722,9 @@ fn edit_task_group(t: &Tenant, input: &Value) -> Built {
             dependencies: depends.map(|d| nodes(plan, &d)).transpose()?,
             time_constraint: constraint(input)?,
         })),
-    )])
+    )];
+    updates.extend(describe(plan_id, PlanNode::TaskGroup(id), input)?);
+    Ok(updates)
 }
 
 fn remove_plan_item(t: &Tenant, input: &Value) -> Built {
@@ -1060,6 +1086,7 @@ pub static TOOLS: &[Tool] = &[
                 "depends_on": list("Items it starts after, by name or id"),
                 "workers": workers_schema(),
                 "constraint": constraint_schema(true),
+                "description": description_schema(),
             })
         },
         required: &["plan", "name"],
@@ -1082,7 +1109,16 @@ pub static TOOLS: &[Tool] = &[
                 "depends_on": list("Items it starts after, replacing what it waited for"),
                 "workers": workers_schema(),
                 "constraint": constraint_schema(true),
-                "status": { "enum": ["NotStarted", "InProgress", "OnHold", "Completed", "Dropped"] },
+                "status": {
+                    "enum": ["NotStarted", "InProgress", "OnHold", "Completed", "Dropped"],
+                    "description": "NotStarted clears its actual start and end. InProgress \
+                        sets its actual start to today unless it has one, and clears its end. \
+                        OnHold and Completed end it today, starting it today too if it had not \
+                        started; it then holds no hours. Dropped takes it out of the schedule, \
+                        and what depends on it goes on without it. help's statuses topic says \
+                        more.",
+                },
+                "description": description_schema(),
             })
         },
         required: &["plan", "task"],
@@ -1100,6 +1136,7 @@ pub static TOOLS: &[Tool] = &[
                 "group": s("A task group to put it in"),
                 "depends_on": list("Items it is reached after, by name or id"),
                 "constraint": constraint_schema(false),
+                "description": description_schema(),
             })
         },
         required: &["plan", "name"],
@@ -1118,6 +1155,7 @@ pub static TOOLS: &[Tool] = &[
                 "group": s("Move it into this task group, or \"\" for the plan's top"),
                 "depends_on": list("Items it is reached after, replacing the list"),
                 "constraint": constraint_schema(false),
+                "description": description_schema(),
             })
         },
         required: &["plan", "milestone"],
@@ -1136,6 +1174,7 @@ pub static TOOLS: &[Tool] = &[
                 "group": s("A task group to put it in"),
                 "depends_on": list("Items everything in it starts after"),
                 "constraint": constraint_schema(true),
+                "description": description_schema(),
             })
         },
         required: &["plan", "name"],
@@ -1154,6 +1193,7 @@ pub static TOOLS: &[Tool] = &[
                 "group": s("Move it into this task group, or \"\" for the plan's top"),
                 "depends_on": list("Items everything in it starts after, replacing the list"),
                 "constraint": constraint_schema(true),
+                "description": description_schema(),
             })
         },
         required: &["plan", "task_group"],
@@ -1438,7 +1478,7 @@ fn person_name(t: &Tenant, id: Uuid) -> String {
         .map_or_else(|| id.to_string(), |u| u.name().to_string())
 }
 
-fn node_name(plan: &Plan, node: PlanNode) -> String {
+pub(super) fn node_name(plan: &Plan, node: PlanNode) -> String {
     let id = node_id(node);
     let name = match node {
         PlanNode::Task(_) => plan.tasks().get(&id).map(|i| i.name()),
@@ -1482,6 +1522,53 @@ fn sorted(mut items: Vec<Value>) -> Vec<Value> {
     items
 }
 
+/// Who a worker is: a person, anyone with some tags, or the placeholder, and for tags whom the
+/// schedule picked, `picked`
+fn worker_outline(t: &Tenant, a: &Allocation, picked: Option<Assignee>) -> Value {
+    let hours = a.hours.get();
+    match &a.worker {
+        Worker::User(u) => json!({ "kind": "person", "who": person_name(t, *u), "hours": hours }),
+        Worker::Placeholder => json!({
+            "kind": "placeholder",
+            "who": "placeholder",
+            "about": "Nobody yet: always free, on the plan's default hours",
+            "hours": hours,
+        }),
+        Worker::Collection(c) => {
+            let tags: Vec<String> = c
+                .tags
+                .iter()
+                .map(|id| {
+                    t.tags()
+                        .get(id)
+                        .map_or_else(|| id.to_string(), |g| g.name().to_string())
+                })
+                .collect();
+            let group = c.group.map(|id| {
+                t.user_groups()
+                    .get(&id)
+                    .map_or_else(|| id.to_string(), |g| g.name().to_string())
+            });
+            let mut who = String::from(if c.everyone { "everyone" } else { "anyone" });
+            match &group {
+                Some(group) => who.push_str(&format!(" of the plan in {group}")),
+                None => who.push_str(" of the plan"),
+            }
+            if !tags.is_empty() {
+                who.push_str(&format!(" with {}", tags.join(" and ")));
+            }
+            let mut said = json!({ "kind": "tags", "who": who, "tags": tags, "hours": hours });
+            if let Some(group) = group {
+                said["group"] = json!(group);
+            }
+            if let Some(Assignee::User(u)) = picked {
+                said["scheduled"] = json!(person_name(t, u));
+            }
+            said
+        }
+    }
+}
+
 /// A plan as an agent reads it: every item by name and id, with its schedule
 pub fn plan_outline(t: &Tenant, schedule: Option<&TenantVolatileState>, id: ShortId) -> Value {
     let plan = &t.plans()[&id];
@@ -1499,15 +1586,12 @@ pub fn plan_outline(t: &Tenant, schedule: Option<&TenantVolatileState>, id: Shor
                 "group": parent_name(plan, task.parent()),
                 "duration": task.duration(),
                 "status": task.persistent_state().status,
+                "description": task.description(),
                 "depends_on": depends(task.dependencies()),
-                "workers": task.allocations().iter().map(|a| json!({
-                    "who": match &a.worker {
-                        Worker::User(u) => json!(person_name(t, *u)),
-                        Worker::Placeholder => json!("placeholder"),
-                        Worker::Collection(c) => serde_json::to_value(c).unwrap_or_default(),
-                    },
-                    "hours": a.hours.get(),
-                })).collect::<Vec<_>>(),
+                "workers": task.allocations().iter().map(|a| {
+                    let picked = when.and_then(|w| w.workers.get(&a.id)).copied();
+                    worker_outline(t, a, picked)
+                }).collect::<Vec<_>>(),
                 "constraint": constraint_json(c.constraint, Some(c.end)),
                 "start": when.map(|w| w.date_range.start()),
                 "end": when.map(|w| w.date_range.end()),
@@ -1523,6 +1607,7 @@ pub fn plan_outline(t: &Tenant, schedule: Option<&TenantVolatileState>, id: Shor
                 "id": id,
                 "name": m.name(),
                 "group": parent_name(plan, m.parent()),
+                "description": m.description(),
                 "depends_on": depends(m.dependencies()),
                 "constraint": constraint_json(m.time_constraint(), None),
                 "tied_to": m.tie().map(|tie| {
@@ -1543,6 +1628,7 @@ pub fn plan_outline(t: &Tenant, schedule: Option<&TenantVolatileState>, id: Shor
                 "id": id,
                 "name": g.name(),
                 "group": parent_name(plan, g.parent()),
+                "description": g.description(),
                 "depends_on": depends(g.dependencies()),
                 "constraint": constraint_json(c.constraint, Some(c.end)),
                 "start": when.map(|w| w.date_range.start()),
@@ -1561,8 +1647,6 @@ pub fn plan_outline(t: &Tenant, schedule: Option<&TenantVolatileState>, id: Shor
         "milestones": sorted(milestones),
         "buffers": plan.plan_buffers().keys().collect::<Vec<_>>(),
         "delays": plan.plan_delays().keys().collect::<Vec<_>>(),
-        "schedule_note": "start and end are as last scheduled; they trail a change while the \
-            server works it out, and are null where it could not place an item",
     })
 }
 

@@ -2,35 +2,25 @@
 //! with JSON, signed in with an agent's token. Its tools read the tenant as the token's user sees
 //! it, and make or try any update the web page can, through the same checks. See `docs/agents.md`.
 
+mod dates;
+mod help;
 mod summary;
 mod tools;
 
 // modules {{{
+use std::time::Duration;
+
 use serde_json::{Map, Value, json};
-use uuid::Uuid;
 
 use crate::{
     codec,
-    common::{crud::Crud, short_id::ShortId},
+    common::short_id::ShortId,
     multitenancy::{
         tenant::Tenant,
-        tenant_update::{PlanTenantUpdate, TenantUpdateType, Via},
+        tenant_update::{TenantUpdateType, Via},
     },
     net::actor::{AgentOutcome, AgentView, Handle},
-    planner::{
-        items::{
-            dependency::PlanNode,
-            milestone::{MilestonePatch, Tie},
-            parent::Parent,
-            task::{NewTask, TaskPatch},
-        },
-        plan_update::PlanUpdate,
-    },
     protocol::Created,
-    requirements::{
-        spec::{Member, Place},
-        update::{NewRequirement, RequirementPatch, SpecTenantUpdate, SpecUpdate},
-    },
     store::auth::TokenUser,
 };
 // }}}
@@ -42,6 +32,13 @@ const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MOST_CHANGES: usize = 200;
 /// Longer strings in a change are cut short
 const LONGEST_TEXT: usize = 400;
+/// What `with_dates` does, for every tool that changes something
+pub const WITH_DATES: &str = "With dry_run, also schedule the result and list in dates what \
+    would move, which takes as long as scheduling. A real change always lists what it moved.";
+/// How long a change waits for the schedule to take it in before saying it has not yet
+const SETTLE: Duration = Duration::from_secs(10);
+/// The longest `read_plan` waits for a schedule
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 const INSTRUCTIONS: &str = "\
 Plinko plans work and manages requirements. Everything here is as the token's user sees it, and \
@@ -162,10 +159,24 @@ fn tools() -> Value {
             "name": "read_plan",
             "title": "Read a plan",
             "description": "A plan's tasks, task groups and milestones, each with its id, name, \
-                what it depends on, who works it, and the dates the server scheduled for it.",
+                what it depends on, who works it, and the dates the server scheduled for it. \
+                Pass a write's seq as after_seq to wait until the dates take it in.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "plan": named, "full": full },
+                "properties": {
+                    "plan": named,
+                    "full": full,
+                    "after_seq": {
+                        "type": "integer",
+                        "description": "Wait until the schedule takes in the write that gave \
+                            this seq",
+                    },
+                    "wait_ms": {
+                        "type": "integer",
+                        "description": "How long to wait for after_seq, 10000 by default, 30000 \
+                            at most",
+                    },
+                },
                 "required": ["plan"],
             },
             "annotations": { "readOnlyHint": true },
@@ -183,16 +194,32 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true },
         },
         {
+            "name": "help",
+            "title": "Help",
+            "description": "More than the tools' descriptions say, by topic: the shape and \
+                examples of each kind of update apply_update takes (as Plan.Task or \
+                Spec.Requirement), how scheduling works, and what each status means. Without a \
+                topic, lists them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "topic": { "type": "string" } },
+            },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
             "name": "apply_update",
             "title": "Make or try an update",
-            "description": apply_description(),
+            "description": "Makes any update the web page can, checked the same way, for what \
+                the tools named for a task do not cover. Takes ids only, as read_plan and \
+                read_spec give them. help's updates topic says how it takes them, and a topic \
+                for each kind gives its shape and examples.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "update": {
                         "type": "object",
                         "description": "One update, as the web page sends it: an object with \
-                            one key, the kind of update, as in the examples",
+                            one key, the kind of update, as help shows",
                     },
                     "updates": {
                         "type": "array",
@@ -205,6 +232,10 @@ fn tools() -> Value {
                         "type": "boolean",
                         "description": "Check it and say what it would do, changing nothing",
                         "default": false,
+                    },
+                    "with_dates": {
+                        "type": "boolean",
+                        "description": WITH_DATES,
                     },
                     "details": {
                         "type": "boolean",
@@ -222,89 +253,6 @@ fn tools() -> Value {
     Value::Array(listed)
 }
 
-/// What `apply_update` takes, with examples made from the types themselves, so they are right
-fn apply_description() -> String {
-    let plan = ShortId::try_from("PLANid01".to_string()).unwrap_or_default();
-    let spec = ShortId::try_from("SPECid01".to_string()).unwrap_or_default();
-    let id = |n: u128| Uuid::from_u128(n);
-    let plan_update =
-        |u: PlanUpdate| TenantUpdateType::Plan(PlanTenantUpdate::Update(plan, Box::new(u)));
-    let spec_update =
-        |u: SpecUpdate| TenantUpdateType::Spec(SpecTenantUpdate::Update(spec, Box::new(u)));
-    let examples = [
-        (
-            "Add a task at the top of a plan (any id given for something new is replaced)",
-            plan_update(PlanUpdate::Task(Crud::Add(NewTask {
-                id: Uuid::nil(),
-                name: "Write the report".to_string(),
-                parent: Parent::Plan,
-            }))),
-        ),
-        (
-            "Give a task a duration of 5 working days, after another task",
-            plan_update(PlanUpdate::Task(Crud::Update(TaskPatch {
-                id: id(1),
-                duration: Some(5),
-                dependencies: Some(vec![PlanNode::Task(id(2))]),
-                ..Default::default()
-            }))),
-        ),
-        (
-            "Add a requirement to a level of a spec, at its top",
-            spec_update(SpecUpdate::Requirement(Crud::Add(NewRequirement {
-                id: Uuid::nil(),
-                statement: "The rover shall cross the crater".to_string(),
-                document: String::new(),
-                place: Place {
-                    level: id(3),
-                    group: None,
-                },
-                after: None,
-            }))),
-        ),
-        (
-            "Change a requirement's statement, and link it down to a requirement below",
-            spec_update(SpecUpdate::Requirement(Crud::Update(RequirementPatch {
-                id: id(4),
-                statement: Some("The rover shall cross every crater".to_string()),
-                links: Some(vec![Member::Requirement(id(5))]),
-                ..Default::default()
-            }))),
-        ),
-        (
-            "Tie a milestone to an event of a spec's timeline",
-            plan_update(PlanUpdate::Milestone(Crud::Update(MilestonePatch {
-                id: id(6),
-                tie: Some(Some(Tie {
-                    spec,
-                    event: id(7),
-                    name: String::new(),
-                })),
-                ..Default::default()
-            }))),
-        ),
-    ];
-    let mut said = String::from(
-        "Makes any update the web page can, checked the same way, or with dry_run tries it on a \
-         copy and says what would change, a line for each thing. Use the tools named for a task first: this takes ids \
-         only, as read_plan and read_spec give them. updates takes a list, made in order, all or \
-         none, and tried together with dry_run, so a dry run can show what a change leads to. A \
-         refused update says what was wrong and where.\n\n\
-         The kinds of update are User, UserGroup, Availability, DefaultSchedule, Favourite, \
-         Plan, Tag, Rename, SetTimeZone, Spec, SpecFavourite and Descriptor. A plan's are \
-         Plan.Update[plan id, {Task|TaskGroup|Milestone|PlanBuffer|PlanDelay|User|Group|Target|\
-         Affinity|AffinityRules|Data|Describe|Availability|SchedulerData|Public|OwnHours|\
-         ResetHours}], each item one of {Add|Update|Remove}. A spec's are Spec.Update[spec id, \
-         {Rename|Describe|Access|Bin|Level|Group|Requirement|Move|Evidence|State|Pin|Event}]. \
-         An update to an item names only the fields that change.\n\nExamples:\n",
-    );
-    for (about, update) in examples {
-        let update = serde_json::to_string(&update).unwrap_or_default();
-        said.push_str(&format!("- {about}:\n  {update}\n"));
-    }
-    said
-}
-
 /// A tool's answer, or a JSON-RPC error for a broken call
 async fn call(handle: &Handle, token: TokenUser, params: &Value) -> Result<Value, (i64, String)> {
     let name = params
@@ -317,16 +265,24 @@ async fn call(handle: &Handle, token: TokenUser, params: &Value) -> Result<Value
         "read_plan" => {
             let asked = text(&input, "plan")?;
             let full = input.get("full").and_then(Value::as_bool) == Some(true);
-            read(handle, &token, |v| read_plan(v, &asked, full)).await
+            let settled = match input.get("after_seq").and_then(Value::as_u64) {
+                Some(seq) => Some(handle.settled(Some(seq), wait(&input)).await),
+                None => None,
+            };
+            read(handle, &token, |v| read_plan(v, &asked, full, settled)).await
         }
         "read_spec" => {
             let asked = text(&input, "spec")?;
             let full = input.get("full").and_then(Value::as_bool) == Some(true);
             read(handle, &token, |v| read_spec(v, &asked, full)).await
         }
-        "apply_update" => apply(handle, &token, &input).await,
+        "help" => help::help(input.get("topic").and_then(Value::as_str)),
+        "apply_update" => match parse_updates(&input) {
+            Ok(updates) => make(handle, &token, &input, |_| Ok(updates)).await,
+            Err(why) => Err(why),
+        },
         name => match tools::find(name) {
-            Some(tool) => change(handle, &token, tool, &input).await,
+            Some(tool) => make(handle, &token, &input, |t| tool.build(t, &input)).await,
             None => return Err((-32602, format!("There is no tool {name}"))),
         },
     };
@@ -434,27 +390,49 @@ fn find<'a, T>(
     }
 }
 
-fn read_plan(view: &AgentView, asked: &str, full: bool) -> Result<Value, String> {
+/// How long `read_plan` waits for `after_seq`
+fn wait(input: &Value) -> Duration {
+    let asked = input.get("wait_ms").and_then(Value::as_u64);
+    asked
+        .map_or(SETTLE, Duration::from_millis)
+        .min(LONGEST_WAIT)
+}
+
+/// `settled` says whether a schedule as of the update asked for came in time, if one was asked
+fn read_plan(
+    view: &AgentView,
+    asked: &str,
+    full: bool,
+    settled: Option<bool>,
+) -> Result<Value, String> {
     let plans = view.tenant.plans().iter().map(|(id, p)| (id, p, p.name()));
     let (id, plan) = find("plan", plans, asked)?;
-    if !full {
-        return Ok(tools::plan_outline(
-            &view.tenant,
-            view.schedule.as_deref(),
-            *id,
-        ));
-    }
-    let schedule = view
-        .schedule
-        .as_ref()
-        .and_then(|s| s.plans.get(id))
-        .map(to_json);
-    Ok(json!({
-        "id": id.to_string(),
-        "plan": to_json(plan),
-        "schedule": schedule,
-        "schedule_note": "The schedule trails changes while the server works it out",
-    }))
+    let mut read = if full {
+        let schedule = view
+            .schedule
+            .as_ref()
+            .and_then(|s| s.plans.get(id))
+            .map(to_json);
+        json!({
+            "id": id.to_string(),
+            "plan": to_json(plan),
+            "schedule": schedule,
+        })
+    } else {
+        tools::plan_outline(&view.tenant, view.schedule.as_deref(), *id)
+    };
+    read["seq"] = json!(view.seq);
+    read["schedule_seq"] = json!(view.schedule_seq);
+    read["schedule_note"] = json!(match settled {
+        Some(false) =>
+            "The schedule had not taken in the update asked for when the wait ran \
+            out: these dates are older. Read again with a longer wait_ms.",
+        _ =>
+            "start and end are the dates as of schedule_seq, end being the day after the last \
+            day, and null where an item could not be placed. A change is scheduled shortly after \
+            it is made; to be sure the dates take in a change, pass its seq as after_seq.",
+    });
+    Ok(read)
 }
 
 fn read_spec(view: &AgentView, asked: &str, full: bool) -> Result<Value, String> {
@@ -489,35 +467,16 @@ fn dry_run(input: &Value, token: &TokenUser) -> Result<bool, String> {
     Ok(dry_run)
 }
 
-/// A tool the size of a task: its updates, made in order, all or none, or tried
-async fn change(
-    handle: &Handle,
-    token: &TokenUser,
-    tool: &tools::Tool,
-    input: &Value,
-) -> Result<Value, String> {
-    let dry_run = dry_run(input, token)?;
-    let view = handle
-        .agent_read(token.user)
-        .await
-        .ok_or("The token's user is gone")?;
-    let updates = tool.build(&view.tenant, input)?;
-    let outcome = handle
-        .agent_update(token.user, via(token), updates, dry_run)
-        .await?;
-    Ok(outcome_json(&outcome, dry_run, details(input)))
-}
-
-async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Value, String> {
+/// What an `apply_update` asks for, or why it is not one the server takes
+fn parse_updates(input: &Value) -> Result<Vec<TenantUpdateType>, String> {
     let (raw, listed) = match (input.get("update"), input.get("updates")) {
         (Some(one), None) => (vec![one], false),
         (None, Some(Value::Array(many))) if !many.is_empty() => (many.iter().collect(), true),
         (None, Some(_)) => return Err("updates is a list of one or more updates".to_string()),
         (Some(_), Some(_)) => return Err("Give update or updates, not both".to_string()),
-        (None, None) => return Err("apply_update needs an update, as in its examples".to_string()),
+        (None, None) => return Err("apply_update needs an update, see help".to_string()),
     };
-    let updates = raw
-        .into_iter()
+    raw.into_iter()
         .enumerate()
         .map(|(i, raw)| {
             serde_path_to_error::deserialize::<_, TenantUpdateType>(raw).map_err(|e| {
@@ -529,18 +488,112 @@ async fn apply(handle: &Handle, token: &TokenUser, input: &Value) -> Result<Valu
                     (true, _) => format!("updates[{i}].{at}"),
                 };
                 format!(
-                    "The update is not one the server takes, at {at}: {}. See apply_update's \
-                     examples.",
+                    "The update is not one the server takes, at {at}: {}. help gives the shape \
+                     of each kind.",
                     e.inner()
                 )
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+/// Makes or tries the updates `build` makes of what the token's user sees, all or none, and says
+/// what they did and, unless a dry run without `with_dates`, what they moved in the schedule
+async fn make(
+    handle: &Handle,
+    token: &TokenUser,
+    input: &Value,
+    build: impl FnOnce(&Tenant) -> Result<Vec<TenantUpdateType>, String>,
+) -> Result<Value, String> {
     let dry_run = dry_run(input, token)?;
-    let outcome = handle
+    let with_dates = !dry_run || input.get("with_dates").and_then(Value::as_bool) == Some(true);
+    // what moved is told from a schedule that has taken in everything before the change
+    let settled = !with_dates || handle.settled(None, SETTLE).await;
+    let view = handle
+        .agent_read(token.user)
+        .await
+        .ok_or("The token's user is gone")?;
+    let updates = build(&view.tenant)?;
+    let mut outcome = handle
         .agent_update(token.user, via(token), updates, dry_run)
         .await?;
-    Ok(outcome_json(&outcome, dry_run, details(input)))
+    let mut said = outcome_json(&outcome, dry_run, details(input));
+    if with_dates {
+        let tried = outcome.tried.take();
+        let dates = match settled {
+            true => moved(handle, token, &view, &outcome, tried).await?,
+            false => unsettled(outcome.seq),
+        };
+        // a list of lines, or null and why
+        match dates {
+            Value::String(why) => {
+                said["dates"] = Value::Null;
+                said["dates_note"] = json!(why);
+            }
+            lines => said["dates"] = lines,
+        }
+    }
+    Ok(said)
+}
+
+/// The lines of what the change moved, the schedule before it being `view`'s
+async fn moved(
+    handle: &Handle,
+    token: &TokenUser,
+    view: &AgentView,
+    outcome: &AgentOutcome,
+    tried: Option<Box<Tenant>>,
+) -> Result<Value, String> {
+    let Some(old) = view.schedule.as_deref() else {
+        return Ok(unsettled(outcome.seq));
+    };
+    let user = token.user;
+    let (names, new) = match (outcome.seq, tried) {
+        // nothing was changed
+        (None, None) => return Ok(json!([])),
+        (Some(seq), _) => {
+            if !handle.settled(Some(seq), SETTLE).await {
+                return Ok(unsettled(Some(seq)));
+            }
+            let now = handle
+                .agent_read(user)
+                .await
+                .ok_or("The token's user is gone")?;
+            let Some(schedule) = now.schedule else {
+                return Ok(unsettled(Some(seq)));
+            };
+            (now.tenant, schedule)
+        }
+        (None, Some(mut tried)) => {
+            // a dry run is scheduled here, as the scheduler would, without holding anyone up
+            let schedule = tokio::task::spawn_blocking(move || {
+                crate::scheduler::schedule(&mut tried);
+                let visible = tried.visible_plans(&user);
+                tried.schedule().map(|s| Box::new(s.visible_to(&visible)))
+            })
+            .await
+            .map_err(|_| "The dry run's schedule could not be worked out".to_string())?;
+            let Some(schedule) = schedule else {
+                return Ok(json!([]));
+            };
+            (outcome.after.clone(), schedule)
+        }
+    };
+    Ok(json!(dates::moved(&view.tenant, &names, old, &new)))
+}
+
+/// What a change says of the schedule when it had not taken the change in in time
+fn unsettled(seq: Option<u64>) -> Value {
+    match seq {
+        Some(seq) => json!(format!(
+            "Still being scheduled, so what it moves is not known yet: read_plan with after_seq \
+             {seq} gives the dates once it is"
+        )),
+        None => json!(
+            "The schedule is still taking in earlier changes, so what this would move \
+            is not known yet: try again shortly"
+        ),
+    }
 }
 
 fn details(input: &Value) -> bool {

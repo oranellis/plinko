@@ -22,7 +22,7 @@ use crate::{
         access::Seen,
         update::{Scope, SpecTenantUpdate, SpecUpdate},
     },
-    scheduler::{solution::Solution, state::TenantVolatileState},
+    scheduler::{Hints, solution::Solution, state::TenantVolatileState},
     store::Store,
 };
 // }}}
@@ -79,6 +79,12 @@ pub enum Command {
         dry_run: bool,
         reply: oneshot::Sender<Result<AgentOutcome, String>>,
     },
+    /// Answers once there is a schedule as of update `after` or later, or of the latest update
+    /// for `None`. Never answered if the actor stops first.
+    Settled {
+        after: Option<u64>,
+        reply: oneshot::Sender<()>,
+    },
     UserByEmail {
         email: String,
         reply: oneshot::Sender<Option<Uuid>>,
@@ -107,6 +113,8 @@ pub struct AgentView {
     pub tenant: Box<Tenant>,
     /// As of the last schedule worked out, which trails the tenant while one is being worked out
     pub schedule: Option<Box<TenantVolatileState>>,
+    /// The update the schedule is as of
+    pub schedule_seq: Option<u64>,
 }
 
 /// What an agent's update did, or would do: the tenant as its user sees it before and after
@@ -117,6 +125,9 @@ pub struct AgentOutcome {
     pub created: Vec<Option<Created>>,
     pub before: Box<Tenant>,
     pub after: Box<Tenant>,
+    /// For a dry run, the whole tenant as it would be, with what the last search found, to be
+    /// scheduled to see what the change would move. `None` for a real one, which is scheduled.
+    pub tried: Option<Box<Tenant>>,
 }
 
 #[derive(Clone)]
@@ -127,6 +138,20 @@ pub struct Handle {
 
 // impl Handle {{{
 impl Handle {
+    /// Waits until there is a schedule as of update `after`, or of the latest update for `None`.
+    /// `false` if `wait` runs out first.
+    pub async fn settled(&self, after: Option<u64>, wait: Duration) -> bool {
+        let (reply, answer) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::Settled { after, reply })
+            .is_err()
+        {
+            return false;
+        }
+        matches!(tokio::time::timeout(wait, answer).await, Ok(Ok(())))
+    }
+
     pub async fn user_by_email(&self, email: String) -> Option<Uuid> {
         let (reply, answer) = oneshot::channel();
         self.commands
@@ -209,6 +234,11 @@ struct Actor {
     next_connection: Subscriber,
     /// The update it is for, which trails the tenant
     schedule: Option<(u64, TenantVolatileState)>,
+    /// What the last search found, which a dry run's own search starts from, so it places things
+    /// as the scheduler would
+    hints: Hints,
+    /// Each waiting for a schedule as of an update
+    settling: Vec<(u64, oneshot::Sender<()>)>,
     scheduler: worker::Scheduler,
 }
 // }}}
@@ -229,6 +259,10 @@ pub fn start(store: Arc<Store>) -> crate::common::error::PlinkoResult<Handle> {
     let (tenant, seq) = store.load()?;
     let (scheduler_copy, _) = store.load()?;
     let saved = store.schedule_at(seq)?;
+    let hints = saved
+        .as_ref()
+        .map(|(_, s)| s.hints.clone())
+        .unwrap_or_default();
     let (commands, receiver) = mpsc::unbounded_channel();
     let scheduler = worker::start(scheduler_copy, seq, saved, commands.clone());
     let actor = Actor {
@@ -238,6 +272,8 @@ pub fn start(store: Arc<Store>) -> crate::common::error::PlinkoResult<Handle> {
         connections: HashMap::new(),
         next_connection: 0,
         schedule: None,
+        hints,
+        settling: Vec::new(),
         scheduler,
     };
     tokio::spawn(actor.run(receiver));
@@ -317,6 +353,7 @@ impl Actor {
                 } => {
                     let _ = reply.send(self.agent_update(user, &via, updates, dry_run));
                 }
+                Command::Settled { after, reply } => self.settle(after, reply),
                 Command::UserByEmail { email, reply } => {
                     let mut users = self.tenant.users().values();
                     let found = users.find(|u| u.has_email(&email));
@@ -509,7 +546,17 @@ impl Actor {
             seq: self.seq,
             tenant: Box::new(self.tenant.visible_to(&user)),
             schedule,
+            schedule_seq: self.schedule.as_ref().map(|(seq, _)| *seq),
         })
+    }
+
+    /// An update after the latest is never logged, so waits for the latest
+    fn settle(&mut self, after: Option<u64>, reply: oneshot::Sender<()>) {
+        let after = after.map_or(self.seq, |a| a.min(self.seq));
+        match &self.schedule {
+            Some((seq, _)) if *seq >= after => drop(reply.send(())),
+            _ => self.settling.push((after, reply)),
+        }
     }
 
     /// As a client's updates, checked the same way. A dry run applies them, and whatever they
@@ -563,11 +610,14 @@ impl Actor {
             tried.push(created);
         }
         if dry_run {
+            let after = Box::new(copy.visible_to(&user));
+            copy.store_hints(self.hints.clone());
             return Ok(AgentOutcome {
                 seq: None,
                 created: tried,
                 before,
-                after: Box::new(copy.visible_to(&user)),
+                after,
+                tried: Some(Box::new(copy)),
             });
         }
         let mut made = Vec::new();
@@ -589,6 +639,7 @@ impl Actor {
             created: made,
             before,
             after: Box::new(self.tenant.visible_to(&user)),
+            tried: None,
         })
     }
 
@@ -673,8 +724,18 @@ impl Actor {
     }
 
     fn scheduled(&mut self, seq: u64, schedule: TenantVolatileState, solution: Option<Solution>) {
-        if let Some(Err(error)) = solution.map(|s| self.store.save_schedule(seq, &s)) {
-            eprintln!("the schedule of update {seq} was not saved: {error}");
+        if let Some(solution) = solution {
+            if let Err(error) = self.store.save_schedule(seq, &solution) {
+                eprintln!("the schedule of update {seq} was not saved: {error}");
+            }
+            self.hints = solution.hints;
+        }
+        let (done, waiting) = std::mem::take(&mut self.settling)
+            .into_iter()
+            .partition(|(after, _)| *after <= seq);
+        self.settling = waiting;
+        for (_, reply) in done {
+            let _ = reply.send(());
         }
         let earlier = self.schedule.as_ref();
         let changes = earlier.map(|(base, earlier)| (*base, schedule.changes_since(earlier)));

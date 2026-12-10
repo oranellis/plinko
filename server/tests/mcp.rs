@@ -245,19 +245,33 @@ async fn an_agent_learns_the_server_on_connecting() {
             tool["name"]
         );
     }
-    // each example in apply_update's description is an update the server takes
-    let apply = tools["tools"].as_array().unwrap().last().unwrap();
-    let description = apply["description"].as_str().unwrap();
-    let examples: Vec<&str> = description
+    // the shapes of updates are in help, kept out of every session's context
+    let listed = tool(&s.app, &token, "help", json!({})).await;
+    let topics: Vec<&str> = ok(&listed)["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["topic"].as_str().unwrap())
+        .collect();
+    for topic in [
+        "updates",
+        "scheduling",
+        "statuses",
+        "Plan.Describe",
+        "Spec.Requirement",
+    ] {
+        assert!(topics.contains(&topic), "{topic} in {topics:?}");
+    }
+    let describe = tool(&s.app, &token, "help", json!({ "topic": "plan.describe" })).await;
+    let text = ok(&describe)["text"].as_str().unwrap();
+    let example = text
         .lines()
         .map(str::trim)
-        .filter(|l| l.starts_with('{'))
-        .collect();
-    assert_eq!(examples.len(), 5);
-    for example in examples {
-        serde_json::from_str::<TenantUpdateType>(example)
-            .unwrap_or_else(|e| panic!("{example}: {e}"));
-    }
+        .find(|l| l.starts_with('{'))
+        .unwrap();
+    serde_json::from_str::<TenantUpdateType>(example).unwrap_or_else(|e| panic!("{example}: {e}"));
+    let wrong = tool(&s.app, &token, "help", json!({ "topic": "Plan.Nothing" })).await;
+    assert_eq!(wrong["isError"], true);
     let unknown = json!({ "jsonrpc": "2.0", "id": 2, "method": "resources/list" });
     let (_, body) = call(&s.app, rpc(Some(&token), &unknown)).await;
     let answer: Value = serde_json::from_slice(&body).unwrap();
@@ -465,7 +479,10 @@ async fn an_agent_plans_work_by_name() {
     assert_eq!(build["group"], "Chassis");
     assert_eq!(build["duration"], 5);
     assert_eq!(build["depends_on"], json!(["Design"]));
-    assert_eq!(build["workers"], json!([{ "who": "Admin", "hours": 6 }]));
+    assert_eq!(
+        build["workers"],
+        json!([{ "kind": "person", "who": "Admin", "hours": 6 }])
+    );
     assert_eq!(plan["milestones"][0]["depends_on"], json!(["Chassis"]));
     // edits name only what changes
     ok(&t(
@@ -907,5 +924,251 @@ async fn a_change_says_what_it_did_in_words() {
             .as_array()
             .is_some_and(|c| !c.is_empty())
     );
+}
+// }}}
+
+// a_change_says_what_it_moves_in_the_schedule {{{
+/// The dates of `item`'s entry in the outline's list `kind`
+fn dated<'a>(plan: &'a Value, kind: &str, item: &str) -> &'a Value {
+    plan[kind]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == item)
+        .unwrap_or_else(|| panic!("no {item} in {plan}"))
+}
+
+fn lines(result: &Value) -> Vec<String> {
+    let dates = &ok(result)["dates"];
+    let dates = dates.as_array().unwrap_or_else(|| panic!("dates: {dates}"));
+    dates
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_change_says_what_it_moves_in_the_schedule() {
+    let s = server();
+    let token = workspace(&s).await;
+    let t = |name: &'static str, input: Value| {
+        let app = s.app.clone();
+        let token = token.clone();
+        async move { tool(&app, &token, name, input).await }
+    };
+    ok(&t(
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Design", "duration": 3 }),
+    )
+    .await);
+    let made = t(
+        "add_milestone",
+        json!({ "plan": "Rover build", "name": "Designed", "depends_on": ["Design"] }),
+    )
+    .await;
+    // a real change lists what it moved, here the milestone it added
+    assert!(
+        lines(&made)
+            .iter()
+            .any(|l| l.contains("milestone Designed")),
+        "{made}"
+    );
+    let longer = json!({ "plan": "Rover build", "task": "Design", "duration": 5, "dry_run": true });
+    // a dry run works out no dates unless asked to
+    let tried = t("edit_task", longer.clone()).await;
+    assert!(ok(&tried).get("dates").is_none(), "{tried}");
+    let mut asked = longer.clone();
+    asked["with_dates"] = json!(true);
+    let tried = t("edit_task", asked).await;
+    let would = lines(&tried);
+    let milestone = would
+        .iter()
+        .find(|l| l.contains("milestone Designed"))
+        .unwrap_or_else(|| panic!("{tried}"))
+        .clone();
+    assert!(
+        would.iter().any(|l| l.contains("plan Rover build ends")),
+        "{would:?}"
+    );
+    assert!(
+        would.iter().any(|l| l.contains("task Design: end")),
+        "{would:?}"
+    );
+    // milestones come before the tasks that moved them
+    let at = |part: &str| would.iter().position(|l| l.contains(part)).unwrap();
+    assert!(at("milestone Designed") < at("task Design"), "{would:?}");
+    // a change that moves nothing says so, so a dry run's search places things as the
+    // scheduler did
+    let renamed = t(
+        "edit_task",
+        json!({ "plan": "Rover build", "task": "Design", "name": "Drawing", "dry_run": true, "with_dates": true }),
+    )
+    .await;
+    assert_eq!(lines(&renamed), Vec::<String>::new());
+    // made, it moves what the dry run said it would
+    let mut made = longer;
+    made["dry_run"] = json!(false);
+    let made = t("edit_task", made).await;
+    assert!(lines(&made).contains(&milestone), "{made} has {milestone}");
+    let seq = ok(&made)["seq"].as_u64().unwrap();
+    // and a read that waits for it shows those dates
+    let read = t(
+        "read_plan",
+        json!({ "plan": "Rover build", "after_seq": seq }),
+    )
+    .await;
+    let plan = ok(&read);
+    assert!(plan["schedule_seq"].as_u64().unwrap() >= seq);
+    let date = dated(plan, "milestones", "Designed")["start"]
+        .as_str()
+        .unwrap();
+    assert!(milestone.ends_with(date), "{milestone} is on {date}");
+}
+// }}}
+
+// descriptions_are_set_with_the_tools {{{
+#[tokio::test]
+async fn descriptions_are_set_with_the_tools() {
+    let s = server();
+    let token = workspace(&s).await;
+    let t = |name: &'static str, input: Value| {
+        let app = s.app.clone();
+        let token = token.clone();
+        async move { tool(&app, &token, name, input).await }
+    };
+    ok(&t(
+        "add_task_group",
+        json!({ "plan": "Rover build", "name": "Chassis", "description": "The **frame**" }),
+    )
+    .await);
+    ok(&t(
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Weld", "group": "Chassis", "description": "Tack first" }),
+    )
+    .await);
+    ok(&t(
+        "add_milestone",
+        json!({ "plan": "Rover build", "name": "Welded", "description": "Signed off" }),
+    )
+    .await);
+    let read = t("read_plan", json!({ "plan": "Rover build" })).await;
+    let plan = ok(&read);
+    assert_eq!(
+        dated(plan, "task_groups", "Chassis")["description"],
+        "The **frame**"
+    );
+    assert_eq!(dated(plan, "tasks", "Weld")["description"], "Tack first");
+    assert_eq!(
+        dated(plan, "milestones", "Welded")["description"],
+        "Signed off"
+    );
+    ok(&t(
+        "edit_task",
+        json!({ "plan": "Rover build", "task": "Weld", "description": "Tack, then weld" }),
+    )
+    .await);
+    ok(&t(
+        "edit_milestone",
+        json!({ "plan": "Rover build", "milestone": "Welded", "description": "" }),
+    )
+    .await);
+    let read = t("read_plan", json!({ "plan": "Rover build" })).await;
+    let plan = ok(&read);
+    assert_eq!(
+        dated(plan, "tasks", "Weld")["description"],
+        "Tack, then weld"
+    );
+    assert_eq!(
+        dated(plan, "milestones", "Welded")["description"],
+        Value::Null
+    );
+}
+// }}}
+
+// a_worker_by_tags_reads_as_its_tags {{{
+#[tokio::test]
+async fn a_worker_by_tags_reads_as_its_tags() {
+    let s = server();
+    let token = workspace(&s).await;
+    let added = tool(
+        &s.app,
+        &token,
+        "add_task",
+        json!({ "plan": "Rover build", "name": "Wire", "duration": 2 }),
+    )
+    .await;
+    let task = ok(&added)["made"]["item"].as_str().unwrap().to_string();
+    let read = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "Rover build" }),
+    )
+    .await;
+    let plan = ok(&read)["id"].as_str().unwrap().to_string();
+    let tag = uuid::Uuid::new_v4();
+    let updates = json!([
+        { "Tag": { "Add": { "id": tag, "name": "Electrical" } } },
+        { "User": { "Update": { "id": s.admin, "tags": [tag] } } },
+        { "Plan": { "Update": [plan, { "Task": { "Update": {
+            "id": task,
+            "allocations": [{
+                "id": uuid::Uuid::new_v4(),
+                "worker": { "Collection": { "group": null, "tags": [tag] } },
+                "hours": 4,
+            }],
+        } } }] } },
+        { "Plan": { "Update": [plan, { "Task": { "Update": {
+            "id": task,
+            "allocations": [
+                { "id": uuid::Uuid::new_v4(), "worker": "Placeholder", "hours": 8 },
+            ],
+        } } }] } },
+    ]);
+    let tags_only = json!([updates[0].clone(), updates[1].clone(), updates[2].clone()]);
+    ok(&tool(
+        &s.app,
+        &token,
+        "apply_update",
+        json!({ "updates": tags_only }),
+    )
+    .await);
+    let read = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "Rover build" }),
+    )
+    .await;
+    let workers = &dated(ok(&read), "tasks", "Wire")["workers"];
+    assert_eq!(workers[0]["kind"], "tags");
+    assert_eq!(workers[0]["tags"], json!(["Electrical"]));
+    assert_eq!(workers[0]["who"], "anyone of the plan with Electrical");
+    let seq = ok(&read)["seq"].as_u64().unwrap();
+    let read = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "Rover build", "after_seq": seq }),
+    )
+    .await;
+    let workers = &dated(ok(&read), "tasks", "Wire")["workers"];
+    assert_eq!(workers[0]["scheduled"], "Admin", "whom the schedule picked");
+    ok(&tool(
+        &s.app,
+        &token,
+        "apply_update",
+        json!({ "update": updates[3] }),
+    )
+    .await);
+    let read = tool(
+        &s.app,
+        &token,
+        "read_plan",
+        json!({ "plan": "Rover build" }),
+    )
+    .await;
+    let workers = &dated(ok(&read), "tasks", "Wire")["workers"];
+    assert_eq!(workers[0]["kind"], "placeholder");
 }
 // }}}
